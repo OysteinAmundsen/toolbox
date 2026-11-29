@@ -74,7 +74,7 @@ Loaded on demand from `.github/knowledge/` — read relevant files before starti
 | `grid-render-pipeline`       | Render pipeline             | Render-scheduler, virtualization, rows hot path, `core/internal/` module index                                              |
 | `grid-sanitize`              | Sanitize & templates        | HTML sanitizer invariants, URL-scheme normalisation, `{{ }}` escaping, editor-markup scrub, `keepMarkupWhenEmpty`           |
 | `grid-data-pipeline`         | Data pipeline               | value-accessor & field paths, row-manager & transactions, sort hot path, aggregators                                        |
-| `grid-input`                 | Input & pointer             | Pointer modality, pointer-drag capture/promotion, coarse long-press priority policy (#302)                                  |
+| `grid-input`                 | Input & pointer             | Pointer modality, pointer-drag capture/promotion, touch scroll + momentum, coarse long-press priority (#302)                |
 | `grid-plugins`               | Plugin system               | Plugin manager, lifecycle, hooks, inter-plugin communication, scroll dispatch                                               |
 | `grid-plugin-contracts`      | Plugin contracts            | Locale, event registry, plugin manifest/dependencies, hook priority, plugin compatibility                                   |
 | `grid-plugins-catalog-data`  | Plugin catalog (data)       | Row-identity rule, virtualized/grouped columns, sorting, filtering, pinned rows, clipboard/export/print                     |

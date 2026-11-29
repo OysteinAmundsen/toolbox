@@ -20,6 +20,7 @@ When the constraints below conflict, resolve them in this order. A higher-priori
 
 **Trade-off rules:**
 
+- **Perceived vs. measured performance** — perceived wins. A user-visible artefact (blank rows during scroll, flicker, late paint, momentum that stutters or feels different per device) reads as "slow" even when a native/compositor path measures faster. Never adopt a faster-measuring approach that can expose one.
 - **Performance vs. maintainability** — prefer maintainability **unless** the code is on a documented hot path (scroll, cell render, virtualization, render scheduler tick) **or** the perf gap is measurable and material in a benchmark.
 - **Bundle size vs. maintainability** — if a change pushes `index.js` over the 45 kB gzipped soft warning, prefer the smaller implementation; if it would breach 50 kB gzipped, the smaller implementation is mandatory.
 - **Bundle size vs. performance** — ship the perf optimisation only if it fits the budget. If it doesn't, find a smaller form (lazy-load, plugin entry point, simpler algorithm).

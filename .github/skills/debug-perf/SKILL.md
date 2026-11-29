@@ -203,6 +203,24 @@ happy-dom timing is not representative and such tests flake across machines. Mea
 with a co-located `*.bench.ts` and compare against a baseline via the `bench` skill
 (`bun run bench` or `bench-vs-tag.ts --ref <tag>`), which runs both sides on the same machine.
 
+### Memory & competitor comparison (`grid-heap-compare.mjs`)
+
+Use this to check a memory or "competitor X is faster" claim before filing a `perf(...)` issue.
+It mounts the built grid and AG Grid Community side by side in headless Chromium, then reports
+retained heap after forced GC on top of the row data: mounted, after a sort, and after the first
+`getRow()` (which builds the row-ID map). It also reports the cost of a same-content `gridConfig`
+reassignment, and a column-switching sort sequence with first-row postconditions.
+
+```bash
+bun nx build grid
+node .github/skills/debug-perf/grid-heap-compare.mjs [--sizes 100000,1000000] [--no-ag | --only-ag]
+```
+
+Sort timings depend on the **input order**: each step sorts the previous output, and V8's TimSort
+exploits existing runs. Before blaming a comparator, time a bare `Array.prototype.sort` on the same
+input. Baseline (Nov 2026, 1M rows): retained heap is mounted 0.2 MB, +row-ID map 62 MB, AG Grid
+212 MB. Related issues: #709 (row-ID map), #710 (gridConfig reassign), #711 (sort input order).
+
 ### Browser DevTools (Manual)
 
 1. Open Chrome DevTools → Performance tab

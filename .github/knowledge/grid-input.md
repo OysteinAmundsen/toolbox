@@ -5,7 +5,7 @@ related: [grid-core, grid-render-pipeline, grid-plugin-selection, grid-plugins-c
 
 # Grid Input & Pointer — Mental Model
 
-`libs/grid/src/lib/core/internal/`. Pointer modality detection, drag capture/promotion, and the coarse long-press arbitration policy. Touch-input epic **#302**.
+`libs/grid/src/lib/core/internal/`. Pointer modality detection, drag capture/promotion, touch scroll + momentum, and the coarse long-press arbitration policy. Touch-input epic **#302**.
 
 - Keyboard nav / focus / a11y → grid-core.md § focus & a11y.
 - Wheel + faux-scrollbar plumbing (`touch-scroll.ts#setupWheelScrollListeners`) → grid-render-pipeline.md § virtualization-manager.
@@ -30,6 +30,13 @@ Read order for "my gesture doesn't fire on touch": long-press priority policy (i
 - DECIDED (#303, Jul 2026): fine-vs-coarse uses per-event `e.pointerType` (`touch`/`pen` → coarse, `mouse` → fine), not `getPrimaryPointer()`. WHY: hybrid devices (Surface) report `(pointer: coarse)` while a mouse is in use; `getPrimaryPointer()` is only the fallback for synthetic events lacking `pointerType`.
 - Consumers: `resize.ts` (column resize), `plugins/shell/shell.ts` (tool-panel splitter), `event-delegation.ts` (cell-range paint, `LONG_PRESS_MS = 400` coarse, `DRAG_THRESHOLD_PX = 3` fine — the threshold keeps plain clicks from capturing). Tests: `pointer-drag.spec.ts` (24), `resize.spec.ts` (8); happy-dom does not route pointer capture, so specs MUST stub `setPointerCapture`/`hasPointerCapture`/`releasePointerCapture` on the capture target and dispatch pointer events **directly on it**.
 - INVARIANT: `handlePointerDown` returns early for any non-primary **mouse** button (`e.button !== 0 && pointerType === 'mouse'`), so plugin `onCellMouseDown` NEVER sees a right-click in a browser — `button === 2` branches there are dead code that only unit tests reach (one shipped in Selection until #541). Context-menu behavior MUST hang off the `contextmenu` path (`ContextMenuPlugin`), which every invocation — mouse, long-press, Shift+F10, ContextMenu key — shares.
+
+## touch scroll (`core/internal/touch-scroll.ts`)
+
+- OWNS: `setupTouchScrollListeners` (one-finger pan → `fauxScrollbar.scrollTop` / `scrollArea.scrollLeft`, boundary hand-off to the page), `startMomentumScroll` (rAF glide, friction 0.95 per 16 ms). Native compositor touch scroll is OFF: `touch-action: none` on `.tbw-grid-content`/`.rows-viewport`/`.faux-vscroll` (build-css.md, #307).
+- DECIDED (Nov 2026, maintainer): keep JS-driven touch scroll; NOT a candidate "improvement" to switch to native/compositor touch scrolling. WHY: perceived > measured performance (development-principles.instructions.md trade-off rules); native async scroll can outrun the row recycler and flash blank rows (AG Grid's failure mode), while the JS path renders before it moves. Revisit only with evidence that a native path is blank-free on 1M rows + heavy renderers.
+- TENSION: the JS path is main-thread bound, so long tasks (heavy renderers) stall the glide where compositor scroll would not. Mitigate by keeping the scroll render path cheap, not by going native.
+- INVARIANT (#708, open): per-frame displacement MUST scale with elapsed time (`velocity * elapsed`), like the friction already does. Today `velocity * 16` → ~2x fling distance at 120 Hz, ~0.5x at 30 fps.
 
 ## long-press priority policy (#307 / touch-input epic #302)
 

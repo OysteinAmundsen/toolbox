@@ -78,7 +78,7 @@ Every feature, fix, or refactor must complete **all seven steps** before it is c
 
    If neither produced anything, state "no new knowledge" explicitly rather than skipping the step.
 
-7. **Suggest a commit** — End the final message with the `📦 **Good commit point:** ...` line described in the Commit Hygiene section. Do not run `git commit` yourself unless the user explicitly asked in the current turn (exception: the amend in a `/qa-pr` review loop, see "Standing consent: `/qa-pr`").
+7. **Suggest a commit** — End the final message with the `📦 **Good commit point:** ...` line described in the Commit Hygiene section. Do not run `git commit` yourself unless the user explicitly asked in the current turn (exceptions: the amend in a `/qa-pr` review loop and the commit/amend in `/next`, see "Standing consent: `/qa-pr`" / "Standing consent: `/next`").
 
 **Bugs found but not fixed → file a GitHub issue.** If the task uncovers a real bug outside its scope, do not leave it as a line in the summary or a `TENSION` in a knowledge file. File it with `gh issue create --label bug`, following `.github/ISSUE_TEMPLATE/bug_report.md`. Title it `fix(<scope>): …` like recent bug issues, and search for duplicates first (`gh issue list --state all --search …`). Include a reproduction with measured evidence, plus the root-cause location if known. Reference the issue number from any knowledge entry. This is standing consent for creating bug issues only. It does not cover PRs, pushes, or any other remote mutation. Not a bug: local-environment leftovers (stale `node_modules`, gitignored generated files, a missing browser build). Mention those to the user instead.
 
@@ -177,6 +177,10 @@ The following commands are **forbidden** unless the user has, in the current tur
 
 Invoking `/qa-pr <PR>` is explicit consent, for that PR only and until its review loop ends, to: `git add` + `git commit --amend --no-edit` on the PR's checked-out head branch (tip commit only, never `main`), `git push --force-with-lease=<branch>:<sha before amend> origin HEAD:<branch>` to that same branch, `gh pr edit <PR> --add-reviewer @copilot`, and replying to / resolving its review threads. It does not cover a bare `--force`, any other branch, tags, merging, closing, approving, or creating PRs. The procedure and its preflight checks live in `.github/skills/qa-pr/SKILL.md` → "Review loop".
 
+### Standing consent: `/next`
+
+Invoking `/next [issue]` is explicit consent, for the one issue it selects and the PR it opens, to: `git switch main` + `git pull --ff-only`, create a local topic branch, `git add` + **one** `git commit` on that branch, a plain `git push -u origin <branch>` of that new branch, `gh pr create --base main` for it, and then everything in "Standing consent: `/qa-pr`" for that PR. It does not cover a bare `--force`, pushing to `main` or any other branch, tags, merging, closing, approving, or editing/commenting on issues (filing new bug/perf issues stays under its own standing consent). The procedure lives in `.github/skills/next/SKILL.md`.
+
 ### Always allowed (read-only)
 
 - `git status`, `git log`, `git diff`, `git show`, `git branch -v`
@@ -194,7 +198,7 @@ Invoking `/qa-pr <PR>` is explicit consent, for that PR only and until its revie
 
 ### Requires explicit user request
 
-- **`git commit`** — Do **not** run `git commit` on the user's behalf. The delivery checklist's final step is to **suggest** a commit message (`📦 **Good commit point:** ...`), not to execute it. The user runs the commit. Only run `git commit` yourself when the user has explicitly asked in the current turn (e.g. _"commit this"_, _"go ahead and commit"_), or for the amend inside a `/qa-pr` review loop (see "Standing consent: `/qa-pr`"). A user request to "finish the work" or "fix the failing test" is **not** consent to commit.
+- **`git commit`** — Do **not** run `git commit` on the user's behalf. The delivery checklist's final step is to **suggest** a commit message (`📦 **Good commit point:** ...`), not to execute it. The user runs the commit. Only run `git commit` yourself when the user has explicitly asked in the current turn (e.g. _"commit this"_, _"go ahead and commit"_), or for the amend inside a `/qa-pr` review loop or the commit/amend inside `/next` (see "Standing consent: `/qa-pr`" and "Standing consent: `/next`"). A user request to "finish the work" or "fix the failing test" is **not** consent to commit.
 
 ### Branch discipline
 

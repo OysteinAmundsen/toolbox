@@ -593,15 +593,31 @@ export default defineConfig(({ command }) => ({
             // on the public ShellPlugin method names — terser preserves property/
             // method names (only `mangle.properties` would rename them, which is off),
             // so these survive minification and uniquely identify the shell bundle.
-            // Note: do NOT use `tbw-shell-header` (core dom-builder always emits that
-            // structural placeholder div), the `ShellController`/`ShellPlugin` class
-            // names (mangled away in both chunks), or `getToolPanels` (substring also
+            // Note: do NOT use `tbw-shell-header` (the core `--tbw-shell-header-*` CSS
+            // tokens still ship in index.js), the `ShellController`/`ShellPlugin` class names
+            // (mangled away in both chunks), or `getToolPanels` (substring also
             // present in core) — all give false readings. See vite.config build proof.
+            // #721 extended the list with the shell's DOM-builder markup and state/config
+            // property names (verified absent from index.js): the builders still live
+            // in core `dom-builder.ts` but must stay tree-shaken out of the core chunk.
             forbiddenSymbols: [
               {
                 path: 'index.js',
-                symbols: ['openToolPanel', 'registerHeaderContent', 'unregisterHeaderContent'],
-                reason: 'shell must tree-shake out of core index.js (#259/#370)',
+                symbols: [
+                  'openToolPanel',
+                  'registerHeaderContent',
+                  'unregisterHeaderContent',
+                  'registerToolPanel',
+                  'toggleToolPanel',
+                  'registerToolbarContent',
+                  'isToolPanelOpen',
+                  'closeOnClickOutside',
+                  'lightDomTitle',
+                  'tbw-accordion',
+                  'tbw-toolbar-btn',
+                  'data-panel-toggle',
+                ],
+                reason: 'shell must tree-shake out of core index.js (#259/#370/#721)',
               },
             ],
           }),

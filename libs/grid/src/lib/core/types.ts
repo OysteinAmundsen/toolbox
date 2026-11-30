@@ -1,4 +1,3 @@
-import type { ToolPanelDefinition } from '../plugins/shell/types';
 import type { AggregatorRef } from './internal/aggregators';
 import type { RenderPhase } from './internal/render-scheduler';
 import type { RowPosition, ScrollMapping } from './internal/virtualization';
@@ -160,46 +159,6 @@ export interface PublicGrid<T = any> {
    * Call this after dynamically adding/removing tool panels or toolbar buttons.
    */
   refreshShellHeader?(): void;
-  /**
-   * Register a custom tool panel in the sidebar.
-   *
-   * @example
-   * ```typescript
-   * grid.registerToolPanel({
-   *   id: 'analytics',
-   *   title: 'Analytics',
-   *   icon: '📊',
-   *   render: (container) => {
-   *     container.innerHTML = '<div>Charts here...</div>';
-   *   }
-   * });
-   * ```
-   */
-  registerToolPanel?(panel: ToolPanelDefinition): void;
-  /**
-   * Unregister a previously registered tool panel.
-   */
-  unregisterToolPanel?(panelId: string): void;
-  /**
-   * Open the tool panel sidebar.
-   * @param panelId - Optional ID of the section to expand on open. Takes precedence
-   *   over `shell.toolPanel.defaultOpen`. Falls back to default behavior with a
-   *   warning if the ID is not registered.
-   */
-  openToolPanel?(panelId?: string): void;
-  /**
-   * Close the tool panel sidebar.
-   */
-  closeToolPanel?(): void;
-  /**
-   * Toggle the tool panel sidebar open or closed.
-   */
-  toggleToolPanel?(): void;
-  /**
-   * Toggle an accordion section expanded or collapsed within the tool panel.
-   * @param sectionId - The ID of the section to toggle
-   */
-  toggleToolPanelSection?(sectionId: string): void;
 
   // State Persistence API
   /**

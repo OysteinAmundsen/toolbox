@@ -210,7 +210,7 @@ export function renderShellHeader(
   const hasPanels = state.toolPanels.size > 0;
   // Allow consumers to suppress the built-in toggle (and the separator that
   // only exists to space it from custom toolbar contents) so they can render
-  // their own design-system button and wire it to `grid.toggleToolPanel()`.
+  // their own design-system button and wire it to `getPluginByName('shell').toggleToolPanel()`.
   // Also suppress when the tool panel is locked open — toggling is disabled.
   // Default true preserves existing behavior.
   const isLocked = config?.toolPanel?.locked === true;

@@ -492,7 +492,7 @@ export class VirtualizationManager<T = any> {
         return;
       }
       this.#geometryVerifyPasses++;
-      grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION, 'geometry-drift');
+      grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION);
     });
   }
 
@@ -536,7 +536,7 @@ export class VirtualizationManager<T = any> {
       s.cachedFauxHeight = fauxScrollbar.clientHeight;
       if (s.scrollAreaEl) s.cachedScrollAreaHeight = s.scrollAreaEl.clientHeight;
       if (s.cachedFauxHeight === 0 && viewportHeight > 0) {
-        grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION, 'stale-refs-retry');
+        grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION);
         return false;
       }
       if (s.totalHeightEl) {
@@ -562,7 +562,7 @@ export class VirtualizationManager<T = any> {
 
     // Guard: stale DOM references
     if (fauxScrollHeight === 0 && viewportHeight > 0) {
-      grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION, 'stale-refs-retry');
+      grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION);
       return false;
     }
 
@@ -767,7 +767,7 @@ export class VirtualizationManager<T = any> {
       const next = cssChanged || cssFirstResolved ? Math.max(cssRowHeight, measuredHeight) : measuredHeight;
       if (Math.abs(next - currentHeight) > 1) {
         s.rowHeight = next;
-        grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION, 'measureRowHeight');
+        grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION);
       }
     }
   }

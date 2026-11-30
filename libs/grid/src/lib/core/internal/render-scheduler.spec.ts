@@ -68,6 +68,50 @@ describe('RenderScheduler', () => {
       expect(callOrder).toEqual(['afterRender']);
     });
 
+    describe('config-only column requests', () => {
+      it('checks reuse after merging and still processes columns', async () => {
+        let merged = false;
+        vi.mocked(grid._schedulerMergeConfig).mockImplementation(() => {
+          merged = true;
+          callOrder.push('mergeConfig');
+        });
+        scheduler.requestPhase(RenderPhase.COLUMNS, 'config', () => merged);
+        await scheduler.whenReady();
+        expect(callOrder).toEqual([
+          'mergeConfig',
+          'processColumns',
+          'updateTemplate',
+          'renderHeader',
+          'renderVirtualWindow',
+          'afterRender',
+        ]);
+      });
+
+      it.each([false, true])('preserves independent ROWS requests (first: %s)', async (first) => {
+        if (first) scheduler.requestPhase(RenderPhase.ROWS, 'rows');
+        scheduler.requestPhase(RenderPhase.COLUMNS, 'config', () => true);
+        if (!first) scheduler.requestPhase(RenderPhase.ROWS, 'rows');
+        await scheduler.whenReady();
+        expect(callOrder.indexOf('processRows')).toBeLessThan(callOrder.indexOf('processColumns'));
+        expect(grid._schedulerProcessRows).toHaveBeenCalledOnce();
+      });
+
+      it('rebuilds rows when any coalesced config check fails', async () => {
+        scheduler.requestPhase(RenderPhase.COLUMNS, 'config', () => false);
+        scheduler.requestPhase(RenderPhase.COLUMNS, 'config', () => true);
+        await scheduler.whenReady();
+        expect(grid._schedulerProcessRows).toHaveBeenCalledOnce();
+        expect(callOrder.indexOf('processRows')).toBeLessThan(callOrder.indexOf('processColumns'));
+      });
+
+      it('reuses rows when every coalesced config check passes', async () => {
+        scheduler.requestPhase(RenderPhase.COLUMNS, 'config', () => true);
+        scheduler.requestPhase(RenderPhase.COLUMNS, 'config', () => true);
+        await scheduler.whenReady();
+        expect(grid._schedulerProcessRows).not.toHaveBeenCalled();
+      });
+    });
+
     it('should execute VIRTUALIZATION phase', async () => {
       scheduler.requestPhase(RenderPhase.VIRTUALIZATION, 'test');
       await scheduler.whenReady();
@@ -134,7 +178,7 @@ describe('RenderScheduler', () => {
       vi.mocked(grid._schedulerProcessRows).mockImplementationOnce(() => {
         callOrder.push('processRows');
         scheduler.runRowHooks(() => {
-          if (fromHooks === 'columns') scheduler.requestColumns('processRows-hook');
+          if (fromHooks === 'columns') scheduler.requestColumns();
           else if (fromHooks) scheduler.requestPhase(fromHooks, 'listener-in-hook');
         });
         if (afterHooks) scheduler.requestPhase(afterHooks, 'data-change-listener');
@@ -209,7 +253,7 @@ describe('RenderScheduler', () => {
     });
 
     it('requestColumns outside a flush takes the normal path', () => {
-      scheduler.runRowHooks(() => scheduler.requestColumns('outside'));
+      scheduler.runRowHooks(() => scheduler.requestColumns());
       expect(scheduler.pendingPhase).toBe(RenderPhase.COLUMNS);
     });
   });

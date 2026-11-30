@@ -189,6 +189,32 @@ describe('grid.sort() API', () => {
     expect(grid.rows[0]).toBe(source[0]);
   });
 
+  it('keeps the active editor row at its source position on sort(null) after immutable refresh', async () => {
+    const editing = new EditingPlugin();
+    const grid = document.createElement('tbw-grid');
+    const source = [
+      { id: 1, value: 3 },
+      { id: 2, value: 1 },
+      { id: 3, value: 2 },
+    ];
+    grid.gridConfig = {
+      columns: [{ field: 'value', sortable: true, editable: true }],
+      getRowId: (row) => String(row.id),
+      plugins: [editing],
+    };
+    grid.rows = source;
+    document.body.appendChild(grid);
+    await waitUpgrade(grid);
+    grid.sort('value', 'asc');
+    editing.beginCellEdit(2, 'value');
+    grid.rows = source.map((row) => ({ ...row }));
+    await waitUpgrade(grid);
+
+    grid.sort(null);
+    expect(grid.rows.map((row) => row.id)).toEqual([1, 2, 3]);
+    expect(grid.rows[0]).toBe(source[0]);
+  });
+
   it.each([true, false])('keeps filtered membership with editing first: %s', async (editingFirst) => {
     const editing = new EditingPlugin();
     const filtering = new FilteringPlugin();
@@ -495,7 +521,7 @@ describe('grid.sort() API', () => {
   it('sort(null) rebuilds the row model through row-structure plugins', async () => {
     const grid: any = document.createElement('tbw-grid');
     document.body.appendChild(grid);
-    const phases: string[] = [];
+    const phases: number[] = [];
     grid.gridConfig = {
       columns: [
         { field: 'id', header: 'ID', width: 80, type: 'number', sortable: true },
@@ -518,14 +544,14 @@ describe('grid.sort() API', () => {
     grid.sort('id', 'asc');
     await nextFrame(2);
     const request = grid._requestSchedulerPhase.bind(grid);
-    grid._requestSchedulerPhase = (phase: number, source: string) => {
-      phases.push(source);
-      request(phase, source);
+    grid._requestSchedulerPhase = (phase: number) => {
+      phases.push(phase);
+      request(phase);
     };
     grid.sort(null);
     await nextFrame(2);
 
-    expect(phases).toContain('sort-clear');
+    expect(phases).toContain(4); // RenderPhase.ROWS — delegated clear
     expect(grid.sortModel).toBeNull();
     expect(shape()).toEqual(unsorted);
   });

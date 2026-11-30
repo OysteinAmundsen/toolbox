@@ -238,6 +238,10 @@ function rerenderSortedRows(grid: GridHost): void {
  */
 function finalizeSortResult<T>(grid: GridHost<T>, sortedRows: T[], col: ColumnConfig<T>, dir: 1 | -1): void {
   grid._rows = sortedRows;
+  // A direct sort only reorders: advance the row-model key's sort slots (#710) unless another
+  // input (e.g. a pending row mutation) is still unprocessed. This also preserves async
+  // (server) results, which a rebuild cannot reproduce.
+  grid._markRowModelCurrent?.(true);
   rerenderSortedRows(grid);
   emitSortChange(grid, col, dir);
 }
@@ -295,18 +299,21 @@ export function toggleSort(grid: GridHost, col: ColumnConfig<any>): void {
 }
 
 /**
- * Clear the core sort and restore the pre-sort row order. Shared by the header click cycle and
- * `grid.sort(null)`; `col` only names the column in the announcement and the `sort-change` event.
+ * Clear the core sort and rebuild the unsorted row model from the source. Shared by the header
+ * click cycle and `grid.sort(null)`; `col` only names the column in the announcement and the
+ * `sort-change` event.
  */
 export function clearSort(grid: GridHost, col: ColumnConfig): void {
   grid._sortState = null;
   // When row-model plugins are active (grouping, tree, etc.), delegate to the render scheduler:
   // RenderPhase.ROWS = 4 rebuilds the row model, which skips reapplyCoreSort when `_sortState` is
   // null, then runs processRows to rebuild groups. Direct `_rows` manipulation would corrupt them.
-  if (hasRowStructurePlugins(grid)) grid._requestSchedulerPhase(4, 'sort-clear');
+  if (hasRowStructurePlugins(grid)) grid._requestSchedulerPhase(4);
   else {
-    grid._rows = grid.__originalOrder.slice();
-    grid.__originalOrder = [];
+    // Rebuild synchronously from the source rather than restoring a snapshot: plugin row
+    // processing keeps filtered membership and editing's active row, and the source keeps its own
+    // objects when a custom/async `sortHandler` returned fresh ones (#714).
+    grid._schedulerProcessRows();
     rerenderSortedRows(grid);
   }
   emitSortChange(grid, col, 0);
@@ -314,13 +321,9 @@ export function clearSort(grid: GridHost, col: ColumnConfig): void {
 
 /**
  * Re-apply the current core sort to rows during #rebuildRowModel.
- * Updates __originalOrder so "clear sort" restores the current dataset.
  * Returns rows unchanged if no core sort is active or handler is async.
- *
- * @param skipOriginalOrderSave - When true, caller already saved __originalOrder.
- *   Avoids an O(n) `rows.slice()` in the hot path.
  */
-export function reapplyCoreSort<T>(grid: InternalGrid<T>, rows: T[], skipOriginalOrderSave = false): T[] {
+export function reapplyCoreSort<T>(grid: InternalGrid<T>, rows: T[]): T[] {
   if (!grid._sortState) return rows;
 
   const handler: SortHandler<any> = grid.effectiveConfig?.sortHandler ?? builtInSort;
@@ -330,10 +333,6 @@ export function reapplyCoreSort<T>(grid: InternalGrid<T>, rows: T[], skipOrigina
   // Do NOT replace with duck-typing or string comparison — the identity check is intentional.
   if (handler === builtInSort) {
     // Fast path: caller (#rebuildRowModel) already passed a copy of #rows.
-    // Save a snapshot for "clear sort" unless the caller already did.
-    if (!skipOriginalOrderSave) {
-      grid.__originalOrder = rows.slice();
-    }
     executeBuiltInSortInPlace(
       rows,
       grid._sortState!.field,
@@ -343,10 +342,6 @@ export function reapplyCoreSort<T>(grid: InternalGrid<T>, rows: T[], skipOrigina
     return rows;
   }
 
-  // Custom handler: preserve current behavior
-  if (!skipOriginalOrderSave) {
-    grid.__originalOrder = rows;
-  }
   const result = handler(rows, grid._sortState, grid._columns as ColumnConfig<any>[]);
   if (result && typeof (result as Promise<unknown[]>).then === 'function') return rows;
   return result as T[];
@@ -384,8 +379,6 @@ function rowsInSourceOrder<T>(grid: GridHost<T>): T[] {
  */
 export function applySort(grid: GridHost, col: ColumnConfig<any>, dir: 1 | -1): void {
   const previousSort = grid._sortState;
-  // Snapshot the unsorted order once, so clearing the sort can restore it.
-  if (!previousSort) grid.__originalOrder = grid._rows.slice();
   grid._sortState = { field: col.field, direction: dir };
 
   // When row-model plugins are active, delegate to the render scheduler.
@@ -393,7 +386,7 @@ export function applySort(grid: GridHost, col: ColumnConfig<any>, dir: 1 | -1): 
   // rebuilds groups/trees on the sorted data.
   if (hasRowStructurePlugins(grid)) {
     // RenderPhase.ROWS = 4
-    grid._requestSchedulerPhase(4, 'sort-apply');
+    grid._requestSchedulerPhase(4);
     emitSortChange(grid, col, dir);
     return;
   }
@@ -425,7 +418,9 @@ export function applySort(grid: GridHost, col: ColumnConfig<any>, dir: 1 | -1): 
   }
 
   grid.__sortEpoch = undefined;
-  const result = handler(input, { field: col.field, direction: dir }, columns);
+  // A custom handler may sort in place: never hand it `_rows`, which can be the consumer's source
+  // array or a plugin stage's cache (same rule as the built-in path above).
+  const result = handler(needsSourceOrder ? input : input.slice(), { field: col.field, direction: dir }, columns);
 
   // Handle async (Promise) or sync result
   if (result && typeof (result as Promise<unknown[]>).then === 'function') {

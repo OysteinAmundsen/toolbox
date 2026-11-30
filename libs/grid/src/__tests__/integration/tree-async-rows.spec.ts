@@ -71,4 +71,23 @@ describe('TreePlugin — rows assigned after the first render', () => {
     await vi.waitFor(() => expect(grid.rows.length).toBe(2));
     expect(toggleCount(grid)).toBe(1);
   });
+
+  it.each([false, true])(
+    'keeps the decoration across a gridConfig reassignment (row model reused: %s)',
+    async (reused) => {
+      const grid = await createEmptyTreeGrid();
+      grid.rows = TREE;
+      await vi.waitFor(() => expect(toggleCount(grid)).toBe(1));
+      const processRows = vi.spyOn(grid, '_schedulerProcessRows');
+      const processColumns = vi.spyOn(grid, '_schedulerProcessColumns');
+
+      // A changed row-affecting key forces processRows; same content reuses the flattened rows (#710).
+      grid.gridConfig = { ...grid.gridConfig, ...(reused ? {} : { initialSort: { field: 'name', direction: 'asc' } }) };
+
+      await vi.waitFor(() => expect(processColumns).toHaveBeenCalled());
+      if (reused) expect(processRows).not.toHaveBeenCalled();
+      else expect(processRows.mock.invocationCallOrder[0]).toBeLessThan(processColumns.mock.invocationCallOrder[0]);
+      expect(toggleCount(grid)).toBe(1);
+    },
+  );
 });

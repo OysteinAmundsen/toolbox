@@ -225,7 +225,7 @@ export class RowManager<T = any> {
     // the new values from the row object directly.
     if (anyChanged) {
       invalidateCellCache(grid);
-      grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION, 'updateRows');
+      grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION);
       grid._emitDataChange();
     }
   }
@@ -245,11 +245,6 @@ export class RowManager<T = any> {
     const newRows = [...grid._rows];
     newRows.splice(idx, 0, row);
     grid._rows = newRows;
-
-    // Keep __originalOrder in sync so "clear sort" includes the new row
-    if (grid._sortState) {
-      grid.__originalOrder = [...grid.__originalOrder, row];
-    }
 
     // Refresh caches and trigger immediate re-render
     this.#invalidateAndRerender();
@@ -291,16 +286,6 @@ export class RowManager<T = any> {
       grid.sourceRows = newSource;
     }
 
-    // Keep __originalOrder in sync
-    if (grid._sortState) {
-      const origIdx = grid.__originalOrder.indexOf(row);
-      if (origIdx >= 0) {
-        const newOrig = [...grid.__originalOrder];
-        newOrig.splice(origIdx, 1);
-        grid.__originalOrder = newOrig;
-      }
-    }
-
     // Refresh caches and trigger immediate re-render
     this.#invalidateAndRerender();
 
@@ -333,7 +318,7 @@ export class RowManager<T = any> {
     return result;
   }
 
-  /** Transaction phase 1 — remove rows from `_rows`, `sourceRows` and `__originalOrder`. */
+  /** Transaction phase 1 — remove rows from `_rows` and `sourceRows`. */
   async #txRemove(
     transaction: RowTransaction<T>,
     result: TransactionResult<T>,
@@ -367,9 +352,7 @@ export class RowManager<T = any> {
     const sourceRows = grid.sourceRows;
     const presentRows = new Set(grid._rows);
     for (const row of sourceRows) presentRows.add(row);
-    const removedRows = removedEntries
-      .filter(({ row }) => presentRows.has(row))
-      .map(({ row }) => row);
+    const removedRows = removedEntries.filter(({ row }) => presentRows.has(row)).map(({ row }) => row);
     if (removedRows.length === 0) return hasAnimatedRemoval;
 
     const nextRows = removeRowsByIdentity(grid._rows, removedRows);
@@ -377,12 +360,6 @@ export class RowManager<T = any> {
 
     const nextSourceRows = removeRowsByIdentity(sourceRows, removedRows);
     if (nextSourceRows !== sourceRows) grid.sourceRows = nextSourceRows;
-
-    if (grid._sortState) {
-      const originalOrder = grid.__originalOrder;
-      const nextOriginalOrder = removeRowsByIdentity(originalOrder, removedRows);
-      if (nextOriginalOrder !== originalOrder) grid.__originalOrder = nextOriginalOrder;
-    }
 
     for (const row of removedRows) {
       result.removed.push(row);
@@ -452,14 +429,13 @@ export class RowManager<T = any> {
     }
   }
 
-  /** Transaction phase 3 — append new rows to `sourceRows`, `_rows` and `__originalOrder`. */
+  /** Transaction phase 3 — append new rows to `sourceRows` and `_rows`. */
   #txAdd(transaction: RowTransaction<T>, result: TransactionResult<T>): void {
     if (!transaction.add?.length) return;
     const grid = this.#grid;
 
     grid.sourceRows = grid.sourceRows.concat(transaction.add);
     grid._rows = grid._rows.concat(transaction.add);
-    if (grid._sortState) grid.__originalOrder = grid.__originalOrder.concat(transaction.add);
     for (const row of transaction.add) {
       result.added.push(row);
     }
@@ -515,7 +491,7 @@ export class RowManager<T = any> {
       this.#invalidateAndRerender();
     } else if (hasUpdates) {
       invalidateCellCache(grid);
-      grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION, 'applyTransaction');
+      grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION);
     }
 
     if (hasStructuralChange || hasUpdates) grid._emitDataChange();

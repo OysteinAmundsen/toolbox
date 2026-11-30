@@ -820,7 +820,7 @@ export class ConfigManager<T = unknown> {
     // bumps __rowRenderEpoch, forcing full cell rebuilds (renderInlineRow) instead of
     // content-only patches (fastPatchRow). Without this, body cells retain stale
     // data-field/data-col attributes and the FLIP animation applies wrong deltas.
-    this.#grid._requestSchedulerPhase(RenderPhase.COLUMNS, 'configManager');
+    this.#grid._requestSchedulerPhase(RenderPhase.COLUMNS);
   }
   // #endregion
 

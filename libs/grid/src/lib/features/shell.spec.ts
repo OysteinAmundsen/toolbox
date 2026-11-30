@@ -108,4 +108,117 @@ describe('shell feature (features: { shell })', () => {
     // Feature-config header title still renders.
     expect(grid.innerHTML).toContain('Feature Title');
   });
+
+  describe('document listeners across disconnect/reconnect (#723)', () => {
+    type Entry = { type: string; listener: EventListenerOrEventListenerObject };
+    let active: Entry[];
+    let restore: () => void;
+
+    // Track document `mousedown` / `keydown` listeners registered WITHOUT an
+    // options bag — the shell dismiss handlers. Core's document listeners use
+    // `{ signal }` and are torn down by aborting, so they are not tracked here.
+    function trackDocumentListeners(): void {
+      active = [];
+      const add = document.addEventListener;
+      const remove = document.removeEventListener;
+      document.addEventListener = function (this: Document, type: string, listener: any, options?: any) {
+        if ((type === 'mousedown' || type === 'keydown') && options === undefined) active.push({ type, listener });
+        return add.call(this, type, listener, options);
+      } as typeof document.addEventListener;
+      document.removeEventListener = function (this: Document, type: string, listener: any, options?: any) {
+        active = active.filter((e) => !(e.type === type && e.listener === listener));
+        return remove.call(this, type, listener, options);
+      } as typeof document.removeEventListener;
+      restore = () => {
+        document.addEventListener = add;
+        document.removeEventListener = remove;
+      };
+    }
+
+    async function createShellGrid(shell?: Record<string, unknown>): Promise<any> {
+      const el = document.createElement('tbw-grid') as any;
+      el.gridConfig = {
+        columns: [{ field: 'name' }],
+        features: { shell: { toolPanel: { closeOnClickOutside: true } } },
+        ...(shell && { shell }),
+      };
+      el.rows = [{ name: 'Alice' }];
+      document.body.appendChild(el);
+      await waitUpgrade(el);
+      el.getPluginByName('shell').registerToolPanel({
+        id: 'custom',
+        title: 'Custom',
+        render: (container: HTMLElement) => {
+          container.textContent = 'Custom panel';
+        },
+      });
+      await waitUpgrade(el);
+      return el;
+    }
+
+    afterEach(() => restore?.());
+
+    it('removes the shell mousedown/keydown document listeners when the grid disconnects', async () => {
+      trackDocumentListeners();
+      grid = await createShellGrid();
+      expect(active.map((e) => e.type).sort()).toEqual(['keydown', 'mousedown']);
+
+      grid.remove();
+
+      expect(active).toEqual([]);
+    });
+
+    it('does not re-add the listeners when late light DOM re-wraps a removed grid', async () => {
+      trackDocumentListeners();
+      // A top-level `gridConfig.shell` survives the plugin-less merge after
+      // disconnect, so `syncLightDom` really rebuilds the chrome here.
+      grid = await createShellGrid({ header: { title: 'Orders' }, toolPanel: { closeOnClickOutside: true } });
+      const shell = grid.getPluginByName('shell');
+      grid.remove();
+
+      const header = document.createElement('tbw-grid-header');
+      header.setAttribute('title', 'Late title');
+      grid.appendChild(header);
+      shell.syncLightDom();
+
+      expect(active).toEqual([]);
+    });
+
+    it('re-adds the listeners on reconnect without dropping API-registered panels', async () => {
+      trackDocumentListeners();
+      grid = await createShellGrid();
+      grid.remove();
+      document.body.appendChild(grid);
+      await waitUpgrade(grid);
+
+      // Exactly one pair of dismiss listeners — none leaked, none duplicated.
+      expect(active.map((e) => e.type).sort()).toEqual(['keydown', 'mousedown']);
+
+      const shell = grid.getPluginByName('shell');
+      expect(shell.getToolPanels().some((p: { id: string }) => p.id === 'custom')).toBe(true);
+
+      shell.openToolPanel();
+      expect(shell.isToolPanelOpen).toBe(true);
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true }));
+      expect(shell.isToolPanelOpen).toBe(false);
+
+      shell.openToolPanel();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(shell.isToolPanelOpen).toBe(false);
+    });
+
+    it('keeps the feature-config click-outside dismissal when config changed while detached', async () => {
+      grid = await createShellGrid();
+      grid.remove();
+      // Dirty sources → reconnect merges BEFORE the shell plugin re-attaches.
+      grid.columns = [{ field: 'name' }, { field: 'age' }];
+      document.body.appendChild(grid);
+      await waitUpgrade(grid);
+
+      const shell = grid.getPluginByName('shell');
+      shell.openToolPanel();
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true }));
+      expect(shell.isToolPanelOpen).toBe(false);
+    });
+  });
 });

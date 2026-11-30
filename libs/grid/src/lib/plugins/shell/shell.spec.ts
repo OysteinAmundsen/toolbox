@@ -7,7 +7,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InternalGrid } from '../../core/types';
 import {
-  cleanupShellState,
   createShellState,
   hideToolPanelDropdown,
   renderShellBody,
@@ -649,99 +648,6 @@ describe('shell module', () => {
 
       expect(html).not.toContain('<img src=x onerror=alert(1)>');
       expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
-    });
-  });
-
-  describe('cleanupShellState', () => {
-    it('calls all cleanup functions', () => {
-      let headerCleanupCalled = false;
-      let panelCleanupCalled = false;
-      let buttonCleanupCalled = false;
-
-      state.headerContentCleanups.set('search', () => {
-        headerCleanupCalled = true;
-      });
-      state.panelCleanups.set('columns', () => {
-        panelCleanupCalled = true;
-      });
-      state.toolbarContentCleanups.set('custom', () => {
-        buttonCleanupCalled = true;
-      });
-
-      cleanupShellState(state);
-
-      expect(headerCleanupCalled).toBe(true);
-      expect(panelCleanupCalled).toBe(true);
-      expect(buttonCleanupCalled).toBe(true);
-    });
-
-    it('clears all Maps', () => {
-      state.toolPanels.set('columns', {
-        id: 'columns',
-        title: 'Columns',
-        icon: '☰',
-        render: () => {
-          /* noop */
-        },
-      });
-      state.headerContents.set('search', {
-        id: 'search',
-        render: () => {
-          /* noop */
-        },
-      });
-      state.toolbarContents.set('custom', {
-        id: 'custom',
-        render: () => {
-          /* noop */
-        },
-      });
-      state.headerContentCleanups.set('search', () => {
-        /* noop */
-      });
-      state.toolbarContentCleanups.set('custom', () => {
-        /* noop */
-      });
-
-      cleanupShellState(state);
-
-      expect(state.toolPanels.size).toBe(0);
-      expect(state.headerContents.size).toBe(0);
-      expect(state.toolbarContents.size).toBe(0);
-      expect(state.headerContentCleanups.size).toBe(0);
-      expect(state.toolbarContentCleanups.size).toBe(0);
-    });
-
-    it('clears arrays', () => {
-      state.lightDomHeaderContent = [document.createElement('div')];
-
-      cleanupShellState(state);
-
-      expect(state.lightDomHeaderContent).toEqual([]);
-    });
-
-    it('resets isPanelOpen state', () => {
-      state.isPanelOpen = true;
-      state.expandedSections.add('columns');
-
-      cleanupShellState(state);
-
-      expect(state.isPanelOpen).toBe(false);
-    });
-
-    it('clears adapterBoundToolPanelIds so reconnect re-triggers vanilla→adapter teardown', () => {
-      // Regression: <tbw-grid> reuses #shellState across disconnect/reconnect.
-      // If adapterBoundToolPanelIds isn't cleared on cleanup, a panel parsed
-      // during the next lifecycle would see firstAdapterAttach=false and skip
-      // the required teardown when the adapter renderer first becomes
-      // available, leaving the vanilla fallback rendered.
-      state.lightDomToolPanelIds.add('settings');
-      state.adapterBoundToolPanelIds.add('settings');
-
-      cleanupShellState(state);
-
-      expect(state.adapterBoundToolPanelIds.size).toBe(0);
-      expect(state.lightDomToolPanelIds.size).toBe(0);
     });
   });
 

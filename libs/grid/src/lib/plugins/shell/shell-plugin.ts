@@ -17,7 +17,6 @@ import { HEADER_CONTENT_DUPLICATE, TOOL_PANEL_DUPLICATE, warnDiagnostic } from '
 import { BaseGridPlugin, type GridElement } from '../../core/plugin/base-plugin';
 import type { GridConfig } from '../../core/types';
 import {
-  cleanupShellState,
   createShellState,
   parseLightDomShell,
   parseLightDomToolButtons,
@@ -68,23 +67,19 @@ export class ShellPlugin extends BaseGridPlugin<ShellConfig> {
 
   // Extraction #370 — Approach A: the plugin owns the shell state for the
   // grid's lifetime. State is created once (via `ensureState`, lazily on first
-  // access) and survives plugin re-inits (idempotent attach / non-destructive
-  // detach); it is torn down only on grid disconnect via `disposeShellState()`.
+  // access) and survives plugin re-inits AND disconnect/reconnect (idempotent
+  // attach / non-destructive detach), so API-registered panels are never lost.
   #state?: ShellState;
   #controller?: ShellController;
 
-  // Document-level listeners the plugin owns for the shell's interactive
-  // affordances. Each `#setupListeners` call cleans the previous registration
-  // before re-adding (idempotent across re-wraps); torn down on disconnect.
+  // Listeners the plugin owns for the shell's interactive affordances. Each
+  // `#setupListeners` call cleans the previous registration before re-adding
+  // (idempotent across re-wraps). The resize handle is bound to the chrome DOM;
+  // the two dismiss listeners live on `document` and are removed in `detach`
+  // (#723) so a disconnected grid is not retained by `document`.
   #resizeCleanup?: () => void;
   #clickOutsideCleanup?: () => void;
   #escapeDismissCleanup?: () => void;
-
-  // The light-DOM shell-change handler (re-parses <tbw-grid-header> /
-  // <tbw-grid-tool-buttons> / <tbw-grid-tool-panel> when the framework projects
-  // them asynchronously). Registered in `attach` via the generic
-  // `_registerLightDomHandler` seam; unregistered on disconnect.
-  #shellChangeHandler?: () => void;
 
   // While a dropdown tool panel is open, this observer watches the render root
   // for the trigger being recreated by an outer framework (e.g. a React column
@@ -93,7 +88,7 @@ export class ShellPlugin extends BaseGridPlugin<ShellConfig> {
   // re-pair lands BEFORE the browser paints the dangling-anchor frame — no
   // flash. It also fires for every toggle (not a coalesced single rAF), so the
   // dropdown no longer intermittently disappears. Connected lazily while a
-  // dropdown is open; disconnected on close and on grid disconnect.
+  // dropdown is open; disconnected on close or when the panel state goes away.
   #reanchorObserver?: MutationObserver;
   #reanchorObserving = false;
 
@@ -234,13 +229,17 @@ export class ShellPlugin extends BaseGridPlugin<ShellConfig> {
     this.ensureState(grid);
     // Register the light-DOM shell handlers via the generic seam. Core holds no
     // shell tag knowledge (extraction #370). `registerLightDomHandler` is keyed
-    // by tag name, so re-attach simply overwrites — idempotent. Torn down on
-    // grid disconnect in `disposeShellState` (Approach A: survives re-inits).
+    // by tag name, so re-attach simply overwrites — idempotent.
     const handler = (): void => this.syncLightDom();
-    this.#shellChangeHandler = handler;
     grid._registerLightDomHandler('tbw-grid-header', handler);
     grid._registerLightDomHandler('tbw-grid-tool-buttons', handler);
     grid._registerLightDomHandler('tbw-grid-tool-panel', handler);
+    // Reconnect (#723): core skips `#render()` when the grid is moved, so
+    // `afterStructuralRender` does not run again — restore the document
+    // listeners `detach` removed if the shell chrome is already built.
+    if (this.shellController.isInitialized) {
+      this.#setupDismissListeners(grid);
+    }
   }
 
   /** @internal Parse all light-DOM shell elements into the plugin's state. */
@@ -730,21 +729,33 @@ export class ShellPlugin extends BaseGridPlugin<ShellConfig> {
       grid._hostElement.style.setProperty('--tbw-tool-panel-width', `${width}px`);
     });
 
-    // Click-outside dismiss for an open overlay tool panel.
-    this.#clickOutsideCleanup?.();
-    this.#clickOutsideCleanup = setupClickOutsideDismiss(grid._hostElement, shellConfig, state, () =>
-      this.closeToolPanel(),
-    );
-
-    // Escape-to-close dismiss for overlay tool panels.
-    this.#escapeDismissCleanup?.();
-    this.#escapeDismissCleanup = setupEscapeDismiss(shellConfig, state, () => this.closeToolPanel());
+    this.#setupDismissListeners(grid);
   }
 
-  /** @internal Remove the document-level shell listeners. */
-  #teardownListeners(): void {
-    this.#resizeCleanup?.();
-    this.#resizeCleanup = undefined;
+  /**
+   * @internal (Re)attach the `document`-level click-outside and Escape dismiss
+   * listeners. Cleans the previous registration first, so it is idempotent.
+   */
+  #setupDismissListeners(grid: GridElement): void {
+    this.#teardownDismissListeners();
+    // `syncLightDom` can still re-wrap the chrome of a removed grid (the
+    // light-DOM observer outlives disconnect, and a top-level
+    // `gridConfig.shell.header` survives the plugin-less merge).
+    if (!grid._hostElement.isConnected) return;
+    // Reconnect merges dirty sources BEFORE plugins re-attach, so
+    // `effectiveConfig.shell` may lack this plugin's base layer. Re-apply it
+    // with `processConfig`'s precedence (only `toolPanel` is read here).
+    const shellConfig: ShellConfig = { ...this.resolvedConfig, ...grid.effectiveConfig?.shell };
+    const state = this.shellState;
+    const close = (): void => this.closeToolPanel();
+    // Click-outside dismiss for an open overlay tool panel.
+    this.#clickOutsideCleanup = setupClickOutsideDismiss(grid._hostElement, shellConfig, state, close);
+    // Escape-to-close dismiss for overlay tool panels.
+    this.#escapeDismissCleanup = setupEscapeDismiss(shellConfig, state, close);
+  }
+
+  /** @internal Remove the `document`-level dismiss listeners. */
+  #teardownDismissListeners(): void {
     this.#clickOutsideCleanup?.();
     this.#clickOutsideCleanup = undefined;
     this.#escapeDismissCleanup?.();
@@ -753,33 +764,12 @@ export class ShellPlugin extends BaseGridPlugin<ShellConfig> {
 
   /** @internal */
   override detach(): void {
-    // Non-destructive detach (Approach A): shell state and document listeners
-    // survive plugin re-inits. `#setupListeners` cleans-before-add on the next
-    // re-wrap, so there is nothing to tear down here. Real teardown happens in
-    // `disposeShellState()` on grid disconnect.
+    // Non-destructive detach (Approach A): shell state and the chrome-bound
+    // listeners survive plugin re-inits and disconnect/reconnect. Only the
+    // `document` listeners are removed (#723) — they would otherwise keep a
+    // disconnected grid reachable. `attach` (reconnect / re-init) or the next
+    // `afterStructuralRender` re-adds them.
+    this.#teardownDismissListeners();
     super.detach();
-  }
-
-  /**
-   * @internal Tear down shell state on grid disconnect (Approach A).
-   * Idempotent and harmless when no state exists.
-   */
-  disposeShellState(): void {
-    this.#teardownListeners();
-    this.#stopReanchorObserver();
-    this.#reanchorObserver = undefined;
-    // Unregister the light-DOM shell handlers (registered in `attach`). `detach`
-    // does not clear `this.grid`, so the reference is still valid here.
-    const grid = this.grid as GridElement | undefined;
-    if (grid && this.#shellChangeHandler) {
-      grid._unregisterLightDomHandler('tbw-grid-header');
-      grid._unregisterLightDomHandler('tbw-grid-tool-buttons');
-      grid._unregisterLightDomHandler('tbw-grid-tool-panel');
-      this.#shellChangeHandler = undefined;
-    }
-    if (this.#state) {
-      cleanupShellState(this.#state);
-      this.#controller?.setInitialized(false);
-    }
   }
 }

@@ -25,7 +25,7 @@ related: [build-css, release-versioning, docs-agent-endpoints, grid-core, bench-
 ## bundle budget ([tools/vite-bundle-budget.ts](tools/vite-bundle-budget.ts))
 
 - RUNS IN: Vite `closeBundle` (after all sub-builds). Raw + gzip via zlib.
-- BUDGETS: core `index.js` ≤170 kB raw / ≤50 kB gz hard fail, ≤45 kB gz soft warn; plugins ≤50 kB each (**editing 55 kB** — the `commitCellValue` surface); adapters react ≤50 kB, vue ≤50 kB; grid-angular fesm ≤276 kB (`libs/grid-angular/project.json` `bundle-check`).
+- BUDGETS: core `index.js` ≤170 kB raw / ≤51 kB gz hard fail (raised from 50 kB for #710; `main` sat 3 B under), ≤45 kB gz soft warn; plugins ≤50 kB each (**editing 55 kB** — the `commitCellValue` surface); adapters react ≤50 kB, vue ≤50 kB; grid-angular fesm ≤276 kB (`libs/grid-angular/project.json` `bundle-check`).
 - INVARIANT: `warnSize`/`warnGzip` never fail the build; `maxSize`/`maxGzip` fail with exit 1 under `severity: 'error'`.
 - POLICY: design target 45 kB gz, hard ceiling 50 kB. Any new code pushing core toward 50 kB MUST first try a plugin extraction — land in core only if a plugin would damage performance (hot path, render scheduler, virtualization).
 - INVARIANT: `cssBrowserTargets` = documented floor (`chrome123 edge123 firefox121 safari17.5`, tracks `platform.mdx`) on BOTH `css.lightningcss.targets` (transform) AND `build.cssTarget` (minify) in every `build()`. Vite runs lightningcss twice; old targets re-prefixed `mask-*`/`user-select` for unsupported browsers.

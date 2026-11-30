@@ -35,7 +35,6 @@ describe('applySort — field switches', () => {
       _columns: COLUMNS,
       _sortState: { field: 'salary', direction: 1 as const },
       __sortEpoch: accessorCacheRevision,
-      __originalOrder: rows,
       __rowRenderEpoch: 0,
       _rowPool: [],
       query: () => [],

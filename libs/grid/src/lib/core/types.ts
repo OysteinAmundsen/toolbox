@@ -469,7 +469,6 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
   sourceRows: T[];
   /** Framework adapter instance (set by Grid directives). @internal */
   __frameworkAdapter?: FrameworkAdapter;
-  __originalOrder: T[];
   /** Accessor cache revision for the last valid direct built-in sort. @internal */
   __sortEpoch?: number;
   __rowRenderEpoch: number;
@@ -585,8 +584,10 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
   /** @internal */ _updateAriaCounts(totalRows: number): void;
   /** @internal 1-based `aria-colindex` per rendered column; unset when unwindowed (#642). */
   _ariaColIndex?: number[];
-  /** @internal */ _requestSchedulerPhase(phase: RenderPhase, source: string): void;
+  /** @internal */ _requestSchedulerPhase(phase: RenderPhase, source?: string): void;
   /** @internal */ _rebuildRowIdMap(): void;
+  /** @internal Record `_rows` as the row model of the current inputs (#710); `sortOnly` for direct sorts. */
+  _markRowModelCurrent?(sortOnly?: boolean): void;
   /** @internal */ _emitDataChange(): void;
   /** @internal */ _getPluginRowHeight(row: T, index: number): number | undefined;
   /** @internal */ _adjustPluginVirtualStart(start: number, scrollTop: number, rowHeight: number): number | undefined;

@@ -31,7 +31,6 @@ function makeGrid(opts: Partial<any> = {}) {
     _bodyEl: host.querySelector('.rows') as HTMLElement,
     _rowPool: [],
     _sortState: opts._sortState || null,
-    __originalOrder: opts.__originalOrder || null,
     __rowRenderEpoch: 0,
     _pluginManager: opts._pluginManager || undefined,
     query: () => [],
@@ -65,29 +64,25 @@ function makeGrid(opts: Partial<any> = {}) {
       (() => {
         /* noop */
       }),
+    // Stand-in for #rebuildRowModel with no sort and no plugins: the source passes through.
+    _schedulerProcessRows: vi.fn(function (this: any) {
+      this._rows = this.sourceRows;
+    }),
     __events: events,
   };
   grid.sourceRows = grid._rows;
   return grid;
 }
 
-describe('clearSort / applySort original-order snapshot', () => {
-  it('applySort snapshots the unsorted order once, not when re-sorting', () => {
-    const g = makeGrid();
-    applySort(g, g._columns[0], 1);
-    expect(g.__originalOrder.map((r: any) => r.id)).toEqual([3, 1, 2]);
-    applySort(g, g._columns[0], -1);
-    expect(g.__originalOrder.map((r: any) => r.id)).toEqual([3, 1, 2]);
-  });
-
-  it('clearSort restores the snapshot and emits direction 0 for the given column', () => {
+describe('clearSort', () => {
+  it('rebuilds the unsorted row model and emits direction 0 for the given column', () => {
     const g = makeGrid();
     applySort(g, g._columns[1], 1);
     clearSort(g, { field: 'name' });
 
     expect(g._sortState).toBeNull();
+    expect(g._schedulerProcessRows).toHaveBeenCalledOnce();
     expect(g._rows.map((r: any) => r.id)).toEqual([3, 1, 2]);
-    expect(g.__originalOrder).toEqual([]);
     expect(g.__events.at(-1).detail).toEqual({ field: 'name', direction: 0 });
   });
 });
@@ -115,14 +110,6 @@ describe('toggleSort', () => {
     toggleSort(g, col);
     toggleSort(g, col);
     expect(g._sortState).toBeNull();
-  });
-
-  it('saves original order before first sort', () => {
-    const g = makeGrid();
-    const originalIds = g._rows.map((r: any) => r.id);
-    const col = g._columns[0];
-    toggleSort(g, col);
-    expect(g.__originalOrder.map((r: any) => r.id)).toEqual(originalIds);
   });
 
   it('restores original order when sort cleared', () => {
@@ -543,19 +530,6 @@ describe('reapplyCoreSort', () => {
     const result = reapplyCoreSort(g, input);
     expect(result.map((r: any) => r.id)).toEqual([1, 2, 3]);
   });
-
-  it('updates __originalOrder to the current (unsorted) input', () => {
-    const g = makeGrid({
-      _sortState: { field: 'id', direction: 1 },
-      __originalOrder: [{ id: 99 }], // stale
-    });
-    const input = [
-      { id: 3, name: 'C', value: 30 },
-      { id: 1, name: 'A', value: 10 },
-    ];
-    reapplyCoreSort(g, input);
-    expect(g.__originalOrder.map((r: any) => r.id)).toEqual([3, 1]);
-  });
 });
 
 describe('sorting with row-structure plugins (grouping/tree/pivot)', () => {
@@ -572,7 +546,7 @@ describe('sorting with row-structure plugins (grouping/tree/pivot)', () => {
       const g = makeGridWithRowStructurePlugins();
       applySort(g, g._columns[0], 1);
 
-      expect(g._requestSchedulerPhase).toHaveBeenCalledWith(4, 'sort-apply');
+      expect(g._requestSchedulerPhase).toHaveBeenCalledWith(4);
     });
 
     it('sets _sortState before delegating to scheduler', () => {
@@ -627,7 +601,7 @@ describe('sorting with row-structure plugins (grouping/tree/pivot)', () => {
       toggleSort(g, col); // clear
 
       expect(g._sortState).toBeNull();
-      expect(g._requestSchedulerPhase).toHaveBeenCalledWith(4, 'sort-clear');
+      expect(g._requestSchedulerPhase).toHaveBeenCalledWith(4);
     });
 
     it('emits sort-change with direction 0 on scheduler-delegated clear', () => {
@@ -642,16 +616,16 @@ describe('sorting with row-structure plugins (grouping/tree/pivot)', () => {
       expect(lastEvent.detail).toEqual({ field: 'id', direction: 0 });
     });
 
-    it('does NOT restore __originalOrder directly when clearing with row-structure plugins', () => {
+    it('delegates the clear to the scheduler with row-structure plugins', () => {
       const g = makeGridWithRowStructurePlugins();
       const col = g._columns[0];
-      toggleSort(g, col); // asc — saves __originalOrder
+      toggleSort(g, col); // asc
       toggleSort(g, col); // desc
-      toggleSort(g, col); // clear — should NOT directly set _rows
+      toggleSort(g, col); // clear — should NOT rebuild synchronously
 
-      // _rows should not have been directly manipulated to __originalOrder.
       // The scheduler handles it via #rebuildRowModel.
-      expect(g._requestSchedulerPhase).toHaveBeenCalledWith(4, 'sort-clear');
+      expect(g._schedulerProcessRows).not.toHaveBeenCalled();
+      expect(g._requestSchedulerPhase).toHaveBeenCalledWith(4);
     });
   });
 

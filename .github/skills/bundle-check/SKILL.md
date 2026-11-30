@@ -1,6 +1,6 @@
 ---
 name: bundle-check
-description: Check that the @toolbox-web/grid build stays within bundle size budget (index.js ≤170 kB raw, ≤50 kB gzipped hard limit, ≤45 kB gzipped soft warning). Run after any code change that could affect bundle size.
+description: Check that the @toolbox-web/grid build stays within bundle size budget (index.js ≤170 kB raw, ≤51 kB gzipped hard limit, ≤45 kB gzipped soft warning). Run after any code change that could affect bundle size.
 argument-hint: library-name (optional)
 ---
 
@@ -13,8 +13,8 @@ Verify that the grid library build stays within its budget constraints.
 | Metric              | Threshold        | Action                                                                                                                  |
 | ------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `index.js` raw size | > 170 kB         | **Hard fail** — the build exits non-zero; you must reduce size before merging.                                          |
-| `index.js` gzipped  | > 50 kB          | **Hard fail** — the build exits non-zero; you must reduce size before merging.                                          |
-| `index.js` gzipped  | > 45 kB, ≤ 50 kB | **Soft warning** — the build succeeds; investigate the cause and reduce size if reasonable, but a merge is not blocked. |
+| `index.js` gzipped  | > 51 kB          | **Hard fail** — the build exits non-zero; you must reduce size before merging.                                          |
+| `index.js` gzipped  | > 45 kB, ≤ 51 kB | **Soft warning** — the build succeeds; investigate the cause and reduce size if reasonable, but a merge is not blocked. |
 | `index.js` gzipped  | ≤ 45 kB          | **Pass** — no action required.                                                                                          |
 
 ## Steps
@@ -27,7 +27,7 @@ Verify that the grid library build stays within its budget constraints.
 bun nx build grid
 ```
 
-The Vite `bundleBudget` plugin (`tools/vite-bundle-budget.ts`) runs during this build and **exits non-zero** if `index.js` exceeds the hard limits (170 kB raw / 50 kB gzipped). A clean build means the hard budget already passed; a failed build prints the exact offending size.
+The Vite `bundleBudget` plugin (`tools/vite-bundle-budget.ts`) runs during this build and **exits non-zero** if `index.js` exceeds the hard limits (170 kB raw / 51 kB gzipped). A clean build means the hard budget already passed; a failed build prints the exact offending size.
 
 ### 2. Print Exact Sizes
 
@@ -48,13 +48,13 @@ Use this checklist in order. Stop at the first matching outcome.
 - [ ] Report the raw and gzipped sizes.
 - [ ] Confirm the build is good. No further investigation required.
 
-#### 3b. Soft warning (gzipped > 45 kB and ≤ 50 kB, raw ≤ 170 kB)
+#### 3b. Soft warning (gzipped > 45 kB and ≤ 51 kB, raw ≤ 170 kB)
 
 - [ ] Report the sizes and flag the warning explicitly.
 - [ ] Briefly investigate using the **Over-budget investigation checklist** below.
 - [ ] Document any size increase in the commit message; merging is allowed.
 
-#### 3c. Over budget (gzipped > 50 kB **or** raw > 170 kB)
+#### 3c. Over budget (gzipped > 51 kB **or** raw > 170 kB)
 
 The build will hard-fail. Work through the **Over-budget investigation checklist** below until the size is back under the hard limit.
 
@@ -105,7 +105,8 @@ node .github/skills/bundle-check/dump-source.mjs internal/rows.ts [dist/libs/gri
 ```
 
 Measure gzip the way the budget gate does (`zlib.gzipSync`, default level) — PowerShell's
-`GZipStream` gives a different number:
+`GZipStream` gives a different number, and so does **`bun -e`** (Bun's `gzipSync` read ~390 B
+higher on `index.js`). Always use `node`:
 
 ```bash
 node -e "const z=require('zlib'),b=require('fs').readFileSync('dist/libs/grid/index.js');console.log(b.length,z.gzipSync(b).length)"

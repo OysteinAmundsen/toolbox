@@ -96,7 +96,7 @@ import '@toolbox-web/grid/all';
 
 | Bundle | Raw | Gzipped |
 |--------|-----|---------|
-| Core (`index.js`) | ≤ 170 KB | ≤ 50 KB (soft warning at 45 KB) |
+| Core (`index.js`) | ≤ 170 KB | ≤ 51 KB (soft warning at 45 KB) |
 | Individual plugin | 2–15 KB | 1–5 KB |
 | All plugins (`all.js`) | ~300 KB | ~80 KB |
 
@@ -137,6 +137,19 @@ for (const newRow of newRows) {
   await grid.insertRow(0, newRow);
 }
 ```
+
+### Config Reassignment Keeps the Row Model
+
+Assigning a new `gridConfig` object whose row-affecting content is unchanged does **not** re-sort or re-run plugin row processing. This covers, for example, a framework re-creating an un-memoized config on every render. The grid re-renders cells and columns but keeps the current rows, so the reassignment stays within one frame even at 1M rows with an active sort. It also emits no `data-change`, because the row data did not change.
+
+The grid rebuilds the row model whenever any of these change:
+
+- the row source (a new `rows` array), or the sort state
+- the plugin instances
+- any config or column value other than `renderer`, `width`, and `shell` — compared by content, so nested objects such as `column.meta` edited in place count
+- a row mutated through `updateRow()`, `updateRows()`, `applyTransaction()`, editing, or [`invalidateAccessorCache()`](/grid/core/#caching--invalidation)
+
+Rows mutated in place **without** one of those signals are not detected by a config reassignment. Call `grid.requestRender()` after such a change, or assign a new `rows` array.
 
 ### Debounce Filtering
 

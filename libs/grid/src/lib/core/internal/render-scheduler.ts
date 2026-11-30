@@ -18,7 +18,7 @@
  * - VIRTUALIZATION (2): Virtual window recalculation (scroll, resize)
  * - HEADER (3): Header re-render only
  * - ROWS (4): Row model rebuild + header + template + virtual window
- * - COLUMNS (5): Column processing + rows phase work
+ * - COLUMNS (5): Column processing + rows phase work (except safe config-only reuse)
  * - FULL (6): Complete render including config merge
  *
  * @example
@@ -53,7 +53,7 @@ export const RenderPhase = {
   HEADER: 3,
   /** Row model rebuild (includes HEADER) */
   ROWS: 4,
-  /** Column processing (includes ROWS) */
+  /** Column processing (normally includes ROWS) */
   COLUMNS: 5,
   /** Full render including config merge (includes COLUMNS) */
   FULL: 6,
@@ -74,6 +74,8 @@ export class RenderScheduler {
 
   /** Current pending phase (0 = none pending) */
   #pendingPhase: RenderPhase | 0 = 0;
+  /** Row-model reuse check of a lone config-only COLUMNS request (#710). */
+  #configRowCheck?: () => boolean;
 
   /** RAF handle for cancellation */
   #rafHandle = 0;
@@ -106,9 +108,20 @@ export class RenderScheduler {
    * Multiple requests are batched - the highest phase wins.
    *
    * @param phase - The render phase to execute
-   * @param _source - Debug identifier for what triggered this request (unused, kept for API compatibility)
+   * @param _source - Debug identifier (unused; core passes none to save bundle bytes)
+   * @param canReuseRows - Evaluated after `mergeConfig`; `true` skips `processRows`. Dropped as soon as
+   *   any other ROWS-or-higher request joins the same flush (#710).
    */
-  requestPhase(phase: RenderPhase, _source: string): void {
+  requestPhase(phase: RenderPhase, _source?: string, canReuseRows?: () => boolean): void {
+    if (phase >= RenderPhase.ROWS) {
+      // Reuse survives coalescing only while every ROWS+ request in this flush carries a check,
+      // and only if all of them pass.
+      const previous = this.#configRowCheck;
+      this.#configRowCheck =
+        this.#pendingPhase < RenderPhase.ROWS
+          ? canReuseRows
+          : previous && canReuseRows && (() => previous() && canReuseRows());
+    }
     // Merge to highest phase
     if (phase > this.#pendingPhase) {
       this.#pendingPhase = phase;
@@ -126,12 +139,12 @@ export class RenderScheduler {
    * `processRows` hook (e.g. new pivot column keys, #608), it joins the running flush, whose column
    * steps have not run yet, instead of a second frame that would paint rows against stale columns.
    */
-  requestColumns(source: string): void {
+  requestColumns(): void {
     if (this.#inRowHooks) {
       this.#rowHookColumns = true;
       return;
     }
-    this.requestPhase(RenderPhase.COLUMNS, source);
+    this.requestPhase(RenderPhase.COLUMNS);
   }
 
   /**
@@ -140,9 +153,9 @@ export class RenderScheduler {
    * template, header and row cells rebuilt: a HEADER flush plus `_schedulerRewindow`, not a COLUMNS
    * flush that would re-merge the config and re-run `processRows` over every row.
    */
-  requestWindow(source: string): void {
+  requestWindow(): void {
     this.#windowDirty = true;
-    this.requestPhase(RenderPhase.HEADER, source);
+    this.requestPhase(RenderPhase.HEADER);
   }
 
   /**
@@ -259,6 +272,8 @@ export class RenderScheduler {
    */
   #flush(): void {
     this.#rafHandle = 0;
+    const configRowCheck = this.#configRowCheck;
+    this.#configRowCheck = undefined;
     const windowDirty = this.#windowDirty;
     this.#windowDirty = false;
     const pendingReadyResolve = this.#pendingReadyResolve;
@@ -295,10 +310,10 @@ export class RenderScheduler {
         this.#grid._schedulerMergeConfig();
       }
 
-      // Phase 4 (ROWS): Rebuild row model
+      // Phase 4 (ROWS): Rebuild row model unless this batch contains only reusable config requests.
       // NOTE: processRows MUST run before processColumns because tree plugin's
       // processColumns depends on flattenedRows populated by processRows
-      if (phase >= RenderPhase.ROWS) {
+      if (phase >= RenderPhase.ROWS && !configRowCheck?.()) {
         this.#flushingRows = true;
         try {
           this.#grid._schedulerProcessRows();

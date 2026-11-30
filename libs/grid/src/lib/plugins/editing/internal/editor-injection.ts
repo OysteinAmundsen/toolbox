@@ -136,7 +136,10 @@ export function injectEditor<T>(
   };
   const cancel = () => {
     editFinalized = true;
-    if (isSafePropertyKey(column.field)) writeCellField(resolveCurrentRow().row, column.field, originalValue);
+    if (isSafePropertyKey(column.field)) {
+      grid.__sortEpoch = undefined;
+      writeCellField(resolveCurrentRow().row, column.field, originalValue);
+    }
   };
 
   const editorHost = document.createElement('div');

@@ -6,7 +6,7 @@
 
 import type { ColumnConfig, GridHost, InternalGrid, SortHandler, SortState } from '../types';
 import { announce, getA11yMessage } from './aria';
-import { createFieldReader, isPlainField, resolveCellValue } from './value-accessor';
+import { accessorCacheRevision, createFieldReader, isPlainField, resolveCellValue } from './value-accessor';
 
 /**
  * Default comparator used when no column-level `sortComparator` is configured.
@@ -352,6 +352,26 @@ export function reapplyCoreSort<T>(grid: InternalGrid<T>, rows: T[], skipOrigina
   return result as T[];
 }
 
+function rowsInSourceOrder<T>(grid: GridHost<T>): T[] {
+  // Count occurrences so filtered rows stay excluded, even when source references repeat.
+  const rows = grid._rows;
+  const remaining = new Map<T, number>();
+  for (const row of rows) remaining.set(row, (remaining.get(row) || 0) + 1);
+  const source = grid.query?.<T[]>('sortSource')[0] ?? grid.sourceRows;
+  const ordered: T[] = [];
+  for (const list of [source, rows]) {
+    for (const row of list) {
+      const count = remaining.get(row);
+      if (count) {
+        remaining.set(row, count - 1);
+        ordered.push(row);
+      }
+    }
+    if (ordered.length === rows.length) break;
+  }
+  return ordered;
+}
+
 /**
  * Apply a concrete sort direction to rows.
  *
@@ -363,8 +383,9 @@ export function reapplyCoreSort<T>(grid: InternalGrid<T>, rows: T[], skipOrigina
  * This prevents sorting from corrupting plugin-generated row structures.
  */
 export function applySort(grid: GridHost, col: ColumnConfig<any>, dir: 1 | -1): void {
+  const previousSort = grid._sortState;
   // Snapshot the unsorted order once, so clearing the sort can restore it.
-  if (!grid._sortState) grid.__originalOrder = grid._rows.slice();
+  if (!previousSort) grid.__originalOrder = grid._rows.slice();
   grid._sortState = { field: col.field, direction: dir };
 
   // When row-model plugins are active, delegate to the render scheduler.
@@ -378,25 +399,33 @@ export function applySort(grid: GridHost, col: ColumnConfig<any>, dir: 1 | -1): 
   }
 
   // Fast path: no row-model plugins — sort _rows directly.
-  const sortState: SortState = { field: col.field, direction: dir };
   const columns = grid._columns as ColumnConfig<any>[];
 
   // Get custom handler from effectiveConfig, or use built-in
   const handler: SortHandler<any> = grid.effectiveConfig?.sortHandler ?? builtInSort;
+  const isBuiltIn = handler === builtInSort;
+  const sortRevision = accessorCacheRevision;
+  // Same-field flips can reuse the previous stable result unless a row mutation invalidated it.
+  const needsSourceOrder = previousSort
+    ? previousSort.field !== col.field || grid.__sortEpoch !== sortRevision || !isBuiltIn
+    : grid._rows !== grid.sourceRows;
+  const input = needsSourceOrder ? rowsInSourceOrder(grid) : grid._rows;
 
   // Reference equality gate — see comment in reapplyCoreSort above.
-  if (handler === builtInSort) {
+  if (isBuiltIn) {
     // Sort a copy, never `_rows` in place: `_rows` can BE the consumer's `rows`
     // array (core hands `#rows` through when unsorted) or a plugin stage's cached
     // result (e.g. Filtering's `cachedResult`, reused while its input is unchanged).
     // The O(n) copy is small next to the O(n log n) sort.
-    grid._rows = grid._rows.slice();
-    executeBuiltInSortInPlace(grid._rows as any[], sortState.field, dir, columns);
+    grid._rows = needsSourceOrder ? input : input.slice();
+    executeBuiltInSortInPlace(grid._rows as any[], col.field, dir, columns);
+    grid.__sortEpoch = sortRevision;
     finalizeSortResult(grid, grid._rows, col, dir);
     return;
   }
 
-  const result = handler(grid._rows, sortState, columns);
+  grid.__sortEpoch = undefined;
+  const result = handler(input, { field: col.field, direction: dir }, columns);
 
   // Handle async (Promise) or sync result
   if (result && typeof (result as Promise<unknown[]>).then === 'function') {

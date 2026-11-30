@@ -34,6 +34,7 @@ function makeGrid(opts: Partial<any> = {}) {
     __originalOrder: opts.__originalOrder || null,
     __rowRenderEpoch: 0,
     _pluginManager: opts._pluginManager || undefined,
+    query: () => [],
     findHeaderRow: function () {
       return this._headerRowEl;
     },
@@ -66,6 +67,7 @@ function makeGrid(opts: Partial<any> = {}) {
       }),
     __events: events,
   };
+  grid.sourceRows = grid._rows;
   return grid;
 }
 
@@ -163,6 +165,39 @@ describe('toggleSort', () => {
 });
 
 describe('applySort', () => {
+  it('preserves sparse view entries when reconstructing source order', () => {
+    const first = { value: 1 };
+    const second = { value: 1 };
+    const source = new Array<typeof first | undefined>(3);
+    source[0] = first;
+    source[2] = second;
+    const g = makeGrid({
+      rows: source.slice(),
+      columns: [{ field: 'value' }],
+      _sortState: { field: 'other', direction: 1 },
+    });
+    g.sourceRows = source;
+
+    applySort(g, g._columns[0], 1);
+    expect(g._rows).toEqual([first, second, undefined]);
+  });
+
+  it('preserves repeated and non-source rows without restoring excluded rows on a field switch', () => {
+    const repeated = { id: 'repeated', value: 1 };
+    const included = { id: 'included', value: 1 };
+    const excluded = { id: 'excluded', value: 1 };
+    const extra = { id: 'extra', value: 1 };
+    const g = makeGrid({
+      rows: [included, extra, repeated, repeated],
+      columns: [{ field: 'value' }],
+      _sortState: { field: 'id', direction: 1 },
+    });
+    g.sourceRows = [repeated, excluded, included, repeated];
+
+    applySort(g, g._columns[0], 1);
+    expect(g._rows).toEqual([repeated, included, repeated, extra]);
+  });
+
   it('sorts rows ascending by field', () => {
     const g = makeGrid();
     applySort(g, g._columns[0], 1);

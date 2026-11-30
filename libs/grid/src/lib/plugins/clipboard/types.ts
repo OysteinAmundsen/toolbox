@@ -544,6 +544,7 @@ export function defaultPasteHandler(detail: PasteDetail, grid: GridElement): voi
       // the value-accessor cache per field (row identity is unchanged), matching
       // RowManager.updateRow — otherwise a `column.valueAccessor` display can go
       // stale after paste.
+      grid.__sortEpoch = undefined;
       for (const [field, value] of Object.entries(changes)) {
         writeCellField(row, field, value);
         invalidateAccessorCache(row as object, field);

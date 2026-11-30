@@ -221,6 +221,10 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
         description:
           'Returns a Map<rowId, row> of the in-progress row-mode edit row (or undefined when none), so structural plugins (Hierarchy) keep the edited object when rows are replaced with new objects at any nesting level',
       },
+      {
+        type: 'sortSource',
+        description: 'Returns source rows with the in-progress row-mode edit substituted for sorting.',
+      },
     ],
   };
 
@@ -848,6 +852,19 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
         return undefined;
       }
       return new Map<string, unknown>([[this.#activeEditRowId, this.#activeEditRowRef]]);
+    }
+    if (query.type === 'sortSource') {
+      if (this.#activeEditRow === -1 || this.#isGridMode || !this.#activeEditRowId || !this.#activeEditRowRef) {
+        return undefined;
+      }
+      const id = this.#activeEditRowId;
+      const edited = this.#activeEditRowRef;
+      const source = this.sourceRows;
+      const index = source.findIndex((row) => this.#safeGetRowId(row) === id);
+      if (index === -1 || source[index] === edited) return undefined;
+      const result = source.slice();
+      result[index] = edited;
+      return result;
     }
     return undefined;
   }
@@ -1871,6 +1888,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (!this.config.dirtyTracking) return;
     const row = this.grid.getRow(rowId) as T | undefined;
     if (!row) return;
+    this.#internalGrid.__sortEpoch = undefined;
     if (this.#dirty.revertRow(rowId, row)) {
       this.#emitDirtyChange(rowId, row, 'reverted');
       this.emitPluginEvent('cell-edit-reverted', { rowId });
@@ -1884,6 +1902,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   revertAll(): void {
     if (!this.config.dirtyTracking) return;
     const internalGrid = this.#internalGrid;
+    internalGrid.__sortEpoch = undefined;
     this.#dirty.revertAll((rowId) => internalGrid._getRowEntry(rowId)?.row as T | undefined);
     this.emitPluginEvent('cell-edit-reverted', {});
     this.requestRender();
@@ -2156,6 +2175,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    */
   #revertRowFromSnapshot(rowId: string | undefined, current: T, snapshot: T | undefined): void {
     if (!snapshot) return;
+    this.#internalGrid.__sortEpoch = undefined;
     Object.keys(snapshot as object).forEach((k) => {
       (current as Record<string, unknown>)[k] = (snapshot as Record<string, unknown>)[k];
     });
@@ -2295,6 +2315,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     const internalGrid = this.#internalGrid;
     const rowData = internalGrid._rows?.[snapshot.rowIndex];
     if (rowData) {
+      internalGrid.__sortEpoch = undefined;
       writeCellField(rowData, snapshot.field, snapshot.value);
       this.emitPluginEvent('cell-edit-reverted', { rowId: this.#safeGetRowId(rowData as T) });
     }
@@ -2831,6 +2852,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     // own key, but OTHER columns' `valueAccessor`s may derive from it while
     // being cached under their own `column.field`. Per-field invalidation would
     // refresh only this column and leave those dependent columns stale.
+    this.#internalGrid.__sortEpoch = undefined;
     writeCellField(rowData, field, newValue);
     invalidateAccessorCache(rowData as object);
     if (rowId) {

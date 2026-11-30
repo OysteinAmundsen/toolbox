@@ -129,6 +129,7 @@ export class RowManager<T = any> {
       const oldValue = readCellField(row, field);
       if (oldValue === newValue) continue;
 
+      grid.__sortEpoch = undefined;
       const responses = grid.query?.<boolean>('commitCellValue', {
         rowIndex: index,
         rowId: id,

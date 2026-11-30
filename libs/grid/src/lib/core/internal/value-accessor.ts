@@ -31,6 +31,8 @@ type CacheColumn<TRow> = ColumnConfig<TRow> & { [accessorCacheIdentity]?: object
 // the O(1) full reset (a WeakMap is not iterable, so it cannot be cleared
 // entry-by-entry). Never capture this reference in another binding.
 let accessorCache = new WeakMap<object, Map<string, WeakMap<object, CacheBox>>>();
+/** @internal Revision of explicit cache invalidations. */
+export let accessorCacheRevision = 0;
 
 // #region Nested dotted-path field access (issue #438)
 
@@ -276,6 +278,7 @@ export function resolveCellValue<TRow>(row: TRow, column: ColumnConfig<TRow>, ro
  * @since 2.2.0
  */
 export function invalidateAccessorCache(row?: object, field?: string): void {
+  accessorCacheRevision++;
   if (!row) {
     // Full reset: replace the WeakMap in O(1) (it is not iterable, so it
     // cannot be cleared entry-by-entry); the GC reclaims the old one. This

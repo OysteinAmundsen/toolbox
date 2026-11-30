@@ -470,6 +470,8 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
   /** Framework adapter instance (set by Grid directives). @internal */
   __frameworkAdapter?: FrameworkAdapter;
   __originalOrder: T[];
+  /** Accessor cache revision for the last valid direct built-in sort. @internal */
+  __sortEpoch?: number;
   __rowRenderEpoch: number;
   /** Latest window-only epoch; definition changes advance the render epoch past it. */
   __windowEpoch?: number;

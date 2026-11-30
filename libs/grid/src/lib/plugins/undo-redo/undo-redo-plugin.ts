@@ -162,6 +162,7 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
     const rows = this.rows as Record<string, unknown>[];
     const row = rows[action.rowIndex];
     if (!row) return;
+    this.grid.__sortEpoch = undefined;
     writeCellField(row, action.field, value);
   }
 

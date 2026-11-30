@@ -1,5 +1,7 @@
 import { bench, describe } from 'vitest';
-import { builtInSort, defaultComparator } from './sorting';
+import type { GridHost } from '../types';
+import { applySort, builtInSort, defaultComparator } from './sorting';
+import { accessorCacheRevision } from './value-accessor';
 
 // #region Data Generators
 
@@ -19,6 +21,33 @@ function generateRows(count: number) {
 }
 
 const COLUMNS = [{ field: 'name' }, { field: 'salary' }, { field: 'department' }];
+
+// #endregion
+
+// #region applySort — field switches
+
+describe('applySort — field switches', () => {
+  for (const count of [10_000, 100_000]) {
+    const rows = generateRows(count);
+    const grid = Object.assign(document.createElement('div'), {
+      _rows: rows.slice(),
+      sourceRows: rows,
+      _columns: COLUMNS,
+      _sortState: { field: 'salary', direction: 1 as const },
+      __sortEpoch: accessorCacheRevision,
+      __originalOrder: rows,
+      __rowRenderEpoch: 0,
+      _rowPool: [],
+      query: () => [],
+      _schedulerRenderHeader: () => undefined,
+      refreshVirtualWindow: () => undefined,
+    }) as GridHost;
+    bench(`${count / 1000}K rows`, () => {
+      const col = grid._sortState?.field === 'salary' ? COLUMNS[2] : COLUMNS[1];
+      applySort(grid, col, 1);
+    });
+  }
+});
 
 // #endregion
 

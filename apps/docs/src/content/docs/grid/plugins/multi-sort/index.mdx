@@ -13,6 +13,8 @@ import ShowSource from '@components/ShowSource.astro';
 
 This plugin is not needed if you only want single-column sorting — set `sortable: true` on the columns. This is built in to the core. Multi-Sort extends that functionality by enabling sorting by multiple columns at once—hold Shift and click additional column headers to build up a sort stack. Priority badges show the sort order, so users always know which column takes precedence.
 
+With built-in single-column sorting, rows with equal values retain their source order. A previous sort is not used as a secondary key; use Multi-Sort to specify secondary keys.
+
 ## Installation
 
 ```ts

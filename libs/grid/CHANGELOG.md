@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+* **grid:** keep equal single-column sort values in source order instead of inheriting the previous sort order ([#711](https://github.com/OysteinAmundsen/toolbox/issues/711)).
+
 ## [3.12.5](https://github.com/OysteinAmundsen/toolbox/compare/grid-3.12.4...grid-3.12.5) (2026-11-27)
 
 

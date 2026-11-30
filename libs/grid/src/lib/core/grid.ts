@@ -571,6 +571,7 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
   }
 
   __originalOrder: T[] = [];
+  declare __sortEpoch?: number;
 
   /**
    * Framework adapter instance set by framework directives (Angular Grid, React DataGrid).
@@ -618,6 +619,7 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     const next = Array.isArray(value) ? value : [];
     const oldValue = this.#rows;
     this.#rows = next;
+    this.__sortEpoch = undefined;
     if (oldValue !== next) {
       this.#queueUpdate('rows');
     }
@@ -647,6 +649,7 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
   /** @internal Used by RowManager for insertRow/removeRow mutations. */
   set sourceRows(rows: T[]) {
     this.#rows = Array.isArray(rows) ? rows : [];
+    this.__sortEpoch = undefined;
   }
 
   /**

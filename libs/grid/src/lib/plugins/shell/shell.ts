@@ -1267,60 +1267,6 @@ export function prepareForRerender(state: ShellState): void {
   // Allow light DOM content to be re-moved into new DOM
   state.lightDomContentMoved = false;
 }
-
-/**
- * Cleanup all shell state when grid disconnects.
- */
-export function cleanupShellState(state: ShellState): void {
-  // Clean up header content
-  for (const cleanup of state.headerContentCleanups.values()) {
-    cleanup();
-  }
-  state.headerContentCleanups.clear();
-
-  // Clean up panel content
-  for (const cleanup of state.panelCleanups.values()) {
-    cleanup();
-  }
-  state.panelCleanups.clear();
-
-  // Clean up toolbar contents
-  for (const cleanup of state.toolbarContentCleanups.values()) {
-    cleanup();
-  }
-  state.toolbarContentCleanups.clear();
-
-  // Call onDestroy for all toolbar contents
-  for (const content of state.toolbarContents.values()) {
-    content.onDestroy?.();
-  }
-
-  // Invoke onClose for all open panels
-  if (state.isPanelOpen) {
-    for (const sectionId of state.expandedSections) {
-      const panel = state.toolPanels.get(sectionId);
-      panel?.onClose?.();
-    }
-  }
-
-  // Reset panel state
-  state.isPanelOpen = false;
-  state.expandedSections.clear();
-
-  // Clear registrations
-  state.toolPanels.clear();
-  state.headerContents.clear();
-  state.toolbarContents.clear();
-  state.lightDomHeaderContent = [];
-
-  // Clear light DOM tracking sets (allow re-parsing)
-  state.lightDomToolPanelIds.clear();
-  state.adapterBoundToolPanelIds.clear();
-  state.lightDomToolbarContentIds.clear();
-
-  // Reset move tracking flag (allow re-initialization)
-  state.lightDomContentMoved = false;
-}
 // #endregion
 
 // #region DOM Construction

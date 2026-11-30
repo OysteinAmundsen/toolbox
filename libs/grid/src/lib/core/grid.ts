@@ -1487,16 +1487,9 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
       this.#scrollMeasureTimeout = 0;
     }
 
-    // Clean up plugin states
+    // Clean up plugin states. Plugins release disconnect-scoped resources in
+    // `detach()` (e.g. the shell's document dismiss listeners, #723).
     this.#destroyPlugins();
-
-    // Clean up shell state when an opt-in shell is attached (extraction #370).
-    // Resolve by name (not class identity) so the feature-attached instance is
-    // disposed even when its class differs from core's copy in the dist build
-    // (#374). `disposeShellState` also tears down the shell's document-level
-    // listeners. Loosely typed — core holds no ShellPlugin class reference.
-    const shellPlugin = this.#pluginManager?.getPluginByName('shell') as { disposeShellState?(): void } | undefined;
-    shellPlugin?.disposeShellState?.();
 
     // Cancel any ongoing touch momentum animation
     cancelMomentum(this.#touchState);

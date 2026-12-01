@@ -3,7 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ColumnConfig } from '../../core/types';
-import { decodePayload, TBW_ROW_DRAG_MIME } from '../shared/drag-drop-protocol';
+import { decodePayload, getCurrentDragSession, TBW_ROW_DRAG_MIME } from '../shared/drag-drop-protocol';
 import { ROW_DRAG_HANDLE_FIELD, RowDragDropPlugin } from './row-drag-drop-plugin';
 import type { RowMoveDetail } from './types';
 
@@ -18,7 +18,12 @@ function createGridMock(rows: any[] = []) {
     _columns: [] as any[],
     _bodyEl: bodyEl,
     getPluginByName: (_name: string): { getSelectedRowIndices?: () => number[] } | undefined => undefined,
-    _virtualization: { enabled: false, start: 0, end: rows.length },
+    _virtualization: {
+      enabled: false,
+      start: 0,
+      end: rows.length,
+      container: null as HTMLElement | null,
+    },
     gridConfig: {},
     getPlugin: () => undefined,
     queryPlugins: () => [],
@@ -982,6 +987,55 @@ describe('RowDragDropPlugin', () => {
       expect(rows.length).toBe(0);
     });
 
+    it('uses the owning grid scrollbar instead of a nested grid scrollbar', () => {
+      const childScrollbar = document.createElement('div');
+      childScrollbar.className = 'faux-vscroll';
+      Object.defineProperty(childScrollbar, 'scrollTop', { value: 100, writable: true });
+      gridEl.appendChild(childScrollbar);
+
+      const ownerScrollbar = document.createElement('div');
+      ownerScrollbar.className = 'faux-vscroll';
+      Object.defineProperty(ownerScrollbar, 'scrollTop', { value: 100, writable: true });
+      document.body.appendChild(ownerScrollbar);
+      grid._virtualization.container = ownerScrollbar;
+
+      const viewport = document.createElement('div');
+      viewport.className = 'rows-viewport';
+      viewport.getBoundingClientRect = () =>
+        ({
+          top: 0,
+          bottom: 200,
+        }) as DOMRect;
+      gridEl.appendChild(viewport);
+
+      const holder: { current: FrameRequestCallback | null } = { current: null };
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        holder.current = cb;
+        return 1;
+      });
+
+      const handle = gridEl.querySelector('.dg-row-drag-handle')!;
+      const startEvent = new Event('dragstart', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(startEvent, 'dataTransfer', {
+        value: { effectAllowed: '', setData: vi.fn() },
+        writable: true,
+      });
+      handle.dispatchEvent(startEvent);
+
+      const overEvent = new Event('dragover', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(overEvent, 'clientY', { value: 180 });
+      overEvent.preventDefault = vi.fn();
+      Object.defineProperty(overEvent, 'dataTransfer', {
+        value: { types: [TBW_ROW_DRAG_MIME], dropEffect: '' },
+        writable: true,
+      });
+      gridEl.dispatchEvent(overEvent);
+      holder.current?.(performance.now());
+
+      expect(ownerScrollbar.scrollTop).toBeGreaterThan(100);
+      expect(childScrollbar.scrollTop).toBe(100);
+    });
+
     it('dragend also clears drag classes on StickyRows clones in the own overlay (#581)', () => {
       // `.tbw-sticky-rows` is a `.rows` sibling; its clones keep the source row's classes.
       const viewport = document.createElement('div');
@@ -1023,7 +1077,35 @@ describe('RowDragDropPlugin', () => {
       dropEvent.preventDefault = vi.fn();
       gridEl.dispatchEvent(dropEvent);
 
+      expect(getCurrentDragSession()).toBeNull();
       expect(grid.dispatchEvent).toHaveBeenCalled();
+    });
+
+    it('clears cached drop position on virtual-window scroll', () => {
+      const handle = gridEl.querySelector('.dg-row-drag-handle')!;
+      const startEvent = new Event('dragstart', { bubbles: true }) as any;
+      Object.defineProperty(startEvent, 'dataTransfer', {
+        value: { effectAllowed: '', setData: vi.fn() },
+        writable: true,
+      });
+      handle.dispatchEvent(startEvent);
+
+      const row2Cell = gridEl.querySelectorAll('.data-grid-row')[1].querySelector('.cell')!;
+      const overEvent = new Event('dragover', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(overEvent, 'clientY', { value: 9999 });
+      overEvent.preventDefault = vi.fn();
+      Object.defineProperty(overEvent, 'dataTransfer', {
+        value: { types: [TBW_ROW_DRAG_MIME], dropEffect: '' },
+        writable: true,
+      });
+      row2Cell.dispatchEvent(overEvent);
+
+      expect(Reflect.get(plugin, 'dropRowIndex')).not.toBeNull();
+      expect(Reflect.get(plugin, 'dropTarget')).not.toBeNull();
+      plugin.onScrollRender();
+
+      expect(Reflect.get(plugin, 'dropRowIndex')).toBeNull();
+      expect(Reflect.get(plugin, 'dropTarget')).toBeNull();
     });
 
     it('should handle dragleave to clean up target classes', () => {

@@ -65,4 +65,28 @@ test.describe('Master-Detail Demos', () => {
       }
     }
   });
+
+  test('MasterDetail — SMIL javascript URL payload is stripped in the browser', async ({ page }) => {
+    await openDemo(page, 'master-detail/MasterDetailDefaultDemo');
+
+    await page.evaluate(() => {
+      const grid = document.querySelector('tbw-grid');
+      if (!grid) throw new Error('Grid not found');
+      const payload =
+        '<svg><a><set attributeName="href" to="javascript:alert(document.domain)"/>' +
+        '<text>click me</text></a></svg>';
+      grid.gridConfig = {
+        features: {
+          masterDetail: {
+            detailRenderer: () => payload,
+          },
+        },
+      };
+    });
+
+    const expandBtn = page.locator('tbw-grid .master-detail-toggle[role="button"]').first();
+    await expandBtn.click();
+    await expect(page.locator('tbw-grid .master-detail-row')).toBeVisible();
+    await expect(page.locator('tbw-grid .master-detail-row set, tbw-grid .master-detail-row animate')).toHaveCount(0);
+  });
 });

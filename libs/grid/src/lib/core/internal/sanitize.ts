@@ -57,6 +57,12 @@ const DANGEROUS_ATTR_PATTERN = /^on\w+$/i;
  */
 const URL_ATTRS = new Set('href|src|action|formaction|data|srcdoc|xlink:href|poster|srcset'.split('|'));
 
+/** SVG SMIL elements can mutate URL and event attributes on another element. */
+const SMIL_TAGS = new Set(['animate', 'set', 'animatetransform', 'animatemotion']);
+
+/** Attributes on SMIL elements that can carry URL values. */
+const SMIL_URL_ATTRS = new Set(['values', 'to', 'from', 'by']);
+
 /**
  * Protocol patterns that are dangerous in URLs. Tested against the value AFTER
  * {@link normalizeUrlForSchemeCheck}, which is why there is no leading `\s*`.
@@ -194,6 +200,27 @@ function sanitizeNode(root: DocumentFragment | Element, keepTags?: ReadonlySet<s
     if (DANGEROUS_TAGS.has(tagName) && !keepTags?.has(tagName)) {
       toRemove.push(el);
       continue;
+    }
+
+    // SVG SMIL elements can set href or event attributes on a parent/child
+    // link at runtime, even when the original SVG markup contains no URL.
+    if (SMIL_TAGS.has(tagName)) {
+      const attributeName = el.getAttribute('attributeName')?.trim().toLowerCase();
+      if (attributeName === 'href' || attributeName === 'xlink:href' || attributeName?.startsWith('on')) {
+        toRemove.push(el);
+        continue;
+      }
+
+      const hasDangerousUrlValue = Array.from(el.attributes).some((attr) => {
+        if (!SMIL_URL_ATTRS.has(attr.name.toLowerCase())) return false;
+        return attr.value
+          .split(';')
+          .some((value) => DANGEROUS_URL_PROTOCOL.test(normalizeUrlForSchemeCheck(value)));
+      });
+      if (hasDangerousUrlValue) {
+        toRemove.push(el);
+        continue;
+      }
     }
 
     // SVG elements need special handling - they can contain script-like behavior

@@ -541,8 +541,13 @@ export abstract class BaseGridPlugin<TConfig = unknown> implements GridPlugin {
   /** Plugin configuration - merged with defaults in attach() */
   protected config!: TConfig;
 
-  /** User-provided configuration from constructor */
-  protected readonly userConfig: Partial<TConfig>;
+  /**
+   * User-provided configuration from constructor. Initially the consumer's own
+   * object (by reference); never written through. Config refreshes/merges
+   * rebind this field to a fresh object instead, so frozen or shared consumer
+   * configs are never mutated (#744).
+   */
+  protected userConfig: Partial<TConfig>;
 
   /**
    * Plugin-level AbortController for event listener cleanup.
@@ -630,12 +635,9 @@ export abstract class BaseGridPlugin<TConfig = unknown> implements GridPlugin {
         throw new Error(code);
       }
     }
-    // Mutate userConfig in place so re-attach picks it up via attach().
-    // `userConfig` is declared `readonly` to prevent reassigning the binding,
-    // but the object's own properties are intentionally mutable for this
-    // alias-collapse pre-pass. A single cast to a record is enough — no
-    // `as unknown as` double-cast needed.
-    Object.assign(this.userConfig as Record<string, unknown>, merged);
+    // Rebind rather than mutate: `userConfig` may be the consumer's (possibly
+    // frozen or shared) object. attach() reads the new binding. (#744)
+    this.userConfig = merged as Partial<TConfig>;
   }
 
   /**
@@ -654,18 +656,12 @@ export abstract class BaseGridPlugin<TConfig = unknown> implements GridPlugin {
    * @internal Plugin infrastructure (used by the grid feature gate).
    */
   refreshUserConfigFrom(other: BaseGridPlugin<TConfig>): void {
-    const target = this.userConfig as Record<string, unknown>;
-    // Snapshot the source BEFORE clearing `target`. A feature factory may
-    // store the consumer's config object by reference (e.g. `new
-    // ContextMenuPlugin(config)`), and a consumer that passes the *same* config
-    // object across re-resolutions (common when `gridConfig` is a recomputed
-    // Angular `computed()`) makes `this.userConfig === other.userConfig`.
-    // Without this snapshot, the `delete` loop below would empty that shared
-    // object first, then `Object.assign` would copy back nothing — silently
-    // wiping the config and falling back to plugin defaults. (#contextMenu)
-    const source = { ...(other.userConfig as Record<string, unknown>) };
-    for (const key of Object.keys(target)) delete target[key];
-    Object.assign(target, source);
+    // Rebind to a snapshot; never write through `this.userConfig`. A feature
+    // factory stores the consumer's config object by reference (e.g. `new
+    // SelectionPlugin(config)`), so clearing/assigning in place would wipe a
+    // config shared with `other` (#contextMenu), throw on a frozen config, or
+    // overwrite a consumer constant with another feature value (#744).
+    this.userConfig = { ...other.userConfig };
   }
 
   /**

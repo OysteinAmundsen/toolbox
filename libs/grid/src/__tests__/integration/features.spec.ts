@@ -112,6 +112,43 @@ describe('gridConfig.features integration', () => {
 
     warnSpy.mockRestore();
   });
+
+  // #744: re-resolving features must never write into the consumer's config.
+  it('re-resolving a frozen feature config keeps every plugin attached', async () => {
+    const SEL = Object.freeze({ mode: 'row' as const });
+    grid = document.createElement('tbw-grid');
+    grid.gridConfig = { columns: [{ field: 'name' }], features: { selection: SEL } };
+    grid.rows = [{ name: 'Alice' }];
+    document.body.appendChild(grid);
+    await waitUpgrade(grid);
+
+    grid.gridConfig = { columns: [{ field: 'name' }], features: { selection: SEL } };
+    await waitUpgrade(grid);
+
+    expect(grid.getPluginByName('selection')?.getSelection().mode).toBe('row');
+    expect(SEL).toEqual({ mode: 'row' });
+  });
+
+  it('switching between feature config constants leaves them untouched', async () => {
+    const ROW = { mode: 'row' as const };
+    const CELL = { mode: 'cell' as const };
+    const setSelection = async (selection: typeof ROW | typeof CELL) => {
+      grid.gridConfig = { columns: [{ field: 'name' }], features: { selection } };
+      await waitUpgrade(grid);
+    };
+    grid = document.createElement('tbw-grid');
+    grid.rows = [{ name: 'Alice' }];
+    document.body.appendChild(grid);
+    await setSelection(ROW);
+
+    await setSelection(CELL);
+    expect(grid.getPluginByName('selection').getSelection().mode).toBe('cell');
+
+    await setSelection(ROW);
+    expect(grid.getPluginByName('selection').getSelection().mode).toBe('row');
+    expect(ROW).toEqual({ mode: 'row' });
+    expect(CELL).toEqual({ mode: 'cell' });
+  });
 });
 
 describe('grid.on() typed event helper', () => {

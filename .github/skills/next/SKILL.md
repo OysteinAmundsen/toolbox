@@ -55,7 +55,8 @@ For each remaining issue it computes objective `signals`:
 The shortlist is every eligible issue in the best priority tier (`P1` → `P3` → unlabelled), pre-sorted on
 those signals. It also includes any lower-tier issue flagged `security` or `regression`. Each entry carries
 the issue's `summary` and `actual` excerpts, a suggested `branch`, and any `existingRemoteBranches`. If
-`eligibleInTier` is larger than the shortlist, rerun with a bigger `--limit`.
+`eligibleInTier` is larger than `shortlistedInTier`, rerun with a bigger `--limit`. The two fields compare
+only the selected-tier entries; lower-tier security/regression additions do not affect the truncation check.
 
 The pre-sort is only a starting order. Keyword flags have false positives, so confirm every flag
 against the excerpt.

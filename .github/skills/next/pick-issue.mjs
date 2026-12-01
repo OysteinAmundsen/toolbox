@@ -8,8 +8,8 @@
 //
 // Signals per issue:
 //   priority     P1 / "priority: P1" … P3 label (4 = unlabelled)
-//   security     title/Summary mentions XSS, injection, sanitizer, javascript: URLs, …
-//   regression   title/Summary/Actual says it regressed or used to work
+//   security     title/Summary or Description mentions XSS, injection, sanitizer, javascript: URLs, …
+//   regression   title/Summary or Description/Actual says it regressed or used to work
 //   dependents   open issues whose body says "Blocked by #N" / "Depends on #N" for this issue
 //   external     reported by someone other than the repo owner, the gh user or a bot
 //   engagement   positive reactions + comments
@@ -52,8 +52,12 @@ const flag = (name) => {
   const i = argv.indexOf(name);
   return i >= 0 ? argv[i + 1] : undefined;
 };
-const flagValues = new Set(VALUE_FLAGS.map(flag).filter(Boolean));
-const explicit = argv.find((a) => /^#?\d+$/.test(a) && !flagValues.has(a))?.replace('#', '');
+const flagValueIndexes = new Set();
+for (let i = 0; i < argv.length; i++) {
+  if (VALUE_FLAGS.includes(argv[i]) && i + 1 < argv.length) flagValueIndexes.add(i + 1);
+}
+const explicitIndex = argv.findIndex((a, i) => /^#?\d+$/.test(a) && !flagValueIndexes.has(i));
+const explicit = explicitIndex >= 0 ? argv[explicitIndex].replace('#', '') : undefined;
 const unknown = argv.filter((a) => a.startsWith('--') && ![...VALUE_FLAGS, '--list'].includes(a));
 const limit = Number(flag('--limit') ?? 20);
 if (unknown.length || !Number.isInteger(limit) || limit < 1) {
@@ -132,7 +136,7 @@ function blastOf(title, labels) {
   return scope ? 'plugin' : 'unknown';
 }
 
-/** Text of a `## Heading` section, whitespace-collapsed and truncated. */
+/** Text of a `## Heading` section, whitespace-collapsed and optionally truncated. */
 function section(body, heading, max = 400) {
   const chunk = `\n${body ?? ''}`.split(/\n## /).find((s) => s.toLowerCase().startsWith(heading));
   if (!chunk) return null;
@@ -141,7 +145,7 @@ function section(body, heading, max = 400) {
     .split(/\n---/)[0]
     .replace(/\s+/g, ' ')
     .trim();
-  return text.length > max ? `${text.slice(0, max)}…` : text;
+  return max != null && text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
 function auditOf(body) {
@@ -179,13 +183,15 @@ function branchFor(issue, labels) {
 function evaluate(issue) {
   const labels = labelsOf(issue);
   const kindRank = kindOf(issue.title, labels);
-  const summary = section(issue.body, 'summary');
+  const summaryFull = section(issue.body, 'summary', null) ?? section(issue.body, 'description', null);
+  const actualFull = section(issue.body, 'actual', null);
+  const summary = section(issue.body, 'summary') ?? section(issue.body, 'description');
   const actual = section(issue.body, 'actual');
   const audit = auditOf(issue.body);
   const author = issue.author?.login ?? '';
   const signals = {
-    security: SECURITY_RE.test(`${issue.title}\n${summary ?? ''}`),
-    regression: REGRESSION_RE.test(`${issue.title}\n${summary ?? ''}\n${actual ?? ''}`),
+    security: SECURITY_RE.test(`${issue.title}\n${summaryFull ?? ''}`),
+    regression: REGRESSION_RE.test(`${issue.title}\n${summaryFull ?? ''}\n${actualFull ?? ''}`),
     dependents: dependents.get(issue.number) ?? 0,
     external: !!author && !issue.author?.is_bot && author !== owner && author !== me,
     engagement:
@@ -294,11 +300,13 @@ if (!eligible.length) {
 const tier = eligible[0].priority;
 const inTier = eligible.filter((c) => c.priority === tier);
 const promotable = eligible.filter((c) => c.priority > tier && (c.signals.security || c.signals.regression));
+const shortlistedInTier = inTier.slice(0, limit).length;
 console.log(
   JSON.stringify(
     {
       tier: tier === 4 ? 'unprioritised' : `P${tier}`,
       eligibleInTier: inTier.length,
+      shortlistedInTier,
       shortlist: [...inTier.slice(0, limit), ...promotable].map(publicView),
     },
     null,

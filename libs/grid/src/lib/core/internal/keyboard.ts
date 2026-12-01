@@ -68,24 +68,28 @@ function shouldIgnoreKeyDown(grid: GridHost, e: KeyboardEvent, target: HTMLEleme
   return isRowEditing(grid) && colType === 'select' && (e.key === 'ArrowDown' || e.key === 'ArrowUp');
 }
 
-/** Tab / Shift+Tab: advance one cell, wrapping to the next/previous row. */
-function navigateTab(grid: GridHost, e: KeyboardEvent, maxRow: number): void {
-  e.preventDefault();
+/**
+ * Tab / Shift+Tab: advance one cell, wrapping to the next/previous row. Returns `false` (default
+ * NOT prevented) past the last/first cell or with no rows, so Tab leaves the grid (#746, SC 2.1.2).
+ */
+function navigateTab(grid: GridHost, e: KeyboardEvent, maxRow: number): boolean {
+  if (maxRow < 0) return false;
   const forward = !e.shiftKey;
-  if (stepColumn(grid, forward ? 1 : -1)) return;
-  if (forward) {
-    tryCommitEdit(grid);
-    if (grid._focusRow < maxRow) {
+  if (!stepColumn(grid, forward ? 1 : -1)) {
+    if (forward) {
+      tryCommitEdit(grid);
+      if (grid._focusRow >= maxRow) return false;
       grid._focusRow += 1;
       focusEdgeColumn(grid, false);
+    } else {
+      if (grid._focusRow <= 0) return false;
+      if (grid._activeEditRows === grid._focusRow) tryCommitEdit(grid);
+      grid._focusRow -= 1;
+      focusEdgeColumn(grid, true);
     }
-    return;
   }
-  if (grid._focusRow > 0) {
-    if (grid._activeEditRows === grid._focusRow) tryCommitEdit(grid);
-    grid._focusRow -= 1;
-    focusEdgeColumn(grid, true);
-  }
+  e.preventDefault();
+  return true;
 }
 
 /**
@@ -234,7 +238,7 @@ export function handleGridKeyDown(grid: GridHost, e: KeyboardEvent): void {
 
   switch (e.key) {
     case 'Tab':
-      navigateTab(grid, e, maxRow);
+      if (!navigateTab(grid, e, maxRow)) return;
       break;
     case 'ArrowDown':
       navigateVertical(grid, e, maxRow, true);

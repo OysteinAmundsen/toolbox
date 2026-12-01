@@ -150,10 +150,24 @@ describe('keyboard navigation', () => {
     g._focusRow = 1;
     g._focusCol = 1;
     g.commitActiveRowEdit = vi.fn();
-    key(g, 'Tab');
+    const e = key(g, 'Tab');
     expect(g._focusRow).toBe(1);
     expect(g._focusCol).toBe(1); // stays put
     expect(g.commitActiveRowEdit).toHaveBeenCalledTimes(1);
+    expect(e.defaultPrevented).toBe(false); // native Tab leaves the grid (#746)
+  });
+  it('Tab is only cancelled when it moves focus; it leaves at either end and with no rows (#746)', () => {
+    const g = makeGrid(2, 2);
+    expect(key(g, 'Tab').defaultPrevented).toBe(true);
+    expect(key(g, 'Tab', { shiftKey: true }).defaultPrevented).toBe(true);
+    // First cell: Shift+Tab leaves.
+    expect(key(g, 'Tab', { shiftKey: true }).defaultPrevented).toBe(false);
+    expect([g._focusRow, g._focusCol]).toEqual([0, 0]);
+
+    const empty = makeGrid(0, 3);
+    expect(key(empty, 'Tab').defaultPrevented).toBe(false);
+    expect(key(empty, 'Tab', { shiftKey: true }).defaultPrevented).toBe(false);
+    expect(empty._focusCol).toBe(0); // no phantom column walk
   });
   it('arrow down while editing commits active row edit', () => {
     const g = makeGrid(5, 2);

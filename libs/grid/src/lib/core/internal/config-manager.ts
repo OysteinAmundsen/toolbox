@@ -124,6 +124,12 @@ export class ConfigManager<T = unknown> {
   #stateChangeTimeoutId?: ReturnType<typeof setTimeout>;
   #lightDomDebounceTimer?: ReturnType<typeof setTimeout>;
   #initialColumnState?: GridColumnState;
+  #inferencePending = false;
+  /**
+   * States applied while inference was pending, replayed in order once rows arrive (#735).
+   * Cleared when a source change rebuilds the effective columns (which discards the applied state).
+   */
+  #deferredStates: GridColumnState[] = [];
   #grid: GridHost<T>;
   /** Whether the inline `--tbw-row-height` on the host was written by us and may be cleared. */
   #ownsRowHeightVar = false;
@@ -182,6 +188,21 @@ export class ConfigManager<T = unknown> {
   /** Set initial column state */
   set initialColumnState(value: GridColumnState | undefined) {
     this.#initialColumnState = value;
+  }
+
+  /**
+   * True when the last merge would have inferred columns but had no rows to infer from
+   * (`'auto'` with no provided columns, or `'merge'`). Rows arriving later must re-merge (#735).
+   */
+  get inferencePending(): boolean {
+    return this.#inferencePending;
+  }
+
+  /** Take (and clear) the column states deferred while inference was pending. */
+  takeDeferredStates(): GridColumnState[] {
+    const states = this.#deferredStates;
+    this.#deferredStates = [];
+    return states;
   }
   // #endregion
 
@@ -280,6 +301,7 @@ export class ConfigManager<T = unknown> {
     const base = this.#collectAllSources();
 
     // Mark sources as processed
+    if (this.#sourcesChanged) this.#deferredStates = [];
     this.#sourcesChanged = false;
 
     // Freeze as the new original config (immutable reference point)
@@ -431,6 +453,7 @@ export class ConfigManager<T = unknown> {
       const result = inferColumns(rows as Record<string, unknown>[]);
       columns = result.columns as ColumnInternal<T>[];
     }
+    this.#inferencePending = !rows.length && (inferenceMode === 'merge' || columns.length === 0);
 
     // Declarative light-DOM <tbw-grid-type> defaults are merged with
     // programmatic `gridConfig.typeDefaults`.
@@ -500,8 +523,9 @@ export class ConfigManager<T = unknown> {
     // ========================================================================
     this.#grid._pluginManager?.processConfig?.(base);
 
-    // Store columnState from gridConfig if not already set
-    if (base.columnState && !this.#initialColumnState) {
+    // Store columnState from gridConfig if not already set. Only on a real source change: the
+    // "no columns yet" rebuild would re-queue an already-consumed preset on every flush (#735).
+    if (base.columnState && !this.#initialColumnState && this.#sourcesChanged) {
       this.#initialColumnState = base.columnState;
     }
 
@@ -560,36 +584,8 @@ export class ConfigManager<T = unknown> {
    */
   applyState(state: GridColumnState, plugins: BaseGridPlugin[]): void {
     if (!state.columns || state.columns.length === 0) return;
-
-    const allColumns = this.columns;
-    const stateMap = new Map(state.columns.map((s) => [s.field, s]));
-
-    // Apply width and visibility
-    const updatedColumns = allColumns.map((col) => {
-      const s = stateMap.get(col.field);
-      if (!s) return col;
-
-      const updated: ColumnInternal<T> = { ...col };
-
-      if (s.width !== undefined) {
-        updated.width = s.width;
-        updated.__renderedWidth = s.width;
-      }
-
-      if (s.visible !== undefined) {
-        updated.hidden = !s.visible;
-      }
-
-      return updated;
-    });
-
-    // Reorder columns
-    updatedColumns.sort((a, b) => {
-      const orderA = stateMap.get(a.field)?.order ?? Infinity;
-      const orderB = stateMap.get(b.field)?.order ?? Infinity;
-      return orderA - orderB;
-    });
-    this.columns = updatedColumns;
+    if (this.#inferencePending) this.#deferredStates.push(state);
+    this.#applyColumnAttributes(state);
 
     // Apply sort state
     const sortedByPriority = state.columns
@@ -620,6 +616,50 @@ export class ConfigManager<T = unknown> {
   }
 
   /**
+   * Replay the column attributes (width, visibility, order) of states deferred while inference
+   * was pending, after the inference re-merge re-cloned them away (#735). Sort and plugin models
+   * live outside the columns and survive the merge, so they are NOT replayed (that would undo
+   * changes made since the restore).
+   */
+  replayColumnStates(states: GridColumnState[], plugins: BaseGridPlugin[]): void {
+    if (!states.length) return;
+    for (const state of states) this.#applyColumnAttributes(state);
+    for (const plugin of plugins) plugin.onColumnStateOrderApplied?.();
+  }
+
+  #applyColumnAttributes(state: GridColumnState): void {
+    const allColumns = this.columns;
+    const stateMap = new Map(state.columns.map((s) => [s.field, s]));
+
+    // Apply width and visibility
+    const updatedColumns = allColumns.map((col) => {
+      const s = stateMap.get(col.field);
+      if (!s) return col;
+
+      const updated: ColumnInternal<T> = { ...col };
+
+      if (s.width !== undefined) {
+        updated.width = s.width;
+        updated.__renderedWidth = s.width;
+      }
+
+      if (s.visible !== undefined) {
+        updated.hidden = !s.visible;
+      }
+
+      return updated;
+    });
+
+    // Reorder columns
+    updatedColumns.sort((a, b) => {
+      const orderA = stateMap.get(a.field)?.order ?? Infinity;
+      const orderB = stateMap.get(b.field)?.order ?? Infinity;
+      return orderA - orderB;
+    });
+    this.columns = updatedColumns;
+  }
+
+  /**
    * Reset state to original configuration.
    *
    * Two-layer architecture: Clones #originalConfig back to #effectiveConfig.
@@ -629,6 +669,7 @@ export class ConfigManager<T = unknown> {
   resetState(plugins: BaseGridPlugin[]): void {
     // Clear initial state
     this.#initialColumnState = undefined;
+    this.#deferredStates = [];
 
     // Reset sort state
     this.#grid._sortState = null;

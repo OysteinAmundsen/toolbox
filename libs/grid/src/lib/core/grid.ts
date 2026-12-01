@@ -1935,6 +1935,20 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     // `#rows` is always an array (both setters coerce). The `_rows` setter marks the
     // row ID map dirty, deferring the O(n) rebuild to the next read (#ensureRowIdMap).
     this._rows = [...this.#rows];
+    // A ROWS flush never re-merges config, so first data after an empty merge must
+    // escalate to COLUMNS or inference never sees it (#735). Merge now so column state
+    // applied before the data (re-cloned away by the merge) can be replayed.
+    if (this.#rows.length && this.#configManager.inferencePending) {
+      const states = this.#configManager.takeDeferredStates();
+      // The merge would re-queue an already-consumed `gridConfig.columnState` into the empty slot.
+      const pendingInitialState = this.#configManager.initialColumnState;
+      this.#configManager.markSourcesChanged();
+      this.#configManager.merge();
+      this.#configManager.initialColumnState = pendingInitialState;
+      this.#configManager.replayColumnStates(states, this.#plugins);
+      this.#scheduler.requestPhase(RenderPhase.COLUMNS);
+      return;
+    }
     // Request a ROWS phase render through the scheduler.
     // This batches with any other pending work (e.g., React adapter's refreshColumns).
     this.#scheduler.requestPhase(RenderPhase.ROWS);

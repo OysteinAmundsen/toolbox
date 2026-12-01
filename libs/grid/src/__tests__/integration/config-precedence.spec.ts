@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import '../../lib/core/grid';
 import { FitModeEnum } from '../../lib/core/types';
 import { EditingPlugin } from '../../lib/plugins/editing';
+import { FilteringPlugin } from '../../lib/plugins/filtering';
 import { GroupingRowsPlugin } from '../../lib/plugins/grouping-rows';
 import { nextFrame, waitUpgrade } from '../../../test/helpers';
 
@@ -88,6 +89,205 @@ describe('columnInference: merge', () => {
     await waitUpgrade(grid);
     const cfg = await grid.getConfig();
     expect(cfg.columns.map((c: any) => c.field)).toEqual(['salary']);
+  }, 20000);
+});
+
+// #735: rows that arrive after the first render (e.g. a fetch) used to schedule a ROWS-only
+// flush, which never re-runs the config merge — so inference never saw the data.
+describe('column inference with rows assigned after the first render (#735)', () => {
+  const data = [
+    { id: 1, name: 'Alice', salary: 100 },
+    { id: 2, name: 'Bob', salary: 200 },
+  ];
+
+  async function mountEmpty(setup?: (grid: any) => void): Promise<any> {
+    const grid: any = document.createElement('tbw-grid');
+    document.body.innerHTML = '';
+    setup?.(grid);
+    document.body.appendChild(grid);
+    await waitUpgrade(grid);
+    return grid;
+  }
+
+  async function assignRows(grid: any, rows: unknown[]): Promise<void> {
+    grid.rows = rows;
+    await waitUpgrade(grid);
+  }
+
+  it('auto mode infers and renders every column', async () => {
+    const grid = await mountEmpty();
+    expect(grid.columns).toEqual([]);
+
+    await assignRows(grid, data);
+
+    expect(grid.columns.map((c: any) => c.field)).toEqual(['id', 'name', 'salary']);
+    expect(grid.querySelectorAll('[role="columnheader"]').length).toBe(3);
+    const firstRow = grid.querySelector('.data-grid-row');
+    expect(firstRow.querySelectorAll('.cell').length).toBe(3);
+  }, 20000);
+
+  it('auto mode infers after an explicit empty rows assignment', async () => {
+    const grid = await mountEmpty((g) => (g.rows = []));
+    await assignRows(grid, data);
+    expect(grid.columns.map((c: any) => c.field)).toEqual(['id', 'name', 'salary']);
+  }, 20000);
+
+  it('merge mode overlays the declared column onto the inferred set', async () => {
+    const grid = await mountEmpty((g) => {
+      g.columnInference = 'merge';
+      g.columns = [{ field: 'salary', type: 'number', header: 'Salary (USD)' }];
+    });
+    expect(grid.columns.map((c: any) => c.field)).toEqual(['salary']);
+
+    await assignRows(grid, data);
+
+    expect(grid.columns.map((c: any) => c.field)).toEqual(['id', 'name', 'salary']);
+    expect(grid.columns.find((c: any) => c.field === 'salary').header).toBe('Salary (USD)');
+  }, 20000);
+
+  it('does not re-infer once columns were inferred from data (auto mode keeps runtime state)', async () => {
+    const grid = await mountEmpty();
+    await assignRows(grid, data);
+    grid.setColumnVisible('name', false);
+
+    await assignRows(grid, [{ id: 3, name: 'Carol', salary: 300, extra: 'x' }]);
+
+    expect(grid.columns.map((c: any) => c.field)).toEqual(['id', 'name', 'salary']);
+    expect(grid.columns.find((c: any) => c.field === 'name').hidden).toBe(true);
+  }, 20000);
+
+  it('merge mode does not re-merge on subsequent non-empty rows assignments', async () => {
+    const grid = await mountEmpty((g) => {
+      g.columnInference = 'merge';
+      g.columns = [{ field: 'salary', type: 'number' }];
+    });
+    await assignRows(grid, data);
+    grid.setColumnVisible('name', false);
+
+    await assignRows(grid, [{ id: 3, name: 'Carol', salary: 300 }]);
+
+    expect(grid.columns.find((c: any) => c.field === 'name').hidden).toBe(true);
+  }, 20000);
+
+  const saved = {
+    columns: [
+      { field: 'salary', order: 0, visible: true, width: 250 },
+      { field: 'id', order: 1, visible: false },
+      { field: 'name', order: 2, visible: true },
+    ],
+  };
+
+  it('auto mode applies column state restored before the data arrives', async () => {
+    const grid = await mountEmpty((g) => g.applyColumnState(saved));
+
+    await assignRows(grid, data);
+
+    expect(grid.columns.map((c: any) => c.field)).toEqual(['salary', 'id', 'name']);
+    expect(grid.columns.find((c: any) => c.field === 'id').hidden).toBe(true);
+    expect(grid.columns.find((c: any) => c.field === 'salary').width).toBe(250);
+  }, 20000);
+
+  it('merge mode keeps column state applied after mount but before the data arrives', async () => {
+    const grid = await mountEmpty((g) => {
+      g.columnInference = 'merge';
+      g.columns = [{ field: 'salary', type: 'number' }];
+    });
+    grid.applyColumnState({ columns: [{ field: 'salary', order: 0, visible: false }] });
+
+    await assignRows(grid, data);
+
+    expect(grid.columns.map((c: any) => c.field)).toEqual(['salary', 'id', 'name']);
+    expect(grid.columns.find((c: any) => c.field === 'salary').hidden).toBe(true);
+  }, 20000);
+
+  it('applies gridConfig.columnState once rows arrive', async () => {
+    const grid = await mountEmpty((g) => (g.gridConfig = { columnState: saved }));
+
+    await assignRows(grid, data);
+
+    expect(grid.columns.find((c: any) => c.field === 'id').hidden).toBe(true);
+  }, 20000);
+
+  it('replays successive partial column states applied before the data arrives', async () => {
+    const grid = await mountEmpty((g) => {
+      g.columnInference = 'merge';
+      g.columns = [{ field: 'salary', type: 'number' }];
+    });
+    grid.applyColumnState({ columns: [{ field: 'salary', visible: false }] });
+    grid.applyColumnState({ columns: [{ field: 'salary', width: 250 }] });
+
+    await assignRows(grid, data);
+
+    const salary = grid.columns.find((c: any) => c.field === 'salary');
+    expect(salary.hidden).toBe(true);
+    expect(salary.width).toBe(250);
+  }, 20000);
+
+  it('drops pre-data column state once the column source is replaced', async () => {
+    const grid = await mountEmpty((g) => {
+      g.columnInference = 'merge';
+      g.columns = [{ field: 'salary', type: 'number' }];
+    });
+    grid.applyColumnState({ columns: [{ field: 'salary', width: 250 }] });
+    grid.columns = [{ field: 'salary', type: 'number', width: 60 }];
+    await waitUpgrade(grid);
+
+    await assignRows(grid, data);
+
+    expect(grid.columns.find((c: any) => c.field === 'salary').width).toBe(60);
+  }, 20000);
+
+  it.each(['auto', 'merge'] as const)(
+    'does not re-queue a consumed gridConfig.columnState preset when rows arrive (%s mode)',
+    async (columnInference) => {
+      const config = (hidden: string) => ({
+        columnInference,
+        ...(columnInference === 'merge' && { columns: [{ field: 'salary' }] }),
+        columnState: { columns: [{ field: hidden, visible: false }] },
+      });
+      const grid = await mountEmpty((g) => (g.gridConfig = config('id')));
+      await assignRows(grid, data);
+
+      grid.gridConfig = config('name');
+      await waitUpgrade(grid);
+
+      expect(grid.columns.find((c: any) => c.field === 'name').hidden).toBe(true);
+      expect(grid.columns.find((c: any) => c.field === 'id').hidden).toBeFalsy();
+    },
+    20000,
+  );
+
+  // The re-merge only re-clones column attributes; sort and plugin models survive it, so changes
+  // made between the restore and the data must not be overwritten by the replay.
+  it('keeps a sort changed after the pre-data restore', async () => {
+    const grid = await mountEmpty((g) => {
+      g.columnInference = 'merge';
+      g.columns = [{ field: 'salary', type: 'number' }];
+    });
+    grid.applyColumnState({ columns: [{ field: 'salary', sort: { direction: 'asc', priority: 0 } }] });
+    grid.sort('salary', 'desc');
+
+    await assignRows(grid, data);
+
+    expect(grid._sortState).toEqual({ field: 'salary', direction: -1 });
+  }, 20000);
+
+  it('keeps a filter cleared after the pre-data restore', async () => {
+    const filtering = new FilteringPlugin({ trackColumnState: true });
+    const grid = await mountEmpty((g) => {
+      g.columnInference = 'merge';
+      g.gridConfig = { columns: [{ field: 'name', filterable: true }], plugins: [filtering] };
+    });
+    grid.applyColumnState({
+      columns: [{ field: 'name', filter: { type: 'text', operator: 'contains', value: 'Alice' } }],
+    });
+    expect(filtering.getFilters()).toHaveLength(1);
+    filtering.clearAllFilters();
+
+    await assignRows(grid, data);
+
+    expect(filtering.getFilters()).toEqual([]);
+    expect(grid.columns.map((c: any) => c.field)).toEqual(['id', 'name', 'salary']);
   }, 20000);
 });
 

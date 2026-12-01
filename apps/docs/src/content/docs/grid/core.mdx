@@ -86,6 +86,12 @@ When you provide `rows` without defining `columns`, the grid automatically:
 grid.rows = myData; // That's it!
 ```
 
+Rows can arrive later — for example after a `fetch` resolves. Inference runs on the first non-empty
+`rows` assignment, and column state restored before the data arrived (`applyColumnState()` or
+`gridConfig.columnState`) is applied to the inferred columns. After that, columns stay as inferred:
+replacing `rows` with differently shaped data does not re-infer, so runtime column state
+(visibility, width) survives data refreshes.
+
 <ShowSource file="demos/ColumnInferenceDemo.astro">
   <ColumnInferenceDemo />
 </ShowSource>

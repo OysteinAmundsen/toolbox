@@ -62,6 +62,7 @@ registerToolPanelRendererBridge((element: HTMLElement, adapter: GridAdapter) => 
     };
     const viewRef = adapter.createTrackedEmbeddedView(template, context);
     viewRef.rootNodes.forEach((node: Node) => container.appendChild(node));
-    return () => viewRef.destroy();
+    adapter.trackViewContainer(container, viewRef);
+    return () => adapter.unmount(container);
   };
 });

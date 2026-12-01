@@ -13,7 +13,7 @@ related: [adapters-react, adapters-vue, adapters-angular, grid-core, grid-featur
 - PATTERN: one singleton adapter per app — module load (React/Vue) or DI (Angular); MUST register BEFORE the grid parses light DOM.
 - FLOW: light-DOM parse → `processConfig()` wraps components in bridge fns → renderer call → bridge mounts into the cell.
 - INTERFACE: `processConfig`, `createComponentRenderer`, `createComponentEditor`, `releaseCell`, plus `CORE_CONSUMED_ADAPTER_METHODS`.
-- DECIDED (#330): `beginBatch?()` / `endBatch?()` defer per-cell teardown across bulk `releaseCell` loops (`_clearRowPool`, `renderVisibleRows` pool-shrink, `renderInlineRow` pre-wipe). Calls NEST — outermost `endBatch` flushes. Vue/Angular no-op.
+- DECIDED (#330): `beginBatch?()` / `endBatch?()` defer per-cell teardown across bulk `releaseCell` loops (`_clearRowPool`, `renderVisibleRows` (one outer batch spanning `syncRowPool` shrink + render pass, #813), `renderInlineRow` pre-wipe). Calls NEST — outermost `endBatch` flushes. Vue no-op; Angular defers renderer refs (adapters-angular.md).
 - INVARIANT (#518): `FrameworkAdapter.unmount(container)` MUST dispose every framework root CONTAINED in it, not just one keyed on it; core calls it on wrapper overlays (`.tbw-cell-loading-overlay`) before removal.
 - DECIDED (#338/#340, reverted): adapter Context / `InjectionKey` / `InjectionToken` are plain module constants, MUST NOT route through `globalThis` (WHY: grid-core.md § shared-store). Micro-frontend `customElements.define` collision: #339.
 - TENSION: WeakMap fallback (WeakMap → field name → factory; re-renders create new DOM); Portal/Teleport bridges own component lifecycle outside the framework tree.
@@ -90,7 +90,7 @@ related: [adapters-react, adapters-vue, adapters-angular, grid-core, grid-featur
 
 - DECIDED: core MUST call `grid.__frameworkAdapter?.releaseCell?.(cell)` BEFORE any sync wipe (`innerHTML=''` / `replaceChildren()`) of a cell holding adapter renderer DOM, else the next commit throws `NotFoundError: removeChild`.
 - COVERED: `editor-injection.ts` (open editor); `renderVisibleRows` pool-shrink (`core/internal/rows.ts`); `_clearRowPool` (`grid.ts`); all guarded by `cell.firstElementChild`.
-- TENSION: `GroupingRowsPlugin.ts` and `pinned-rows.ts` have `rowEl.innerHTML=''` paths without `releaseCell` (rely on `PortalBoundary`).
+- TENSION: `pinned-rows.ts` has `rowEl.innerHTML=''` paths without `releaseCell` (rely on `PortalBoundary`). GroupingRows resolved (#813): `#releaseRowContent` (`unmount(row)` + `clearRowForRebuild`) runs before default/string/new-element group-row writes; same-host element results are exempt.
 - TESTS: `rows.spec.ts > releases cells when pool shrinks` + per-adapter coverage.
 
 ## per-grid adapter ownership (#812)

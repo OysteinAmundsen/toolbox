@@ -1684,6 +1684,33 @@ describe('tbw-grid integration: shell header & tool panels', () => {
     expect(panelIndex).toBeLessThan(contentIndex);
   });
 
+  it('unmounts the outgoing header before a shell layout change rebuilds the grid DOM (#813)', async () => {
+    grid = document.createElement('tbw-grid');
+    grid.gridConfig = {
+      columns: [{ field: 'id' }],
+      features: { shell: { header: { title: 'Test' }, toolPanel: { position: 'right' } } },
+    };
+    grid.rows = [{ id: 1 }];
+    document.body.appendChild(grid);
+    await waitUpgrade(grid);
+    grid.getPluginByName('shell').registerToolPanel({ id: 'p', title: 'P', icon: '⚙', render: () => undefined });
+    await nextFrame();
+
+    const oldHeader = grid.querySelector('.header') as HTMLElement;
+    const unmount = vi.fn((_el: HTMLElement) => undefined);
+    grid.__frameworkAdapter = { unmount, releaseCell: vi.fn() };
+
+    grid.gridConfig = {
+      columns: [{ field: 'id' }],
+      features: { shell: { header: { title: 'Test' }, toolPanel: { position: 'left' } } },
+    };
+    await nextFrame();
+    await nextFrame();
+
+    expect(grid.querySelector('.header')).not.toBe(oldHeader);
+    expect(unmount).toHaveBeenCalledWith(oldHeader);
+  });
+
   it('preserves open panel content when position changes', async () => {
     grid = document.createElement('tbw-grid');
     grid.gridConfig = {

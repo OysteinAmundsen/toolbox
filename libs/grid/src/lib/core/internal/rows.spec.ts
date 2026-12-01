@@ -1461,9 +1461,62 @@ describe('releaseCell lifecycle', () => {
     expect(calls[0]).toBe('begin');
     expect(calls[calls.length - 1]).toBe('end');
     expect(calls.filter((c) => c === 'release').length).toBeGreaterThan(0);
-    // Exactly one batch around the shrink (no nested re-entry).
-    expect(calls.filter((c) => c === 'begin').length).toBe(1);
-    expect(calls.filter((c) => c === 'end').length).toBe(1);
+    // Both the visible-row pass and pool shrink contribute balanced nested batches.
+    expect(calls.filter((c) => c === 'begin').length).toBeGreaterThan(0);
+    expect(calls.filter((c) => c === 'end').length).toBe(calls.filter((c) => c === 'begin').length);
+  });
+
+  it('keeps pool-shrink releases and the re-mount pass in one outer batch (#813, shift + shrink)', () => {
+    const events: string[] = [];
+    const released: HTMLElement[] = [];
+    let depth = 0;
+    const g = makeGrid();
+    g._rows = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
+    g.__frameworkAdapter = {
+      canHandle: () => false,
+      createRenderer: () => () => null,
+      createEditor: () => () => document.createElement('input'),
+      releaseCell: (cell: HTMLElement) => {
+        events.push('release');
+        released.push(cell);
+      },
+      beginBatch: () => depth++,
+      endBatch: () => {
+        if (--depth === 0) events.push('flush');
+      },
+    };
+    // Card-style hook: each row holds a cached per-row host, like ResponsivePlugin's cardRenderer.
+    // The hosts hold no element: text-only and inactive `@if` (comment anchor) cards, and an
+    // empty-template component host with no child nodes at all.
+    const fill: Array<(host: HTMLElement) => void> = [
+      (h) => h.append('card text'),
+      (h) => h.append(document.createComment('@if')),
+      (h) => h.append(document.createComment('@if')),
+      () => undefined,
+    ];
+    const hosts = new Map<unknown, HTMLElement>();
+    const hook = (row: unknown, rowEl: HTMLElement) => {
+      let host = hosts.get(row);
+      if (!host) {
+        host = document.createElement('div');
+        fill[hosts.size](host);
+        hosts.set(row, host);
+      }
+      events.push('mount');
+      rowEl.replaceChildren(host);
+      return true;
+    };
+
+    renderVisibleRows(g, 0, 4, 1, hook);
+    events.length = 0;
+
+    // Window [A, B, C, D] → [C, D]: pool rows 2–3 are released, then C and D re-mount into rows 0–1.
+    renderVisibleRows(g, 2, 4, 1, hook);
+
+    expect(released).toEqual(expect.arrayContaining([hosts.get(g._rows[2]), hosts.get(g._rows[3])]));
+    expect(events.filter((e) => e === 'flush')).toEqual(['flush']);
+    expect(events[events.length - 1]).toBe('flush');
+    expect(events.indexOf('release')).toBeLessThan(events.indexOf('mount'));
   });
 
   it('still calls endBatch in finally when releaseCell throws during pool shrink (#330)', () => {

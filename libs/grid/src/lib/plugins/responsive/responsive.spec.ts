@@ -890,6 +890,40 @@ describe('ResponsivePlugin', () => {
       expect(rowEl.textContent).toBe('Custom content');
     });
 
+    it('mounts a card once and leaves an already-mounted card host in place (no reconnect)', () => {
+      const tag = 'tbw-test-connect-probe';
+      const events: string[] = [];
+      if (!customElements.get(tag)) {
+        customElements.define(
+          tag,
+          class extends HTMLElement {
+            connectedCallback() {
+              events.push('connect');
+            }
+            disconnectedCallback() {
+              events.push('disconnect');
+            }
+          },
+        );
+      }
+      const card = document.createElement('div');
+      card.appendChild(document.createElement(tag));
+      const plugin = new ResponsivePlugin({ breakpoint: 500, cardRenderer: () => card });
+      plugin.attach(createMockGrid() as never);
+      plugin.setResponsive(true);
+      const rowEl = document.body.appendChild(document.createElement('div'));
+
+      plugin.renderRow({ id: 1 }, rowEl, 0);
+      expect(events).toEqual(['connect']);
+
+      // Re-render with the same cached host plus a stray sibling (e.g. a wiped row loader).
+      rowEl.appendChild(document.createElement('span'));
+      plugin.renderRow({ id: 1 }, rowEl, 0);
+      expect(events).toEqual(['connect']);
+      expect(Array.from(rowEl.childNodes)).toEqual([card]);
+      rowEl.remove();
+    });
+
     it('should pass correct rowIndex to cardRenderer', () => {
       const cardRenderer = vi.fn(() => document.createElement('div'));
       const plugin = new ResponsivePlugin({

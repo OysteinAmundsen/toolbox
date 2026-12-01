@@ -83,8 +83,7 @@ beforeAll(() => {
   // local stubs below instead of the (moved) directive modules.
   registerEditorSpecBridge(<TRow, TValue>(element: HTMLElement, adapter: GridAdapter) => {
     const template = (structuralEditorGetter(element) ?? editorTemplateGetter(element)) as
-      | TemplateRef<Record<string, unknown>>
-      | undefined;
+      TemplateRef<Record<string, unknown>> | undefined;
     if (!template) return undefined;
     const gridElement = element.closest('tbw-grid, [data-tbw-grid]') as HTMLElement | null;
     return (ctx: {
@@ -101,8 +100,7 @@ beforeAll(() => {
       let control: unknown;
       if (gridElement) {
         const formContext = formArrayContextGetter(gridElement) as
-          | { hasFormGroups?: boolean; getControl: (i: number, f: string) => unknown }
-          | undefined;
+          { hasFormGroups?: boolean; getControl: (i: number, f: string) => unknown } | undefined;
         if (formContext?.hasFormGroups) {
           const gridRows = (gridElement as { rows?: TRow[] }).rows;
           if (gridRows) {
@@ -293,6 +291,7 @@ interface MockViewRef {
   context: Record<string, unknown>;
   rootNodes: Node[];
   detectChanges: ReturnType<typeof vi.fn>;
+  destroyed: boolean;
   destroy: ReturnType<typeof vi.fn>;
 }
 
@@ -302,13 +301,16 @@ function createMockViewRef(rootNode?: Node): MockViewRef {
     context: {},
     rootNodes: [node],
     detectChanges: vi.fn(),
-    destroy: vi.fn(),
+    destroyed: false,
+    destroy: vi.fn(function (this: MockViewRef) {
+      this.destroyed = true;
+    }),
   };
 }
 
 interface MockComponentRef {
   instance: Record<string, unknown>;
-  hostView: object;
+  hostView: { destroyed: boolean };
   location: { nativeElement: HTMLElement };
   changeDetectorRef: { detectChanges: ReturnType<typeof vi.fn> };
   setInput: ReturnType<typeof vi.fn>;
@@ -316,13 +318,16 @@ interface MockComponentRef {
 }
 
 function createMockComponentRef(host: HTMLElement): MockComponentRef {
+  const hostView = { destroyed: false };
   return {
     instance: {},
-    hostView: {},
+    hostView,
     location: { nativeElement: host },
     changeDetectorRef: { detectChanges: vi.fn() },
     setInput: vi.fn(),
-    destroy: vi.fn(),
+    destroy: vi.fn(() => {
+      hostView.destroyed = true;
+    }),
   };
 }
 
@@ -1075,6 +1080,36 @@ describe('GridAdapter', () => {
   });
 
   describe('releaseCell / unmount / destroy', () => {
+    it('releaseCell destroys template and component renderer refs inside the cell', () => {
+      const { adapter } = makeAdapter();
+      const tracker = installDefaultCreateComponent();
+
+      structuralViewGetter.mockReturnValue(createMockTemplate());
+      const templateRenderer = adapter.createRenderer(document.createElement('tbw-grid-column'))!;
+      const templateContainer = templateRenderer({
+        value: 1,
+        row: {},
+        column: {},
+        cellEl: document.createElement('div'),
+      } as never);
+
+      const componentColumn = adapter.processColumn({
+        field: 'x',
+        renderer: FakeComponent,
+      } as Parameters<typeof adapter.processColumn>[0]);
+      const componentContainer = (componentColumn.renderer as (ctx: unknown) => HTMLElement)({
+        value: 2,
+        row: {},
+        column: {},
+      });
+
+      const cellEl = document.createElement('div');
+      cellEl.append(templateContainer as Node, componentContainer);
+      adapter.releaseCell(cellEl);
+
+      expect(tracker.lastRef()!.destroy).toHaveBeenCalled();
+    });
+
     it('releaseCell destroys editor view refs whose root is inside the cell', () => {
       const { adapter } = makeAdapter();
       structuralEditorGetter.mockReturnValue(createMockTemplate());
@@ -1134,6 +1169,91 @@ describe('GridAdapter', () => {
       container.appendChild(el);
       adapter.unmount(container);
       expect(tracker.lastRef()!.destroy).toHaveBeenCalled();
+    });
+
+    it('unmount destroys every matching view and component ref in the container', () => {
+      const { adapter } = makeAdapter();
+      const tracker = installDefaultCreateComponent();
+      const container = document.createElement('div');
+
+      structuralViewGetter.mockReturnValue(createMockTemplate());
+      const templateRenderer = adapter.createRenderer(document.createElement('tbw-grid-column'))!;
+      container.append(
+        templateRenderer({
+          value: 1,
+          row: {},
+          column: {},
+          cellEl: document.createElement('div'),
+        } as never) as Node,
+      );
+
+      const componentColumn = adapter.processColumn({
+        field: 'x',
+        renderer: FakeComponent,
+      } as Parameters<typeof adapter.processColumn>[0]);
+      container.append(
+        (componentColumn.renderer as (ctx: unknown) => HTMLElement)({
+          value: 2,
+          row: {},
+          column: {},
+        }),
+      );
+
+      adapter.unmount(container);
+      expect(tracker.lastRef()!.destroy).toHaveBeenCalled();
+    });
+
+    it('batched releaseCell keeps a host re-mounted into a surviving row and destroys the rest (shift + shrink)', () => {
+      const { adapter } = makeAdapter();
+      installDefaultCreateComponent();
+      const mount = adapter.mountComponentRenderer<unknown>(FakeComponent, () => ({}));
+      const c = mount({});
+      const d = mount({});
+      const grid = document.createElement('div');
+      const [survivor, removedC, removedD] = [0, 1, 2].map(() => grid.appendChild(document.createElement('div')));
+      removedC.appendChild(c.hostElement);
+      removedD.appendChild(d.hostElement);
+      document.body.appendChild(grid);
+
+      adapter.beginBatch(grid);
+      adapter.beginBatch(grid);
+      adapter.releaseCell(c.hostElement);
+      adapter.releaseCell(d.hostElement);
+      removedC.remove();
+      removedD.remove();
+      adapter.endBatch(grid);
+      survivor.replaceChildren(c.hostElement);
+      adapter.endBatch(grid);
+
+      expect(c.componentRef.destroy).not.toHaveBeenCalled();
+      expect(d.componentRef.destroy).toHaveBeenCalledTimes(1);
+      grid.remove();
+    });
+
+    it('batched teardown evicts container index entries across repeated batches', () => {
+      const { adapter } = makeAdapter();
+      installDefaultCreateComponent();
+      const mount = adapter.mountComponentRenderer<unknown>(FakeComponent, () => ({}));
+      structuralViewGetter.mockReturnValue(createMockTemplate());
+      const renderTemplate = adapter.createRenderer(document.createElement('tbw-grid-column'))!;
+
+      for (let i = 0; i < 3; i++) {
+        const row = document.createElement('div');
+        const { hostElement } = mount({});
+        const view = renderTemplate({ value: i, row: {}, column: {}, cellEl: document.createElement('div') } as never);
+        row.append(hostElement, view as Node);
+
+        adapter.beginBatch();
+        adapter.unmount(row);
+        adapter.endBatch();
+
+        expect(adapter['componentRefsByContainer'].has(hostElement)).toBe(false);
+        expect(adapter['viewRefsByContainer'].has(view as HTMLElement)).toBe(false);
+      }
+      expect(adapter['componentRefs'].size).toBe(0);
+      expect(adapter['viewRefs'].size).toBe(0);
+      expect(adapter['pendingComponents'].size).toBe(0);
+      expect(adapter['pendingViews'].size).toBe(0);
     });
 
     it('destroy releases all tracked view and component refs', () => {

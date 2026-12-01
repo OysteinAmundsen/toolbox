@@ -1241,12 +1241,18 @@ export class ResponsivePlugin<T = unknown> extends BaseGridPlugin<ResponsivePlug
       return; // Let GroupingRowsPlugin handle group row rendering
     }
 
-    // Clear existing content
-    rowEl.replaceChildren();
-    (rowEl as RowElementInternal).__isCustomRow = true;
-
-    // Call user's cardRenderer to get custom content
+    // Resolve the replacement before teardown so a cached Angular component
+    // that returns the existing host remains mounted and retains local state.
     const cardContent = this.config.cardRenderer(row as T, rowIndex);
+    if (rowEl.firstElementChild !== cardContent) {
+      this.grid.__frameworkAdapter?.unmount?.(rowEl);
+      rowEl.replaceChildren(cardContent);
+    } else {
+      // Already mounted: drop stray siblings (e.g. a wiped row loader) WITHOUT re-inserting the host —
+      // a move disconnects/reconnects nested custom elements (a `<tbw-grid>` in a card loses its plugins).
+      for (const node of Array.from(rowEl.childNodes)) if (node !== cardContent) node.remove();
+    }
+    (rowEl as RowElementInternal).__isCustomRow = true;
 
     // Reset className - clears any stale classes from previous use (e.g., 'group-row' from recycled element)
     // This follows the same pattern as GroupingRowsPlugin which sets className explicitly
@@ -1262,7 +1268,7 @@ export class ResponsivePlugin<T = unknown> extends BaseGridPlugin<ResponsivePlug
       rowEl.style.height = `${this.#getCardHeight()}px`;
     }
 
-    // Append the custom card content
+    // The card was inserted above; it is exposed as a single cell.
     // The row keeps `role="row"`, which may only own cell-ish children (WCAG
     // 1.3.1 / axe `aria-required-children`). A card collapses the whole record
     // into one box, so it is exposed as a single spanning gridcell — unless the
@@ -1271,7 +1277,6 @@ export class ResponsivePlugin<T = unknown> extends BaseGridPlugin<ResponsivePlug
       cardContent.setAttribute('role', 'gridcell');
       cardContent.setAttribute('aria-colindex', '1');
     }
-    rowEl.appendChild(cardContent);
 
     return true; // We handled rendering
   }

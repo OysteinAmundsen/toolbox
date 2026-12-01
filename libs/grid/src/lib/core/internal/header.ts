@@ -171,6 +171,7 @@ export function renderHeader(grid: GridHost): void {
     return;
   }
 
+  grid.__frameworkAdapter?.unmount?.(headerRow);
   headerRow.innerHTML = '';
 
   grid._visibleColumns.forEach((col: ColumnInternal, i: number) => {

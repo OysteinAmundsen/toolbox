@@ -2214,4 +2214,55 @@ describe('GroupingRowsPlugin', () => {
       expect(manifest?.hookPriority?.onHeaderClick).toBe(-1);
     });
   });
+
+  describe('renderRow adapter teardown (#813)', () => {
+    const groupRow = {
+      __isGroupRow: true,
+      __groupKey: 'Engineering',
+      __groupValue: 'Engineering',
+      __groupDepth: 0,
+      __groupRows: [],
+      __groupExpanded: false,
+    };
+
+    function setup(config: ConstructorParameters<typeof GroupingRowsPlugin>[0] = {}) {
+      const plugin = new GroupingRowsPlugin(config);
+      const grid = createMockGrid({ columns: [{ field: 'name' }] });
+      const adapter = { releaseCell: vi.fn(), unmount: vi.fn() };
+      Object.assign(grid, { __frameworkAdapter: adapter, _visibleColumns: [{ field: 'name' }] });
+      plugin.attach(grid);
+      // A recycled pooled data row whose cell holds adapter-rendered content.
+      const rowEl = document.createElement('div');
+      const cell = rowEl.appendChild(document.createElement('div'));
+      cell.className = 'cell';
+      cell.appendChild(document.createElement('span'));
+      return { plugin, adapter, rowEl, cell };
+    }
+
+    it('releases data-row cell views before rendering a default group row', () => {
+      const { plugin, adapter, rowEl, cell } = setup();
+      expect(plugin.renderRow(groupRow, rowEl, 0)).toBe(true);
+      expect(adapter.releaseCell).toHaveBeenCalledWith(cell);
+      expect(rowEl.contains(cell)).toBe(false);
+    });
+
+    it('releases data-row cell views before a string groupRowRenderer result', () => {
+      const { plugin, adapter, rowEl, cell } = setup({ groupRowRenderer: () => '<b>Group</b>' });
+      plugin.renderRow(groupRow, rowEl, 0);
+      expect(adapter.releaseCell).toHaveBeenCalledWith(cell);
+    });
+
+    it('keeps a groupRowRenderer host that is already mounted in the row', () => {
+      const host = document.createElement('div');
+      const { plugin, adapter, rowEl } = setup({ groupRowRenderer: () => host });
+      plugin.renderRow(groupRow, rowEl, 0);
+      adapter.releaseCell.mockClear();
+      adapter.unmount.mockClear();
+
+      plugin.renderRow(groupRow, rowEl, 0);
+      expect(adapter.releaseCell).not.toHaveBeenCalled();
+      expect(adapter.unmount).not.toHaveBeenCalled();
+      expect(rowEl.firstElementChild).toBe(host);
+    });
+  });
 });

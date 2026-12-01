@@ -521,7 +521,10 @@ export class GroupingColumnsPlugin extends BaseGridPlugin<GroupingColumnsConfig>
       // Remove any existing group header
       const header = this.gridElement?.querySelector('.header');
       const existingGroupRow = header?.querySelector('.header-group-row');
-      if (existingGroupRow) existingGroupRow.remove();
+      if (existingGroupRow instanceof HTMLElement) {
+        this.grid.__frameworkAdapter?.unmount?.(existingGroupRow);
+        existingGroupRow.remove();
+      }
       return;
     }
 
@@ -530,7 +533,10 @@ export class GroupingColumnsPlugin extends BaseGridPlugin<GroupingColumnsConfig>
 
     // Remove existing group row if present
     const existingGroupRow = header.querySelector('.header-group-row');
-    if (existingGroupRow) existingGroupRow.remove();
+    if (existingGroupRow instanceof HTMLElement) {
+      this.grid.__frameworkAdapter?.unmount?.(existingGroupRow);
+      existingGroupRow.remove();
+    }
 
     // Recompute groups from visible columns only (hidden columns have no CSS grid track).
     // This also picks up any plugin-added columns (e.g. expander) that weren't present

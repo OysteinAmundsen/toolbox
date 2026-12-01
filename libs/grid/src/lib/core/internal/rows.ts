@@ -519,120 +519,129 @@ export function renderVisibleRows(
   const colLen = columns.length;
   const headerRowCount = resolveHeaderRowCount(grid);
 
-  syncRowPool(grid, start, needed, bodyEl);
+  // One outer batch spans pool reconciliation AND the render pass: a shrink releases rows whose
+  // adapter-cached content (e.g. Angular card components) may be re-mounted into a surviving row
+  // below, so deferred teardown must not flush until the final window is mounted.
+  const adapter = grid.__frameworkAdapter;
+  adapter?.beginBatch?.(grid);
+  try {
+    syncRowPool(grid, start, needed, bodyEl);
 
-  // Check if any plugin has a renderRow hook (cache this)
-  const hasRenderRowPlugins = renderRowHook && grid.__hasRenderRowPlugins !== false;
+    // Check if any plugin has a renderRow hook (cache this)
+    const hasRenderRowPlugins = renderRowHook && grid.__hasRenderRowPlugins !== false;
 
-  // Check if any plugin wants row-level hooks (avoid overhead when not needed)
-  const hasRowHook = grid._hasAfterRowRenderHook?.() ?? false;
+    // Check if any plugin wants row-level hooks (avoid overhead when not needed)
+    const hasRowHook = grid._hasAfterRowRenderHook?.() ?? false;
 
-  // Plugin-rendered rows need rowClass re-applied after the hook, so hoist the check.
-  const hasRowClass = !!grid.effectiveConfig?.rowClass;
+    // Plugin-rendered rows need rowClass re-applied after the hook, so hoist the check.
+    const hasRowClass = !!grid.effectiveConfig?.rowClass;
 
-  // Cache variable-height function for per-row CSS variable override
-  const varHeightFn =
-    grid._virtualization?.variableHeights && typeof grid.effectiveConfig?.rowHeight === 'function'
-      ? (grid.effectiveConfig.rowHeight as (row: unknown, index: number) => number | undefined)
-      : null;
+    // Cache variable-height function for per-row CSS variable override
+    const varHeightFn =
+      grid._virtualization?.variableHeights && typeof grid.effectiveConfig?.rowHeight === 'function'
+        ? (grid.effectiveConfig.rowHeight as (row: unknown, index: number) => number | undefined)
+        : null;
 
-  for (let i = 0; i < needed; i++) {
-    const rowIndex = start + i;
-    const rowData = grid._rows[rowIndex];
-    const rowEl = grid._rowPool[i] as RowElementInternal;
+    for (let i = 0; i < needed; i++) {
+      const rowIndex = start + i;
+      const rowData = grid._rows[rowIndex];
+      const rowEl = grid._rowPool[i] as RowElementInternal;
 
-    // aria-rowindex is 1-based and accounts for header rows. Pooled rows keep the
-    // same index across most renders (only scrolling shifts them), so guard the
-    // write — an unconditional `setAttribute` costs a string allocation plus an
-    // attribute mutation per row per frame.
-    const ariaRowIndex = rowIndex + headerRowCount + 1;
-    if (rowEl.__ariaRowIndex !== ariaRowIndex) {
-      rowEl.__ariaRowIndex = ariaRowIndex;
-      rowEl.setAttribute('aria-rowindex', String(ariaRowIndex));
-    }
-
-    // Let plugins handle custom row rendering (e.g., group rows)
-    const dataRefChanged = rowEl.__rowDataRef !== rowData;
-    if (dataRefChanged && rowEl.__hasCellLoading) {
-      releaseLoadingCells(grid, rowEl, rowEl.children);
-    }
-
-    if (hasRenderRowPlugins) {
-      // Custom renderers wipe the row via replaceChildren(), so a cell holding an
-      // adapter-mounted loader has to be released first — even when the row object is
-      // unchanged (e.g. toggling ResponsivePlugin's card layout). The hook may still
-      // decline the row, so snapshot the cells now and only release once it claims it.
-      const loadingCells = rowEl.__hasCellLoading ? Array.from(rowEl.children) : undefined;
-      const wasBusy = rowEl.hasAttribute('aria-busy');
-      // A recycled element can still carry the previous row's loading state (a
-      // placeholder's spinner + aria-busy). Custom renderers replace children and
-      // classes but don't own it; grid.setRowLoading() state is re-applied after render.
-      if (dataRefChanged && wasBusy) setRowLoadingState(rowEl, false, undefined, grid.__frameworkAdapter);
-      // An active `setRowLoading()` overlay is wiped by the same replaceChildren(); the
-      // post-pass replay mounts a fresh one, so the wiped loader must be unmounted.
-      const rowLoader =
-        wasBusy && rowEl.hasAttribute('aria-busy')
-          ? rowEl.querySelector<HTMLElement>(':scope > .tbw-row-loading-overlay')
-          : null;
-      if (renderRowHook!(rowData, rowEl, rowIndex)) {
-        if (loadingCells) releaseLoadingCells(grid, rowEl, loadingCells);
-        if (rowLoader && rowLoader.parentNode !== rowEl) grid.__frameworkAdapter?.unmount?.(rowLoader);
-        rowEl.__epoch = epoch;
-        rowEl.__rowDataRef = rowData;
-        // Custom renderers assign `className` wholesale (responsive cards, pivot rows), so
-        // rowClass has to run AFTER the hook — it would otherwise be wiped, or never applied.
-        if (hasRowClass && !isSyntheticRow(rowData)) applyRowClass(grid, rowEl, rowData);
-        if (rowEl.parentNode !== bodyEl) bodyEl.appendChild(rowEl);
-        continue;
+      // aria-rowindex is 1-based and accounts for header rows. Pooled rows keep the
+      // same index across most renders (only scrolling shifts them), so guard the
+      // write — an unconditional `setAttribute` costs a string allocation plus an
+      // attribute mutation per row per frame.
+      const ariaRowIndex = rowIndex + headerRowCount + 1;
+      if (rowEl.__ariaRowIndex !== ariaRowIndex) {
+        rowEl.__ariaRowIndex = ariaRowIndex;
+        rowEl.setAttribute('aria-rowindex', String(ariaRowIndex));
       }
-    }
 
-    let cellCount = rowEl.children.length;
-    // Loading overlay is a non-cell child appended at the end — exclude from cell count
-    // to avoid false structure-invalid detection that causes unnecessary full rebuilds.
-    if (cellCount > colLen && rowEl.lastElementChild?.classList.contains('tbw-row-loading-overlay')) {
-      cellCount--;
-    }
-
-    // A plugin-rendered custom row (group header, loading placeholder) has foreign
-    // cell structure even when its cell count happens to match (single-column grids).
-    let structureValid = rowEl.__epoch === epoch && cellCount === colLen && !rowEl.__isCustomRow;
-    // A valid-looking structure can still have lost an external-view placeholder
-    // when the element was recycled for a different row.
-    if (structureValid && dataRefChanged && hasMissingExternalView(rowEl, columns, colLen)) {
-      structureValid = false;
-    }
-
-    reconcileRow(grid, rowEl, rowData, rowIndex, epoch, structureValid, dataRefChanged, contentDirty);
-
-    applyChangedClass(grid, rowEl, rowData);
-    applyRowClass(grid, rowEl, rowData);
-
-    // Apply per-row variable height via --tbw-row-height CSS custom property.
-    // Cells bind to this variable (min-height: var(--tbw-row-height)), so setting
-    // it on the row element makes both the row and its cells respect the override.
-    // The `measureRowHeight` guard in virtualization-manager.ts prevents this from corrupting s.rowHeight.
-    // Loading placeholders (`placeholderRendering: 'columns'`) skip the consumer callback
-    // and keep the default height — the same estimate the position cache uses for them.
-    if (varHeightFn) {
-      const h = rowData?.__loading === true ? undefined : varHeightFn(rowData, rowIndex);
-      if (h !== undefined && h > 0) {
-        rowEl.style.setProperty('--tbw-row-height', `${h}px`);
-      } else {
-        rowEl.style.removeProperty('--tbw-row-height');
+      // Let plugins handle custom row rendering (e.g., group rows)
+      const dataRefChanged = rowEl.__rowDataRef !== rowData;
+      if (dataRefChanged && rowEl.__hasCellLoading) {
+        releaseLoadingCells(grid, rowEl, rowEl.children);
       }
-    }
 
-    // Call row-level plugin hook if any plugin registered it
-    if (hasRowHook) {
-      grid._afterRowRender?.({
-        row: rowData,
-        rowIndex,
-        rowElement: rowEl,
-      });
-    }
+      if (hasRenderRowPlugins) {
+        // Custom renderers wipe the row via replaceChildren(), so a cell holding an
+        // adapter-mounted loader has to be released first — even when the row object is
+        // unchanged (e.g. toggling ResponsivePlugin's card layout). The hook may still
+        // decline the row, so snapshot the cells now and only release once it claims it.
+        const loadingCells = rowEl.__hasCellLoading ? Array.from(rowEl.children) : undefined;
+        const wasBusy = rowEl.hasAttribute('aria-busy');
+        // A recycled element can still carry the previous row's loading state (a
+        // placeholder's spinner + aria-busy). Custom renderers replace children and
+        // classes but don't own it; grid.setRowLoading() state is re-applied after render.
+        if (dataRefChanged && wasBusy) setRowLoadingState(rowEl, false, undefined, grid.__frameworkAdapter);
+        // An active `setRowLoading()` overlay is wiped by the same replaceChildren(); the
+        // post-pass replay mounts a fresh one, so the wiped loader must be unmounted.
+        const rowLoader =
+          wasBusy && rowEl.hasAttribute('aria-busy')
+            ? rowEl.querySelector<HTMLElement>(':scope > .tbw-row-loading-overlay')
+            : null;
+        if (renderRowHook!(rowData, rowEl, rowIndex)) {
+          if (loadingCells) releaseLoadingCells(grid, rowEl, loadingCells);
+          if (rowLoader && rowLoader.parentNode !== rowEl) grid.__frameworkAdapter?.unmount?.(rowLoader);
+          rowEl.__epoch = epoch;
+          rowEl.__rowDataRef = rowData;
+          // Custom renderers assign `className` wholesale (responsive cards, pivot rows), so
+          // rowClass has to run AFTER the hook — it would otherwise be wiped, or never applied.
+          if (hasRowClass && !isSyntheticRow(rowData)) applyRowClass(grid, rowEl, rowData);
+          if (rowEl.parentNode !== bodyEl) bodyEl.appendChild(rowEl);
+          continue;
+        }
+      }
 
-    if (rowEl.parentNode !== bodyEl) bodyEl.appendChild(rowEl);
+      let cellCount = rowEl.children.length;
+      // Loading overlay is a non-cell child appended at the end — exclude from cell count
+      // to avoid false structure-invalid detection that causes unnecessary full rebuilds.
+      if (cellCount > colLen && rowEl.lastElementChild?.classList.contains('tbw-row-loading-overlay')) {
+        cellCount--;
+      }
+
+      // A plugin-rendered custom row (group header, loading placeholder) has foreign
+      // cell structure even when its cell count happens to match (single-column grids).
+      let structureValid = rowEl.__epoch === epoch && cellCount === colLen && !rowEl.__isCustomRow;
+      // A valid-looking structure can still have lost an external-view placeholder
+      // when the element was recycled for a different row.
+      if (structureValid && dataRefChanged && hasMissingExternalView(rowEl, columns, colLen)) {
+        structureValid = false;
+      }
+
+      reconcileRow(grid, rowEl, rowData, rowIndex, epoch, structureValid, dataRefChanged, contentDirty);
+
+      applyChangedClass(grid, rowEl, rowData);
+      applyRowClass(grid, rowEl, rowData);
+
+      // Apply per-row variable height via --tbw-row-height CSS custom property.
+      // Cells bind to this variable (min-height: var(--tbw-row-height)), so setting
+      // it on the row element makes both the row and its cells respect the override.
+      // The `measureRowHeight` guard in virtualization-manager.ts prevents this from corrupting s.rowHeight.
+      // Loading placeholders (`placeholderRendering: 'columns'`) skip the consumer callback
+      // and keep the default height — the same estimate the position cache uses for them.
+      if (varHeightFn) {
+        const h = rowData?.__loading === true ? undefined : varHeightFn(rowData, rowIndex);
+        if (h !== undefined && h > 0) {
+          rowEl.style.setProperty('--tbw-row-height', `${h}px`);
+        } else {
+          rowEl.style.removeProperty('--tbw-row-height');
+        }
+      }
+
+      // Call row-level plugin hook if any plugin registered it
+      if (hasRowHook) {
+        grid._afterRowRender?.({
+          row: rowData,
+          rowIndex,
+          rowElement: rowEl,
+        });
+      }
+
+      if (rowEl.parentNode !== bodyEl) bodyEl.appendChild(rowEl);
+    }
+  } finally {
+    adapter?.endBatch?.(grid);
   }
 }
 // #endregion

@@ -172,12 +172,18 @@ function syncRootNodes(viewRef: EmbeddedViewRef<unknown>, container: HTMLElement
 
 /** @since 0.11.0 */
 export class GridAdapter implements FrameworkAdapter {
-  private viewRefs: EmbeddedViewRef<unknown>[] = [];
-  private componentRefs: ComponentRef<unknown>[] = [];
+  private viewRefs: Set<EmbeddedViewRef<unknown>> = new Set();
+  private componentRefs: Set<ComponentRef<unknown>> = new Set();
   /** Editor-specific view refs tracked separately for per-cell cleanup via releaseCell. */
-  private editorViewRefs: EmbeddedViewRef<unknown>[] = [];
+  private editorViewRefs: Set<EmbeddedViewRef<unknown>> = new Set();
   /** Editor-specific component refs tracked separately for per-cell cleanup via releaseCell. */
-  private editorComponentRefs: ComponentRef<unknown>[] = [];
+  private editorComponentRefs: Set<ComponentRef<unknown>> = new Set();
+  private viewRefsByContainer: WeakMap<HTMLElement, Set<EmbeddedViewRef<unknown>>> = new WeakMap();
+  private componentRefsByContainer: WeakMap<HTMLElement, Set<ComponentRef<unknown>>> = new WeakMap();
+  /** Renderer refs released inside an open batch, keyed to the container that indexes them. */
+  private pendingViews: Map<EmbeddedViewRef<unknown>, HTMLElement> = new Map();
+  private pendingComponents: Map<ComponentRef<unknown>, HTMLElement> = new Map();
+  private batchDepth = 0;
   /**
    * Per-editor mount-hook teardown functions, keyed by editor host element.
    *
@@ -447,12 +453,13 @@ export class GridAdapter implements FrameworkAdapter {
    */
   private renderTemplateToContainer<TCtx extends object>(template: TemplateRef<TCtx>, context: TCtx): HTMLElement {
     const viewRef = this.viewContainerRef.createEmbeddedView(template, context);
-    this.viewRefs.push(viewRef);
+    this.viewRefs.add(viewRef);
     viewRef.detectChanges();
 
     const container = document.createElement('span');
     container.style.display = 'contents';
     syncRootNodes(viewRef, container);
+    this.trackViewContainer(container, viewRef);
     return container;
   }
 
@@ -499,7 +506,7 @@ export class GridAdapter implements FrameworkAdapter {
 
       if (cellEl) {
         const cached = cellCache.get(cellEl);
-        if (cached) {
+        if (cached && !cached.viewRef.destroyed) {
           // Reuse existing view - just update context and re-run change detection
           cached.viewRef.context.$implicit = ctx.value;
           cached.viewRef.context.value = ctx.value;
@@ -523,7 +530,7 @@ export class GridAdapter implements FrameworkAdapter {
 
       // Create embedded view from template
       const viewRef = this.viewContainerRef.createEmbeddedView(template, context);
-      this.viewRefs.push(viewRef);
+      this.viewRefs.add(viewRef);
 
       // Trigger change detection
       viewRef.detectChanges();
@@ -533,6 +540,7 @@ export class GridAdapter implements FrameworkAdapter {
       const container = document.createElement('span');
       container.style.display = 'contents';
       syncRootNodes(viewRef, container);
+      this.trackViewContainer(container, viewRef);
 
       // Cache for reuse on scroll recycles
       if (cellEl) {
@@ -719,7 +727,8 @@ export class GridAdapter implements FrameworkAdapter {
       });
       this.setComponentInputs(componentRef, mapInputs(ctx));
       this.appRef.attachView(componentRef.hostView);
-      (pool === 'editor' ? this.editorComponentRefs : this.componentRefs).push(componentRef);
+      (pool === 'editor' ? this.editorComponentRefs : this.componentRefs).add(componentRef);
+      this.trackComponentContainer(hostElement, componentRef);
       componentRef.changeDetectorRef.detectChanges();
       return { hostElement, componentRef };
     };
@@ -747,7 +756,7 @@ export class GridAdapter implements FrameworkAdapter {
 
       if (cellEl) {
         const cached = cellCache.get(cellEl);
-        if (cached) {
+        if (cached && !cached.componentRef.hostView.destroyed) {
           // Reuse existing component - just update inputs.
           this.setComponentInputs(cached.componentRef, {
             value: ctx.value,
@@ -883,9 +892,22 @@ export class GridAdapter implements FrameworkAdapter {
    */
   createTrackedEmbeddedView<TCtx>(template: TemplateRef<TCtx>, context: TCtx): EmbeddedViewRef<TCtx> {
     const viewRef = this.viewContainerRef.createEmbeddedView(template, context);
-    this.viewRefs.push(viewRef);
+    this.viewRefs.add(viewRef);
     viewRef.detectChanges();
     return viewRef;
+  }
+
+  /**
+   * Associate a tracked embedded view with the container that owns its DOM.
+   * @internal
+   */
+  trackViewContainer(container: HTMLElement, ref: EmbeddedViewRef<unknown>): void {
+    let refs = this.viewRefsByContainer.get(container);
+    if (!refs) {
+      refs = new Set();
+      this.viewRefsByContainer.set(container, refs);
+    }
+    refs.add(ref);
   }
 
   /**
@@ -905,13 +927,14 @@ export class GridAdapter implements FrameworkAdapter {
   ): { container: HTMLElement; viewRef: EmbeddedViewRef<TCtx> } {
     const viewRef = this.viewContainerRef.createEmbeddedView(template, context);
     // Track in editor-specific pool for per-cell cleanup via releaseCell().
-    this.editorViewRefs.push(viewRef);
+    this.editorViewRefs.add(viewRef);
     viewRef.detectChanges();
     // Stable wrapper so Angular's rootNodes (which may include comment
     // placeholders from <ng-container>/control flow) live inside one element.
     const container = document.createElement('span');
     container.style.display = 'contents';
     syncRootNodes(viewRef, container);
+    this.trackViewContainer(container, viewRef);
     this.runEditorMountHooks(container);
     return { container, viewRef };
   }
@@ -985,28 +1008,22 @@ export class GridAdapter implements FrameworkAdapter {
    * Called when a cell's content is about to be wiped (e.g., exiting edit mode,
    * scroll-recycling a row, or rebuilding a row).
    *
-   * Destroys any editor embedded views or component refs whose DOM is
+   * Destroys any embedded views or component refs whose DOM is
    * inside the given cell element. This prevents memory leaks from
    * orphaned Angular views that would otherwise stay in the change
-   * detection tree indefinitely.
+   * detection tree indefinitely. Inside a batch, renderer refs are only
+   * destroyed at the outermost {@link endBatch} if their DOM was not
+   * re-mounted meanwhile (e.g. a cached card host moved to a surviving row).
    */
   releaseCell(cellEl: HTMLElement): void {
-    // Release editor embedded views whose root nodes are inside this cell
-    for (let i = this.editorViewRefs.length - 1; i >= 0; i--) {
-      const ref = this.editorViewRefs[i];
-      if (ref.rootNodes.some((n: Node) => cellEl.contains(n))) {
-        ref.destroy();
-        this.editorViewRefs.splice(i, 1);
-      }
+    if (this.batchDepth > 0) {
+      this.deferInside(cellEl);
+    } else {
+      this.destroyViewsInside(this.viewRefs, cellEl);
+      this.destroyComponentsInside(this.componentRefs, cellEl);
     }
-    // Release editor component refs whose host element is inside this cell
-    for (let i = this.editorComponentRefs.length - 1; i >= 0; i--) {
-      const ref = this.editorComponentRefs[i];
-      if (cellEl.contains(ref.location.nativeElement)) {
-        ref.destroy();
-        this.editorComponentRefs.splice(i, 1);
-      }
-    }
+    this.destroyViewsInside(this.editorViewRefs, cellEl);
+    this.destroyComponentsInside(this.editorComponentRefs, cellEl, true);
     // Detach editor-mount hook teardowns for editor hosts inside this cell.
     for (const [hostEl, unsub] of this.editorMountTeardowns) {
       if (cellEl.contains(hostEl)) {
@@ -1017,22 +1034,41 @@ export class GridAdapter implements FrameworkAdapter {
   }
 
   /**
-   * Open a teardown batch. No-op for the Angular adapter — `viewRef.destroy()`
-   * and `componentRef.destroy()` are synchronous DOM operations with no
-   * deferred-commit warning analogous to React's `flushSync`. Implemented
-   * for {@link FrameworkAdapter} parity so grid core's bulk-teardown
-   * wrappers work uniformly across adapters.
+   * Open a teardown batch. Renderer refs released by {@link releaseCell} or
+   * {@link unmount} while a batch is open are destroyed at the outermost
+   * {@link endBatch} only if their DOM was not re-mounted in the meantime, so
+   * a cached component host that moves to another row keeps its local state.
+   * Calls nest.
    */
   beginBatch(_gridEl?: HTMLElement): void {
-    // intentionally empty
+    this.batchDepth++;
   }
 
   /**
-   * Close a teardown batch opened by {@link beginBatch}. No-op for Angular —
-   * see {@link beginBatch}.
+   * Close a teardown batch opened by {@link beginBatch}; the outermost call
+   * destroys every deferred ref whose DOM is no longer mounted.
    */
-  endBatch(_gridEl?: HTMLElement): void {
-    // intentionally empty
+  endBatch(gridEl?: HTMLElement): void {
+    this.batchDepth = Math.max(0, this.batchDepth - 1);
+    if (this.batchDepth !== 0) return;
+    // A render can run while the grid itself is detached, so DOM still inside the grid counts as mounted.
+    const isLive = (node: Node) => node.isConnected || !!gridEl?.contains(node);
+    for (const [ref, container] of this.pendingViews) {
+      if (!this.viewRefs.has(ref)) continue;
+      if (!ref.destroyed && ref.rootNodes.some(isLive)) continue;
+      ref.destroy();
+      this.viewRefs.delete(ref);
+      this.untrack(this.viewRefsByContainer, container, ref);
+    }
+    for (const [ref, container] of this.pendingComponents) {
+      if (!this.componentRefs.has(ref)) continue;
+      if (!ref.hostView.destroyed && isLive(ref.location.nativeElement)) continue;
+      ref.destroy();
+      this.componentRefs.delete(ref);
+      this.untrack(this.componentRefsByContainer, container, ref);
+    }
+    this.pendingViews.clear();
+    this.pendingComponents.clear();
   }
 
   /**
@@ -1041,22 +1077,90 @@ export class GridAdapter implements FrameworkAdapter {
    * the container and properly destroys it to prevent memory leaks.
    */
   unmount(container: HTMLElement): void {
-    for (let i = this.viewRefs.length - 1; i >= 0; i--) {
-      const ref = this.viewRefs[i];
-      if (ref.rootNodes.some((n: Node) => container.contains(n))) {
-        ref.destroy();
-        this.viewRefs.splice(i, 1);
-        return;
+    if (this.batchDepth > 0) {
+      this.deferInside(container);
+      return;
+    }
+    this.destroyViewsInside(this.viewRefs, container);
+    this.destroyComponentsInside(this.componentRefs, container);
+  }
+
+  /** Queue the renderer refs indexed under `container` (or a descendant) for the outermost {@link endBatch}. */
+  private deferInside(container: HTMLElement): void {
+    for (const descendant of [container, ...container.querySelectorAll<HTMLElement>('*')]) {
+      const views = this.viewRefsByContainer.get(descendant);
+      if (views) {
+        for (const ref of views) {
+          if (this.viewRefs.has(ref)) this.pendingViews.set(ref, descendant);
+        }
+      }
+      const components = this.componentRefsByContainer.get(descendant);
+      if (components) {
+        for (const ref of components) {
+          if (this.componentRefs.has(ref)) this.pendingComponents.set(ref, descendant);
+        }
       }
     }
-    for (let i = this.componentRefs.length - 1; i >= 0; i--) {
-      const ref = this.componentRefs[i];
-      if (container.contains(ref.location.nativeElement)) {
-        ref.destroy();
-        this.componentRefs.splice(i, 1);
-        return;
+  }
+
+  private untrack<TRef>(index: WeakMap<HTMLElement, Set<TRef>>, container: HTMLElement, ref: TRef): void {
+    const refs = index.get(container);
+    if (!refs) return;
+    refs.delete(ref);
+    if (refs.size === 0) index.delete(container);
+  }
+
+  private destroyViewsInside(pool: Set<EmbeddedViewRef<unknown>>, container: HTMLElement): void {
+    for (const descendant of [container, ...container.querySelectorAll<HTMLElement>('*')]) {
+      const refs = this.viewRefsByContainer.get(descendant);
+      if (!refs) continue;
+      for (const ref of refs) {
+        if (pool.has(ref)) {
+          ref.destroy();
+          pool.delete(ref);
+          refs.delete(ref);
+        }
+      }
+      if (refs.size === 0) this.viewRefsByContainer.delete(descendant);
+    }
+  }
+
+  private destroyComponentsInside(
+    pool: Set<ComponentRef<unknown>>,
+    container: HTMLElement,
+    fallbackToContainment = false,
+  ): void {
+    let matched = false;
+    for (const descendant of [container, ...container.querySelectorAll<HTMLElement>('*')]) {
+      const refs = this.componentRefsByContainer.get(descendant);
+      if (!refs) continue;
+      for (const ref of refs) {
+        if (pool.has(ref)) {
+          matched = true;
+          ref.destroy();
+          pool.delete(ref);
+          refs.delete(ref);
+        }
+      }
+      if (refs.size === 0) this.componentRefsByContainer.delete(descendant);
+    }
+    if (fallbackToContainment && !matched) {
+      for (const ref of pool) {
+        if (container.contains(ref.location.nativeElement)) {
+          ref.destroy();
+          pool.delete(ref);
+        }
       }
     }
+  }
+
+  private trackComponentContainer(container: HTMLElement, ref: ComponentRef<unknown>): void {
+    let refs = this.componentRefsByContainer.get(container);
+    if (!refs) {
+      refs = new Set();
+      this.componentRefsByContainer.set(container, refs);
+    }
+    refs.add(ref);
   }
 
   /**
@@ -1065,15 +1169,19 @@ export class GridAdapter implements FrameworkAdapter {
    */
   destroy(): void {
     this.viewRefs.forEach((ref) => ref.destroy());
-    this.viewRefs = [];
+    this.viewRefs = new Set();
     this.editorViewRefs.forEach((ref) => ref.destroy());
-    this.editorViewRefs = [];
+    this.editorViewRefs = new Set();
     this.componentRefs.forEach((ref) => ref.destroy());
-    this.componentRefs = [];
+    this.componentRefs = new Set();
     this.editorComponentRefs.forEach((ref) => ref.destroy());
-    this.editorComponentRefs = [];
+    this.editorComponentRefs = new Set();
     this.editorMountTeardowns.forEach((unsub) => unsub());
     this.editorMountTeardowns.clear();
+    this.pendingViews.clear();
+    this.pendingComponents.clear();
+    this.viewRefsByContainer = new WeakMap();
+    this.componentRefsByContainer = new WeakMap();
   }
 
   /**

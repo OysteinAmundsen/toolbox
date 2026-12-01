@@ -154,6 +154,23 @@ describe('GridAdapter', () => {
         expect(adapter.canHandle(element)).toBe(false);
       });
 
+      it('does not use another grid’s field registration as a fallback', () => {
+        const grid1 = document.createElement('div');
+        const grid2 = document.createElement('div');
+        grid1.setAttribute('data-tbw-grid', '');
+        grid2.setAttribute('data-tbw-grid', '');
+        const registered = document.createElement('tbw-grid-column');
+        const sameGrid = document.createElement('tbw-grid-column');
+        const otherGrid = document.createElement('tbw-grid-column');
+        for (const column of [registered, sameGrid, otherGrid]) column.setAttribute('field', 'isolatedFallback');
+        grid1.append(registered, sameGrid);
+        grid2.appendChild(otherGrid);
+        registerColumnEditor(registered, () => 'editor');
+
+        expect(adapter.canHandle(sameGrid)).toBe(true);
+        expect(adapter.canHandle(otherGrid)).toBe(false);
+      });
+
       it('should return false for elements without field attribute', () => {
         const element = document.createElement('tbw-grid-column');
         // No field attribute
@@ -241,6 +258,128 @@ describe('GridAdapter', () => {
         // Should return same container
         expect(result2).toBe(result1);
         expect(renderCount).toBe(2);
+      });
+
+      it('resolves the latest field renderer instead of a captured stale function', () => {
+        const oldElement = document.createElement('tbw-grid-column');
+        oldElement.setAttribute('field', 'recreatedRenderer');
+        let oldRenderCount = 0;
+        registerColumnRenderer(oldElement, (ctx) => {
+          oldRenderCount++;
+          return `old:${ctx.value}`;
+        });
+        const renderer = adapter.createRenderer(oldElement);
+
+        const replacement = document.createElement('tbw-grid-column');
+        replacement.setAttribute('field', 'recreatedRenderer');
+        let newRenderCount = 0;
+        registerColumnRenderer(replacement, (ctx) => {
+          newRenderCount++;
+          return `new:${ctx.value}`;
+        });
+        if (!renderer) throw new Error('Renderer was not created');
+
+        act(() => {
+          renderer({
+            row: {},
+            value: 'value',
+            field: 'recreatedRenderer',
+            column: { field: 'recreatedRenderer' },
+            cellEl: document.createElement('div'),
+          });
+        });
+
+        expect(oldRenderCount).toBe(0);
+        expect(newRenderCount).toBe(1);
+      });
+
+      it('resolves the latest field editor instead of a captured stale function', () => {
+        const oldElement = document.createElement('tbw-grid-column');
+        oldElement.setAttribute('field', 'recreatedEditor');
+        registerColumnEditor(oldElement, () => 'old-editor');
+        const editor = adapter.createEditor(oldElement);
+
+        const replacement = document.createElement('tbw-grid-column');
+        replacement.setAttribute('field', 'recreatedEditor');
+        registerColumnEditor(replacement, () => 'new-editor');
+
+        let replacementCalled = false;
+        registerColumnEditor(replacement, () => {
+          replacementCalled = true;
+          return 'new-editor';
+        });
+        const container = editor({
+          row: {},
+          value: 'value',
+          field: 'recreatedEditor',
+          column: {} as any,
+        } as any);
+
+        expect(container).toBeInstanceOf(HTMLElement);
+        expect(replacementCalled).toBe(true);
+      });
+
+      it('keeps renderers for the same field isolated between grids', () => {
+        const grid1 = document.createElement('div');
+        const grid2 = document.createElement('div');
+        grid1.setAttribute('data-tbw-grid', '');
+        grid2.setAttribute('data-tbw-grid', '');
+        const firstColumn = document.createElement('tbw-grid-column');
+        const secondColumn = document.createElement('tbw-grid-column');
+        firstColumn.setAttribute('field', 'sharedField');
+        secondColumn.setAttribute('field', 'sharedField');
+        grid1.appendChild(firstColumn);
+        grid2.appendChild(secondColumn);
+        const firstRenderer = vi.fn(() => 'first');
+        const secondRenderer = vi.fn(() => 'second');
+        registerColumnRenderer(firstColumn, firstRenderer);
+        const renderer = adapter.createRenderer(firstColumn);
+        registerColumnRenderer(secondColumn, secondRenderer);
+        if (!renderer) throw new Error('Renderer was not created');
+
+        act(() => {
+          renderer({
+            row: {},
+            value: 'value',
+            field: 'sharedField',
+            column: { field: 'sharedField' },
+            cellEl: document.createElement('div'),
+          });
+        });
+
+        expect(firstRenderer).toHaveBeenCalledOnce();
+        expect(secondRenderer).not.toHaveBeenCalled();
+      });
+
+      it('resolves a replacement renderer within the original grid', () => {
+        const grid = document.createElement('div');
+        grid.setAttribute('data-tbw-grid', '');
+        const oldColumn = document.createElement('tbw-grid-column');
+        oldColumn.setAttribute('field', 'replacedScopedField');
+        grid.appendChild(oldColumn);
+        const oldRenderer = vi.fn(() => 'old');
+        registerColumnRenderer(oldColumn, oldRenderer);
+        const renderer = adapter.createRenderer(oldColumn);
+        if (!renderer) throw new Error('Renderer was not created');
+
+        const replacement = document.createElement('tbw-grid-column');
+        replacement.setAttribute('field', 'replacedScopedField');
+        grid.replaceChild(replacement, oldColumn);
+        const newRenderer = vi.fn(() => 'new');
+        registerColumnRenderer(replacement, newRenderer);
+
+        act(() => {
+          renderer({
+            row: {},
+            value: 'value',
+            field: 'replacedScopedField',
+            column: { field: 'replacedScopedField' },
+            cellEl: document.createElement('div'),
+          });
+        });
+
+        expect(newRenderer).toHaveBeenCalledOnce();
+        expect(oldRenderer).not.toHaveBeenCalled();
       });
 
       it('evicts stale cache and creates fresh container when cached container was detached (issue #250)', () => {

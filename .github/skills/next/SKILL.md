@@ -11,9 +11,9 @@ Invoke as `/next` (urgency-ranked pick) or `/next <issue>` (the text after `/nex
 instead of the urgency pick). One issue per invocation.
 
 **Consent.** Invoking `/next` is the user's standing consent for exactly the remote writes listed in
-`delivery-workflow.instructions.md` → "Standing consent: `/next`": a plain push of the new topic branch,
-`gh pr create` for it, and then everything `/qa-pr` covers for that PR. Nothing else (no merge, no push to
-`main`, no issue edits).
+`delivery-workflow.instructions.md` → "Standing consent: `/next`": assigning the accepted, unassigned issue
+to the authenticated GitHub user; a plain push of the new topic branch; `gh pr create` for it; and then
+everything `/qa-pr` covers for that PR. Nothing else (no merge, no push to `main`, and no other issue edits).
 
 Create the todo list first (delivery-workflow Rule 1). Use these items: preflight, select issue, branch,
 the seven delivery steps (step 7 becomes "commit + PR" below), `/qa branch`, and the review loop.
@@ -61,6 +61,31 @@ only the selected-tier entries; lower-tier security/regression additions do not 
 The pre-sort is only a starting order. Keyword flags have false positives, so confirm every flag
 against the excerpt.
 
+### Check active assigned work before selecting
+
+Before deciding which issue to take:
+
+1. Run `git worktree list --porcelain`. For every non-current worktree, inspect its branch and run
+   `git -C "<worktree-path>" status --short --branch`; treat identifiable, in-flight issue work as
+   unavailable. If a worktree's status cannot be read, use the assignee review below to identify active
+   work rather than assuming it is idle.
+2. Run `bun .github/skills/next/pick-issue.mjs --list` to see all open issues returned by the picker,
+   including issues it marks as ineligible. Also run
+   `gh issue list --state open --assignee '*' --limit 1000 --json number,title,assignees` to enumerate
+   open assigned issues, including issues beyond the picker's 300-issue list limit.
+3. For **every** issue returned by the assigned-issue query, run `gh issue view <n> --comments` and read
+   its description and comments. Treat these issues as active work, including issues assigned to the
+   authenticated GitHub user.
+4. Exclude every assigned issue from selection, even if the picker marks one assigned to the current
+   user as eligible. Compare the remaining contenders with the active assigned issues and in-flight
+   worktrees; skip any contender that overlaps or could conflict with that work, and continue down the
+   urgency ranking. If a possible conflict cannot be ruled out, stop and report it rather than assume
+   the work is independent.
+
+The assigned-issue review is required for both automatic and explicit issue selection. An explicitly
+requested issue that has any assignee or conflicts with active assigned work must not be taken; report
+the blocker instead.
+
 ### Urgency evaluation
 
 1. **Classify every shortlisted issue** from its title, `summary` and `actual`. Most urgent first:
@@ -100,9 +125,17 @@ against the excerpt.
    → do not implement. Note the reason and take the next issue in the urgency table. After three
    rejections, stop and report. Do **not** comment on the issue (outside consent). Put the suggested
    pushback comment in the final message instead.
-4. Announce the pick in one line with the deciding reason against the runner-up:
+4. Once the issue passes the evaluation and active-work conflict check, assign it to the authenticated
+   GitHub user before any branch or implementation work:
+   ```bash
+   gh issue edit <n> --add-assignee "$(gh api user --jq .login)"
+   gh issue view <n> --json assignees
+   ```
+   Confirm the assignee is present. If assignment fails or cannot be verified, stop and report; do not
+   start work on the issue.
+5. Announce the pick in one line with the deciding reason against the runner-up:
    `Picked #<n> — <title> (S1 security, core; ahead of #<m> S2 because …)`.
-5. **Title the chat** `#<n> <short description>` (≤ ~50 chars, e.g. `#723 Document listeners leak on grid`).
+6. **Title the chat** `#<n> <short description>` (≤ ~50 chars, e.g. `#723 Document listeners leak on grid`).
    Skills can't set titles themselves. Call the host's chat-rename tool if it has one (e.g.
    `rename_chat`, found via tool search; pass the current chat's link from `get_current_session` if the
    tool needs it). If no such tool exists, skip this silently. It is cosmetic and never blocks the run.
@@ -201,7 +234,8 @@ pushback that changed no code: re-reviewing an unchanged commit only re-litigate
 
 - Never merge, close, or approve the PR, and never change its draft state after creating it. Never push to `main`; never use a bare `--force`;
   never rewrite commits below the PR's single tip commit.
-- No issue mutations (labels, assignees, comments, closing). The only exception is filing new bug or perf
-  issues under the delivery-workflow standing consent.
+- No issue mutations except assigning the accepted, previously unassigned issue to the authenticated
+  GitHub user as described in step 1. All other issue mutations (labels, comments, closing) are forbidden.
+  The only other exception is filing new bug or perf issues under the delivery-workflow standing consent.
 - Scratch files (`next-*`, `pr*-threads.json`, `pr*-replies.json`) go in `tmp/` (gitignored).
 - `gh`/`git` CLI only — never GitKraken MCP tools.

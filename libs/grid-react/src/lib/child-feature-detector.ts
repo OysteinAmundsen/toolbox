@@ -75,6 +75,47 @@ export function detectChildFeatures<TFeatures = Record<string, unknown>>(childre
   return features as Partial<TFeatures>;
 }
 
+/** Compare detected feature values while keeping unchanged child detections referentially stable. @internal */
+export function childFeatureRecordsEqual(
+  previous: Partial<Record<string, unknown>>,
+  next: Partial<Record<string, unknown>>,
+): boolean {
+  try {
+    return featureValuesEqual(previous, next, new WeakMap());
+  } catch {
+    return false;
+  }
+}
+
+function featureValuesEqual(previous: unknown, next: unknown, seen: WeakMap<object, object>): boolean {
+  if (Object.is(previous, next)) return true;
+  return (
+    isComparableFeatureValue(previous) &&
+    isComparableFeatureValue(next) &&
+    Object.getPrototypeOf(previous) === Object.getPrototypeOf(next) &&
+    featureRecordsEqual(previous, next, seen)
+  );
+}
+
+function isComparableFeatureValue(value: unknown): value is object {
+  if (typeof value !== 'object' || value === null) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null || Array.isArray(value);
+}
+
+function featureRecordsEqual(previous: object, next: object, seen: WeakMap<object, object>): boolean {
+  const matched = seen.get(previous);
+  if (matched) return matched === next;
+  seen.set(previous, next);
+  const keys = Reflect.ownKeys(previous);
+  if (keys.length !== Reflect.ownKeys(next).length) return false;
+  return keys.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(next, key) &&
+      featureValuesEqual(Reflect.get(previous, key), Reflect.get(next, key), seen),
+  );
+}
+
 /**
  * Test-only: clear all registered detectors so specs assert in isolation.
  *

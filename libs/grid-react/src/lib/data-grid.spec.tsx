@@ -20,9 +20,12 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import '../features/filtering';
 import '../features/grouping-rows';
+import '../features/master-detail';
 import '../features/pinned-rows';
 import '../features/selection';
 import { DataGrid } from './data-grid';
+import { GridColumn } from './grid-column';
+import { GridDetailPanel } from './grid-detail-panel';
 import { getPortalManager, setPortalManager } from './portal-bridge';
 import type { GridConfig as ReactGridConfig } from './react-column-config';
 
@@ -682,72 +685,114 @@ describe('DataGrid ref callback', () => {
     document.body.innerHTML = '';
   });
 
-  it('does not re-assign gridConfig on parent re-render (regression)', async () => {
-    // Spy on the gridConfig setter on the grid element prototype so we count how
-    // many times the ref callback writes to it across renders.
+  it('renders identical fields independently in two grids', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
-
-    const gridConfig: GridConfig<Row> = {
-      columns: [
-        { field: 'id', header: 'ID' },
-        { field: 'name', header: 'Name' },
-      ],
-    };
     const rows: Row[] = [{ id: 1, name: 'one' }];
-
-    let setRenderToken!: (n: number) => void;
-    function Wrapper() {
-      const [renderToken, _setRenderToken] = useState(0);
-      setRenderToken = _setRenderToken;
-      // Pass an unstable style to simulate a parent that re-renders on resize.
-      return <DataGrid<Row> rows={rows} gridConfig={gridConfig} style={{ height: 400 + renderToken }} />;
-    }
+    const firstConfig: ReactGridConfig<Row> = { plugins: [new EditingPlugin()] };
+    const secondConfig: ReactGridConfig<Row> = { plugins: [new EditingPlugin()] };
 
     await act(async () => {
-      root.render(<Wrapper />);
+      root.render(
+        <>
+          <DataGrid rows={rows} gridConfig={firstConfig}>
+            <GridColumn<Row> field="name">{() => 'first-grid-renderer'}</GridColumn>
+          </DataGrid>
+          <DataGrid rows={rows} gridConfig={secondConfig}>
+            <GridColumn<Row> field="name">{() => 'second-grid-renderer'}</GridColumn>
+          </DataGrid>
+        </>,
+      );
     });
 
-    const gridEl = container.querySelector('tbw-grid') as DataGridElement | null;
-    expect(gridEl).toBeTruthy();
-
-    // Wrap the gridConfig setter to count writes from this point forward.
-    // The initial mount has already happened; we're measuring re-render writes.
-    let configWriteCount = 0;
-    const proto = Object.getPrototypeOf(gridEl);
-    const desc = Object.getOwnPropertyDescriptor(proto, 'gridConfig');
-    expect(desc?.set).toBeTypeOf('function');
-    const originalSet = desc!.set!;
-    Object.defineProperty(gridEl!, 'gridConfig', {
-      configurable: true,
-      get: desc!.get,
-      set(value) {
-        configWriteCount++;
-        originalSet.call(this, value);
-      },
-    });
-
-    // Trigger several parent re-renders without changing gridConfig.
+    const [first, second] = container.querySelectorAll('tbw-grid');
     await act(async () => {
-      setRenderToken(1);
+      await vi.waitFor(() => {
+        expect(first.textContent).toContain('first-grid-renderer');
+        expect(second.textContent).toContain('second-grid-renderer');
+      });
     });
-    await act(async () => {
-      setRenderToken(2);
-    });
-    await act(async () => {
-      setRenderToken(3);
-    });
-
-    // The dedicated useEffect that syncs gridConfig only runs when
-    // processedGridConfig changes (memoized on gridConfig identity), so
-    // re-rendering with the same gridConfig must not re-write the setter.
-    expect(configWriteCount).toBe(0);
-
-    await act(async () => {
-      root.unmount();
-    });
+    await act(async () => root.unmount());
   });
+
+  it.each(['none', 'column', 'detail'] as const)(
+    'does not re-assign gridConfig on parent re-render (child: %s)',
+    async (child) => {
+      // Spy on the gridConfig setter on the grid element prototype so we count how
+      // many times the ref callback writes to it across renders.
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      const gridConfig: ReactGridConfig<Row> = {
+        columns: [
+          { field: 'id', header: 'ID' },
+          { field: 'name', header: 'Name' },
+        ],
+      };
+      const rows: Row[] = [{ id: 1, name: 'one' }];
+
+      let setRenderToken!: (n: number) => void;
+      function Wrapper() {
+        const [renderToken, _setRenderToken] = useState(0);
+        setRenderToken = _setRenderToken;
+        // Pass an unstable style to simulate a parent that re-renders on resize.
+        return (
+          <DataGrid<Row> rows={rows} gridConfig={gridConfig} style={{ height: 400 + renderToken }} selection="row">
+            {child === 'column' && <GridColumn<Row> field="name" />}
+            {child === 'detail' && <GridDetailPanel<Row>>{({ row }) => row.name}</GridDetailPanel>}
+          </DataGrid>
+        );
+      }
+
+      await act(async () => {
+        root.render(<Wrapper />);
+      });
+
+      const gridEl = container.querySelector('tbw-grid') as DataGridElement | null;
+      expect(gridEl).toBeTruthy();
+      await act(async () => vi.waitFor(() => expect(gridEl?.getPluginByName('selection')).toBeDefined()));
+      const selection = gridEl?.getPluginByName('selection');
+
+      // Wrap the gridConfig setter to count writes from this point forward.
+      // The initial mount has already happened; we're measuring re-render writes.
+      let configWriteCount = 0;
+      const proto = Object.getPrototypeOf(gridEl);
+      const desc = Object.getOwnPropertyDescriptor(proto, 'gridConfig');
+      expect(desc?.set).toBeTypeOf('function');
+      const originalSet = desc!.set!;
+      Object.defineProperty(gridEl!, 'gridConfig', {
+        configurable: true,
+        get: desc!.get,
+        set(value) {
+          configWriteCount++;
+          originalSet.call(this, value);
+        },
+      });
+
+      // Trigger several parent re-renders without changing gridConfig.
+      await act(async () => {
+        setRenderToken(1);
+      });
+      await act(async () => {
+        setRenderToken(2);
+      });
+      await act(async () => {
+        setRenderToken(3);
+      });
+
+      // The dedicated useEffect that syncs gridConfig only runs when
+      // processedGridConfig changes (memoized on gridConfig identity), so
+      // re-rendering with the same gridConfig must not re-write the setter.
+      expect(configWriteCount).toBe(0);
+      expect(gridEl?.getPluginByName('selection')).toBe(selection);
+
+      await act(async () => {
+        root.unmount();
+      });
+    },
+  );
 });
 
 /**

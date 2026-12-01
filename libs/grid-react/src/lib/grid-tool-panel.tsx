@@ -1,6 +1,6 @@
 import type { DataGridElement } from '@toolbox-web/grid';
 import type { ReactNode } from 'react';
-import { useCallback, useEffect, useRef, type ReactElement } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type ReactElement } from 'react';
 import '../jsx.d.ts';
 
 /**
@@ -165,6 +165,13 @@ export function GridToolPanel(props: GridToolPanelProps): ReactElement {
     },
     [children, id],
   );
+
+  useLayoutEffect(() => {
+    const element = elementRef.current;
+    if (!element) return;
+    toolPanelRegistry.set(element, children as (ctx: ToolPanelContext) => ReactNode);
+    if (id) panelIdRegistry.set(id, children as (ctx: ToolPanelContext) => ReactNode);
+  }, [children, id]);
 
   // Cleanup: Clean up registries when component unmounts
   // Note: We do NOT call element.remove() here - React handles DOM removal.

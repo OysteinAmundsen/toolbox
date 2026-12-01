@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  childFeatureRecordsEqual,
   clearChildFeatureDetectors,
   detectChildFeatures,
   registerChildFeatureDetector,
@@ -77,5 +78,60 @@ describe('child-feature-detector (react)', () => {
     const detected = detectChildFeatures<TestFeatures>(createElement(MarkerAlpha));
 
     expect(detected).toEqual({});
+  });
+
+  it('preserves an empty detector result across separate calls', () => {
+    const first = detectChildFeatures<TestFeatures>(createElement(MarkerAlpha));
+    const second = detectChildFeatures<TestFeatures>(createElement(MarkerBeta));
+
+    expect(childFeatureRecordsEqual(first, second)).toBe(true);
+  });
+
+  it('detects changed nested feature values', () => {
+    registerChildFeatureDetector<TestFeatures>('MarkerBeta', (el) => ({
+      beta: { value: (el.props as { value?: number }).value ?? 0 },
+    }));
+
+    const first = detectChildFeatures<TestFeatures>(createElement(MarkerBeta, { value: 1 }));
+    const second = detectChildFeatures<TestFeatures>(createElement(MarkerBeta, { value: 2 }));
+
+    expect(childFeatureRecordsEqual(first, second)).toBe(false);
+  });
+
+  it('distinguishes callback changes in detected feature options', () => {
+    const first = () => 'first';
+    const second = () => 'second';
+
+    expect(childFeatureRecordsEqual({ feature: { callbacks: [first] } }, { feature: { callbacks: [first] } })).toBe(
+      true,
+    );
+    expect(childFeatureRecordsEqual({ feature: { callbacks: [first] } }, { feature: { callbacks: [second] } })).toBe(
+      false,
+    );
+  });
+
+  it('does not equate distinct opaque feature options', () => {
+    expect(childFeatureRecordsEqual({ feature: new Map([['value', 1]]) }, { feature: new Map([['value', 2]]) })).toBe(
+      false,
+    );
+    expect(childFeatureRecordsEqual({ feature: { value: undefined } }, { feature: {} })).toBe(false);
+  });
+
+  it('handles cyclic values and treats unreadable options as changed', () => {
+    const first: { self?: object } = {};
+    const second: { self?: object } = {};
+    first.self = first;
+    second.self = second;
+    expect(childFeatureRecordsEqual({ feature: first }, { feature: second })).toBe(true);
+
+    const unreadable = new Proxy(
+      {},
+      {
+        ownKeys: () => {
+          throw new Error('unreadable');
+        },
+      },
+    );
+    expect(childFeatureRecordsEqual({ feature: unreadable }, { feature: {} })).toBe(false);
   });
 });

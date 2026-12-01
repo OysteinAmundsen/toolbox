@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import '../jsx.d.ts';
-import { detectChildFeatures, registerChildFeatureDetector } from './child-feature-detector';
+import { childFeatureRecordsEqual, detectChildFeatures, registerChildFeatureDetector } from './child-feature-detector';
 import { applyColumnDefaults, normalizeColumns, type ColumnShorthand } from './column-shorthand';
 import { EVENT_PROP_MAP, type EventProps } from './event-props';
 import {
@@ -499,7 +499,13 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
   });
 
   // Detect child components (GridDetailPanel, GridResponsiveCard) and merge with feature props
-  const childFeatures = useMemo(() => detectChildFeatures<FeatureProps>(children), [children]);
+  const childFeaturesRef = useRef<Partial<FeatureProps>>({});
+  const childFeatures = useMemo(() => {
+    const detected = detectChildFeatures<FeatureProps>(children);
+    if (childFeatureRecordsEqual(childFeaturesRef.current, detected)) return childFeaturesRef.current;
+    childFeaturesRef.current = detected;
+    return detected;
+  }, [children]);
 
   // Merge explicit feature props with child-detected features.
   // Priority: explicit props > child-detected props.

@@ -127,6 +127,7 @@ Loaded on demand from `.github/skills/` for task-specific workflows:
 | `qa-pr`               | `/qa-pr <PR>` — remote QA: fix review comments, reply + resolve, amend + push + re-review loop      |
 | `qa`                  | `/qa` (manual only) — local QA: review (incl. adversarial plugin-interaction probes) + fix          |
 | `next`                | `/next [issue]` (manual only) — most urgent issue → branch → implement → `/qa` → PR → review loop   |
+| `triage`              | `/triage` (manual only) — reassess open issue priorities and approve label changes                  |
 | `fallow`              | Codebase intelligence: health score, complexity, dead code, duplication, PR audit via `bunx fallow` |
 | `qa-apply-findings`   | Shared findings execution core for `qa` and `qa-pr` (not user-invocable)                            |
 | `retrospective`       | Post-task lessons learned; update instructions & skills                                             |

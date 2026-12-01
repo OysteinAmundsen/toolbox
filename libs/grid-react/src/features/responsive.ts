@@ -40,10 +40,11 @@ import { registerResponsiveCardRendererBridge } from '../lib/react-grid-adapter'
 // Augments the adapter so responsive-specific bridging lives with the
 // responsive feature, not in the central adapter file.
 registerResponsiveCardRendererBridge((gridElement, { trackPortal }) => {
-  const renderFn = getResponsiveCardRenderer(gridElement);
-  if (!renderFn) return undefined;
+  if (!getResponsiveCardRenderer(gridElement)) return undefined;
 
   return (row, rowIndex) => {
+    const renderFn = getResponsiveCardRenderer(gridElement);
+    if (!renderFn) return document.createElement('div');
     const container = document.createElement('div');
     container.className = 'react-responsive-card';
 

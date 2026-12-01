@@ -179,7 +179,7 @@ Invoking `/qa-pr <PR>` is explicit consent, for that PR only and until its revie
 
 ### Standing consent: `/next`
 
-Invoking `/next [issue]` is explicit consent, for the one issue it selects and the PR it opens, to: `git switch main` + `git pull --ff-only`, create a local topic branch, `git add` + **one** `git commit` on that branch, a plain `git push -u origin <branch>` of that new branch, `gh pr create --base main` for it, and then everything in "Standing consent: `/qa-pr`" for that PR. It does not cover a bare `--force`, pushing to `main` or any other branch, tags, merging, closing, approving, or editing/commenting on issues (filing new bug/perf issues stays under its own standing consent). The procedure lives in `.github/skills/next/SKILL.md`.
+Invoking `/next [issue]` is explicit consent, for the one issue it selects and the PR it opens, to: assign the accepted, previously unassigned issue to the authenticated GitHub user; `git switch main` + `git pull --ff-only`; create a local topic branch; `git add` + **one** `git commit` on that branch; a plain `git push -u origin <branch>` of that new branch; `gh pr create --base main` for it; and then everything in "Standing consent: `/qa-pr`" for that PR. It does not cover a bare `--force`, pushing to `main` or any other branch, tags, merging, closing, approving, or any other issue edits/comments (filing new bug/perf issues stays under its own standing consent). The procedure lives in `.github/skills/next/SKILL.md`.
 
 ### Always allowed (read-only)
 

@@ -359,9 +359,12 @@ describe('clipboard', () => {
     // Mock grid with the minimal surface defaultPasteHandler touches. Typed via
     // `satisfies Partial<GridElement>` so member shapes stay checked (unlike an
     // `as unknown as` cast), then widened to GridElement for the call.
-    const createMockGrid = (rows: Record<string, unknown>[], columns: ColumnConfig[]): GridElement =>
-      ({
+    const createMockGrid = (rows: Record<string, unknown>[], columns: ColumnConfig[]): GridElement => {
+      let sourceRows = [...rows];
+      const mock = ({
         rows: [...rows],
+        requestRender: vi.fn(),
+        updateRows: vi.fn(),
         effectiveConfig: { columns },
         // Simulate the editing plugin responding to the `getCellEditableResolver`
         // query: it returns a predicate that resolves per-cell editability from
@@ -380,12 +383,135 @@ describe('clipboard', () => {
           return [];
         },
       }) satisfies Partial<GridElement> as GridElement;
+      Object.defineProperty(mock, 'sourceRows', {
+        get: () => sourceRows,
+        set: (value: Record<string, unknown>[]) => {
+          sourceRows = value;
+          mock.rows = value;
+        },
+      });
+      return mock;
+    };
 
     const columns: ColumnConfig[] = [
       { field: 'col1', header: 'Column 1', editable: true },
       { field: 'col2', header: 'Column 2', editable: true },
       { field: 'col3', header: 'Column 3', editable: true },
     ];
+
+    const createFilteredMockGrid = (
+      visibleRows: Record<string, unknown>[],
+      sourceRows: Record<string, unknown>[],
+      serverSideActive = false,
+      effectiveColumns: ColumnConfig[] = columns,
+    ): GridElement =>
+      ({
+        rows: visibleRows,
+        sourceRows,
+        requestRender: vi.fn(),
+        updateRows: vi.fn(),
+        effectiveConfig: { columns: effectiveColumns },
+        getRowId: (row: Record<string, unknown>): string => {
+          if (row.id == null) throw new Error('Missing row id');
+          return String(row.id);
+        },
+        query: <U>(type: string): U[] => {
+          if (type === 'getCellEditableResolver') {
+            return [(_field: string, _row: unknown) => true] as U[];
+          }
+          if (type === 'datasource:is-active') {
+            return [serverSideActive] as U[];
+          }
+          return [];
+        },
+      }) satisfies Partial<GridElement> as GridElement;
+
+    it('preserves filtered-out source rows when pasting an id-less direct write', () => {
+      const filteredOut = { col1: 'HIDDEN', col2: 'KEEP', col3: 'ME' };
+      const visible = { col1: 'VISIBLE', col2: 'OLD', col3: 'ME' };
+      const sourceRows = [filteredOut, visible];
+      const grid = createFilteredMockGrid([visible], sourceRows);
+
+      const detail: PasteDetail = {
+        rows: [['PASTED']],
+        text: 'PASTED',
+        target: { row: 0, col: 0, field: 'col1', bounds: null },
+        fields: ['col1'],
+      };
+
+      defaultPasteHandler(detail, grid);
+
+      expect(grid.sourceRows).toEqual([filteredOut, { col1: 'PASTED', col2: 'OLD', col3: 'ME' }]);
+      expect(grid.rows).toEqual([{ col1: 'PASTED', col2: 'OLD', col3: 'ME' }]);
+    });
+
+    it('appends pasted rows to source rows instead of replacing filtered source rows', () => {
+      const hidden = { col1: 'HIDDEN', col2: 'KEEP', col3: 'ME' };
+      const visible = { col1: 'VISIBLE', col2: 'OLD', col3: 'ME' };
+      const sourceRows = [hidden, visible];
+      const grid = createFilteredMockGrid([visible], sourceRows);
+
+      const detail: PasteDetail = {
+        rows: [['VISIBLE-EDIT'], ['NEW-1'], ['NEW-2']],
+        text: 'VISIBLE-EDIT\nNEW-1\nNEW-2',
+        target: { row: 0, col: 0, field: 'col1', bounds: null },
+        fields: ['col1'],
+      };
+
+      defaultPasteHandler(detail, grid);
+
+      expect(grid.sourceRows).toHaveLength(4);
+      expect(grid.sourceRows[0]).toBe(hidden);
+      expect(grid.sourceRows[1].col1).toBe('VISIBLE-EDIT');
+      expect(grid.sourceRows[2].col1).toBe('NEW-1');
+      expect(grid.sourceRows[3].col1).toBe('NEW-2');
+    });
+
+    it('does not grow server-side source data when sourceRows is empty', () => {
+      const loaded = { col1: 'LOADED', col2: 'OLD', col3: 'ME' };
+      const grid = createFilteredMockGrid([loaded], [], true);
+
+      const detail: PasteDetail = {
+        rows: [['EDITED'], ['PASTED']],
+        text: 'EDITED\nPASTED',
+        target: { row: 0, col: 0, field: 'col1', bounds: null },
+        fields: ['col1'],
+      };
+
+      defaultPasteHandler(detail, grid);
+
+      expect(grid.sourceRows).toEqual([]);
+      expect(grid.rows).toEqual([{ col1: 'EDITED', col2: 'OLD', col3: 'ME' }]);
+    });
+
+    it('writes directly to appended id-backed rows instead of routing empty IDs through updateRows', () => {
+      const sourceRows = [{ id: 1, col1: 'EXISTING' }];
+      const idColumns: ColumnConfig[] = [
+        { field: 'id', header: 'ID', editable: true },
+        { field: 'col1', header: 'Column 1', editable: true },
+        { field: 'col2', header: 'Column 2', editable: true },
+        { field: 'col3', header: 'Column 3', editable: true },
+      ];
+      const grid = createFilteredMockGrid(sourceRows, sourceRows, false, idColumns);
+
+      const detail: PasteDetail = {
+        rows: [['EDITED'], ['APPENDED']],
+        text: 'EDITED\nAPPENDED',
+        target: { row: 0, col: 0, field: 'col1', bounds: null },
+        fields: ['col1'],
+      };
+
+      const updateRows = vi.spyOn(grid, 'updateRows');
+      defaultPasteHandler(detail, grid);
+
+      expect(updateRows).toHaveBeenCalledWith(
+        [{ id: '1', changes: { col1: 'EDITED' } }],
+        'paste',
+      );
+      expect(grid.sourceRows).toHaveLength(2);
+      expect(grid.sourceRows[1].id).toBe('');
+      expect(grid.sourceRows[1].col1).toBe('APPENDED');
+    });
 
     it('should apply paste data starting at target cell', () => {
       const rows = [

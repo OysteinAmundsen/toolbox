@@ -426,6 +426,9 @@ export function defaultPasteHandler(detail: PasteDetail, grid: GridElement): voi
   const valueRows: unknown[][] = rawRows ?? pastedRows;
 
   const currentRows = grid.rows as Record<string, unknown>[];
+  const sourceRows = (grid.sourceRows ?? currentRows) as Record<string, unknown>[];
+  const sourceRowCount = sourceRows.length;
+  const serverSideData = grid.query?.<boolean>('datasource:is-active')?.[0] === true;
   const columns = grid.effectiveConfig.columns ?? [];
   const allFields = columns.map((col) => col.field);
   const columnByField = new Map(columns.map((col) => [col.field, col]));
@@ -495,6 +498,7 @@ export function defaultPasteHandler(detail: PasteDetail, grid: GridElement): voi
     valueRows.forEach((rowData, rowOffset) => {
       const targetRowIndex = target.row + rowOffset;
       if (targetRowIndex > maxPasteRow) return;
+      if (!target.bounds && serverSideData && targetRowIndex >= currentRows.length) return;
       if (target.bounds && targetRowIndex >= currentRows.length) return; // bounded: don't grow
       if (!target.bounds && targetRowIndex >= rowCountAfter) rowCountAfter = targetRowIndex + 1;
       // Editability resolved against the pre-paste row (empty for grown rows).
@@ -513,17 +517,27 @@ export function defaultPasteHandler(detail: PasteDetail, grid: GridElement): voi
 
   // Grow the grid first for unbounded pastes that extend past existing data.
   // New rows start empty; their pasted values are applied in the write phase.
+  let grewRows = false;
   if (rowCountAfter > currentRows.length) {
-    const grown = [...currentRows];
-    while (grown.length < rowCountAfter) {
-      const emptyRow: Record<string, unknown> = {};
-      allFields.forEach((f) => (emptyRow[f] = ''));
-      grown.push(emptyRow);
+    // ServerSide owns row data; it may expose no sourceRows and must not be
+    // taught to create a source row from a viewport paste.
+    if (serverSideData) {
+      rowCountAfter = currentRows.length;
+    } else {
+      const grown = [...sourceRows];
+      while (grown.length < sourceRowCount + (rowCountAfter - currentRows.length)) {
+        const emptyRow: Record<string, unknown> = {};
+        allFields.forEach((f) => (emptyRow[f] = ''));
+        grown.push(emptyRow);
+      }
+      grid.sourceRows = grown;
+      grewRows = true;
     }
-    grid.rows = grown;
   }
 
-  const rowsNow = grid.rows as Record<string, unknown>[];
+  const rowsNow = rowCountAfter > currentRows.length
+    ? grid.sourceRows as Record<string, unknown>[]
+    : currentRows;
 
   // Route edits through updateRows so paste flows through the edit pipeline
   // (dirty tracking, validation, history, abortion). Rows without a resolvable
@@ -531,13 +545,24 @@ export function defaultPasteHandler(detail: PasteDetail, grid: GridElement): voi
   const updates: Array<{ id: string; changes: Record<string, unknown> }> = [];
   let directWrote = false;
   for (const [rowIndex, changes] of editsByRow) {
-    const row = rowsNow[rowIndex];
+    let row: Record<string, unknown> | undefined;
+    if (rowIndex < currentRows.length) {
+      row = currentRows[rowIndex];
+    } else {
+      const grownIndex = sourceRowCount + (rowIndex - currentRows.length);
+      row = rowsNow[grownIndex];
+    }
+    if (row?.__isGroupRow === true || row?.__loading === true) continue;
     if (!row) continue;
     let id: string | undefined;
-    try {
-      id = grid.getRowId(row);
-    } catch {
+    if (rowIndex >= currentRows.length) {
       id = undefined;
+    } else {
+      try {
+        id = grid.getRowId(row);
+      } catch {
+        id = undefined;
+      }
     }
     if (id == null) {
       // No stable ID → can't route through updateRow; write directly. Invalidate
@@ -557,9 +582,10 @@ export function defaultPasteHandler(detail: PasteDetail, grid: GridElement): voi
 
   if (updates.length > 0) {
     grid.updateRows(updates, 'paste');
-  } else if (directWrote && rowCountAfter === currentRows.length) {
-    // Direct writes only, no structural grow above — trigger a render.
-    grid.rows = [...rowsNow];
+  }
+  if (grewRows || (directWrote && rowCountAfter === currentRows.length)) {
+    if (directWrote) grid.sourceRows = [...grid.sourceRows];
+    grid.requestRender();
   }
 
   // Notify consumers of any cells a column's `onPaste` guard rejected.

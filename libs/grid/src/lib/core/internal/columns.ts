@@ -5,14 +5,29 @@ import { INVALID_COLUMN_WIDTH, warnDiagnostic } from './diagnostics';
 
 // #region Light DOM Parsing
 /** Global DataGridElement class (may or may not be registered) */
+interface FrameworkAdapterStub {
+  canHandle: (el: HTMLElement) => boolean;
+  createRenderer: (el: HTMLElement) => ((ctx: unknown) => Node | string | void) | undefined;
+  createEditor: (el: HTMLElement) => ((ctx: unknown) => HTMLElement | string) | undefined;
+  createHeaderRenderer?: (el: HTMLElement) => ((ctx: unknown) => Node | string | void | null) | undefined;
+  createHeaderLabelRenderer?: (el: HTMLElement) => ((ctx: unknown) => Node | string | void | null) | undefined;
+}
+
 interface DataGridElementClass {
-  getAdapters?: () => readonly {
-    canHandle: (el: HTMLElement) => boolean;
-    createRenderer: (el: HTMLElement) => ((ctx: unknown) => Node | string | void) | undefined;
-    createEditor: (el: HTMLElement) => ((ctx: unknown) => HTMLElement | string) | undefined;
-    createHeaderRenderer?: (el: HTMLElement) => ((ctx: unknown) => Node | string | void | null) | undefined;
-    createHeaderLabelRenderer?: (el: HTMLElement) => ((ctx: unknown) => Node | string | void | null) | undefined;
-  }[];
+  getAdapters?: () => readonly FrameworkAdapterStub[];
+}
+
+function getOrderedAdapters(
+  element: HTMLElement,
+  adapters: readonly FrameworkAdapterStub[],
+): readonly FrameworkAdapterStub[] {
+  const gridEl = element.closest('tbw-grid, [data-tbw-grid]') as (HTMLElement & {
+    __frameworkAdapter?: FrameworkAdapterStub;
+  }) | null;
+  const instanceAdapter = gridEl?.__frameworkAdapter;
+  return instanceAdapter
+    ? [instanceAdapter, ...adapters.filter((adapter) => adapter !== instanceAdapter)]
+    : adapters;
 }
 
 /**
@@ -107,10 +122,11 @@ export function parseLightDomColumns(host: HTMLElement): ColumnInternal[] {
       // React adapter registers on the column element, Angular uses inner template wrappers
       const DataGridElementClassRef = (globalThis as { DataGridElement?: DataGridElementClass }).DataGridElement;
       const adapters = DataGridElementClassRef?.getAdapters?.() ?? [];
+      const orderedAdapters = getOrderedAdapters(el, adapters);
 
       // First check inner view template, then column element itself
       const viewTarget = (viewTpl ?? el) as HTMLElement;
-      const viewAdapter = adapters.find((a) => a.canHandle(viewTarget));
+      const viewAdapter = orderedAdapters.find((a) => a.canHandle(viewTarget));
       if (viewAdapter) {
         // Only assign if adapter returns a truthy renderer
         // Adapters return undefined when only an editor is registered (no view template)
@@ -122,7 +138,7 @@ export function parseLightDomColumns(host: HTMLElement): ColumnInternal[] {
 
       // First check inner editor template, then column element itself
       const editorTarget = (editorTpl ?? el) as HTMLElement;
-      const editorAdapter = adapters.find((a) => a.canHandle(editorTarget));
+      const editorAdapter = orderedAdapters.find((a) => a.canHandle(editorTarget));
       if (editorAdapter) {
         // Only assign if adapter returns a truthy editor
         const editor = editorAdapter.createEditor(editorTarget);
@@ -137,7 +153,7 @@ export function parseLightDomColumns(host: HTMLElement): ColumnInternal[] {
       // adapter exposing a template/slot surface for header customization
       // can opt in. Pulls from the column element itself; no inner
       // template wrapper is involved (slot/template lives in the SFC).
-      const headerAdapter = adapters.find(
+      const headerAdapter = orderedAdapters.find(
         (a) => a.canHandle(el) && (a.createHeaderRenderer || a.createHeaderLabelRenderer),
       );
       if (headerAdapter) {
@@ -189,7 +205,7 @@ export function parseLightDomTypeDefaults(host: HTMLElement): Array<{
       // Match the column light-DOM path: adapters can source renderer
       // from wrapper elements OR directly from the host element.
       const viewTarget = (viewTemplate ?? el) as HTMLElement;
-      const viewAdapter = adapters.find((a) => a.canHandle(viewTarget));
+      const viewAdapter = getOrderedAdapters(viewTarget, adapters).find((a) => a.canHandle(viewTarget));
       const viewRenderer = viewAdapter?.createRenderer(viewTarget);
 
       const params: Record<string, unknown> = {};

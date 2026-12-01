@@ -84,6 +84,10 @@ gridConfig = {
 - `'boolean'` — Checkbox toggle
 - `'select'` — Dropdown with options
 
+Date editors show `Date` values using the local calendar day and retain their local time where possible when
+the day changes. Unchanged `Date` and date-string values are preserved; changing a date string
+commits `YYYY-MM-DD`.
+
 ## Events
 
 | Event                | Detail                        | Description                                                                                                                                |

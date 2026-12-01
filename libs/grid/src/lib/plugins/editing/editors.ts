@@ -37,7 +37,7 @@ function resolveOptions(column: AnyColumn): ColumnOption[] {
 
 /** Format a Date as YYYY-MM-DD string */
 function toISODate(date: Date): string {
-  const y = date.getFullYear();
+  const y = String(date.getFullYear()).padStart(4, '0');
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
@@ -100,13 +100,7 @@ function createDateEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HTML
     const input = document.createElement('input');
     input.type = 'date';
 
-    // Set initial value - handle both Date objects and string dates
-    if (ctx.value instanceof Date) {
-      input.valueAsDate = ctx.value;
-    } else if (typeof ctx.value === 'string' && ctx.value) {
-      // String date like "2019-10-09" - set directly as value
-      input.value = ctx.value.split('T')[0]; // Handle ISO strings too
-    }
+    setInputValue(input, ctx.value, column);
     if (params?.min) input.min = params.min;
     if (params?.max) input.max = params.max;
     if (params?.placeholder) input.placeholder = params.placeholder;
@@ -129,12 +123,7 @@ function createDateEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HTML
         }
         return;
       }
-      if (typeof ctx.value === 'string') {
-        // Original was string, return string in YYYY-MM-DD format
-        ctx.commit(input.value);
-      } else {
-        ctx.commit(input.valueAsDate);
-      }
+      ctx.commit(readDateValue(input, column, readCellField(ctx.row, ctx.field) ?? ctx.value));
     };
 
     input.addEventListener('change', commit);
@@ -340,11 +329,21 @@ function readDateValue(input: HTMLInputElement, column?: AnyColumn, originalValu
     if (typeof originalValue === 'string') return originalValue || new Date().toISOString().slice(0, 10);
     return (originalValue as Date) ?? new Date();
   }
-  // Preserve original type: if original was a string, return string (YYYY-MM-DD format)
-  if (typeof originalValue === 'string') {
-    return input.value; // input.value is already in YYYY-MM-DD format
+  if (originalValue instanceof Date) {
+    if (input.value === toISODate(originalValue)) return originalValue;
+    const [year, month, day] = input.value.split('-').map(Number);
+    const result = new Date(originalValue.getTime());
+    result.setFullYear(year, month - 1, day);
+    return result;
   }
-  return input.valueAsDate;
+  if (typeof originalValue === 'string') {
+    return input.value === originalValue.split('T')[0] ? originalValue : input.value;
+  }
+  const [year, month, day] = input.value.split('-').map(Number);
+  const result = new Date(0);
+  result.setHours(0, 0, 0, 0);
+  result.setFullYear(year, month - 1, day);
+  return result;
 }
 
 /**
@@ -434,7 +433,7 @@ export function setInputValue(
   } else if (input instanceof HTMLInputElement && input.type === 'checkbox') {
     input.checked = !!value;
   } else if (input instanceof HTMLInputElement && input.type === 'date' && value instanceof Date) {
-    input.valueAsDate = value;
+    input.value = toISODate(value);
   } else if (input instanceof HTMLInputElement && input.type === 'date' && typeof value === 'string') {
     input.value = value.split('T')[0];
   } else {
@@ -480,11 +479,13 @@ function writeMultiSelectValue(select: HTMLSelectElement, value: unknown, nullab
 }
 
 /**
- * Whether a value re-read from an editor equals the cell's original value. Arrays
- * (multi-select) compare as sets, since the DOM reports selections in option order
- * and every read yields a new array instance.
+ * Whether a value re-read from an editor equals the cell's original value.
+ * Dates compare by timestamp and arrays (multi-select) compare as sets.
  */
 export function isSameEditorValue(originalValue: unknown, value: unknown): boolean {
+  if (originalValue instanceof Date && value instanceof Date) {
+    return originalValue.getTime() === value.getTime();
+  }
   if (Array.isArray(originalValue) && Array.isArray(value)) {
     const original = new Set(originalValue);
     const next = new Set(value);

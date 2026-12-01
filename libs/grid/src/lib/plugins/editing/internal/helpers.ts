@@ -142,6 +142,17 @@ export function noopUpdateRow(_changes: unknown): void {
 
 // #region Editor Input Wiring
 
+export function readNativeEditorValue<T>(
+  input: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  column: ColumnConfig<T>,
+  originalValue: unknown,
+  currentValue: unknown,
+): unknown {
+  const value =
+    input instanceof HTMLInputElement && input.type === 'date' ? (currentValue ?? originalValue) : originalValue;
+  return getInputValue(input, column, value);
+}
+
 /**
  * Auto-wire blur/change commits for the first native control in an editor host
  * (HTML-string factory editors and `<tbw-grid-column-editor>` templates).
@@ -165,8 +176,9 @@ export function wireEditorInputs<T>(
   if (!input) return;
 
   const commitRead = () => {
-    const next = getInputValue(input, column, originalValue);
-    if (currentValue && isSameEditorValue(currentValue(), next)) return;
+    const current = currentValue ? currentValue() : originalValue;
+    const next = readNativeEditorValue(input, column, originalValue, current);
+    if (currentValue && isSameEditorValue(current, next)) return;
     commit(next);
   };
 

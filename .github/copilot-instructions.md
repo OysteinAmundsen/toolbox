@@ -86,6 +86,7 @@ Loaded on demand from `.github/knowledge/` — read relevant files before starti
 | `grid-plugin-selection`      | Selection & ContextMenu     | Selection modes, keyboard/touch selection, context-menu selection sync (#541), menu contribution `order` bands              |
 | `grid-plugin-responsive`     | Responsive plugin           | Breakpoints, card layout, view transitions & morph, column fades/`hiddenColumns`, card height                               |
 | `grid-plugins-editing`       | Editing & UndoRedo          | Editor injection, commit/cancel flow, keyboard guards, dirty tracking, undo transactions                                    |
+| `grid-plugin-editor-inputs`  | Editing editor inputs       | Native input value types, nullable handling, template/factory wiring, date and multi-select behavior                        |
 | `grid-plugins-shell`         | Shell plugin                | v3 opt-in model, HARD RULE #370, tool panels, header/toolbar content, dropdown mode                                         |
 | `grid-features`              | Feature registry            | Feature vs plugin distinction, registry pattern, feature catalog, opt-out validation                                        |
 | `a11y`                       | Accessibility (WCAG 2.2 AA) | Role tree & `presentation` promotion, `A11yMessages` naming, surface-vs-text colour tokens, landmarks, SC 2.5.8, test gates |

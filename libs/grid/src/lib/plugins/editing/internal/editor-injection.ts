@@ -19,7 +19,7 @@ import type {
   GridHost,
   RowElementInternal,
 } from '../../../core/types';
-import { defaultEditorFor, getInputValue, isSameEditorValue, setInputValue } from '../editors';
+import { defaultEditorFor, isSameEditorValue, setInputValue } from '../editors';
 import type { EditingConfig } from '../types';
 import {
   FOCUSABLE_EDITOR_SELECTOR,
@@ -29,6 +29,7 @@ import {
   isSafePropertyKey,
   markEnterDeferredToEditor,
   noopUpdateRow,
+  readNativeEditorValue,
   resolveEditor,
   shouldPreventEditClose,
   wireEditorInputs,
@@ -218,8 +219,9 @@ export function injectEditor<T>(
         // `change` already committed this selection, and `getInputValue`
         // returns a fresh array that `#commitCellValue`'s `===` would accept
         // again — repeating consumer validation and cascades.
-        const next = getInputValue(input, column, originalValue);
-        if (isSameEditorValue(currentValue(), next)) return;
+        const current = currentValue();
+        const next = readNativeEditorValue(input, column, originalValue, current);
+        if (isSameEditorValue(current, next)) return;
         commit(next);
         return;
       }

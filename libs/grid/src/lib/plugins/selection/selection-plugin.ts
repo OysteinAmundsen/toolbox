@@ -592,6 +592,7 @@ export class SelectionPlugin extends BaseGridPlugin<SelectionConfig> {
     grid.addEventListener(
       'data-change',
       ((event: CustomEvent<{ sourceRowCount: number }>) => {
+        if (!this.isOwnTarget(event)) return;
         const { sourceRowCount } = event.detail;
         const hasSelection = this.selected.size > 0 || this.ranges.length > 0 || this.selectedCell !== null;
         if (lastSourceRowCount !== -1 && sourceRowCount !== lastSourceRowCount && hasSelection) {
@@ -608,6 +609,7 @@ export class SelectionPlugin extends BaseGridPlugin<SelectionConfig> {
     grid.addEventListener(
       'contextmenu',
       ((event: MouseEvent) => {
+        if (!this.isOwnTarget(event)) return;
         if (this.#contextMenuPlugin()) return; // the real menu owns this gesture
         const cell = (event.target as Element | null)?.closest?.<HTMLElement>('.cell[data-row][data-col]');
         if (!cell) return;

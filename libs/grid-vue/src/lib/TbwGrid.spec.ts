@@ -16,6 +16,8 @@ import { registerFeature } from '@toolbox-web/grid/features/registry';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, inject, nextTick, reactive, ref, type App } from 'vue';
 import '../features/filtering';
+import '../features/selection';
+import '../features/server-side';
 import TbwGrid from './TbwGrid.vue';
 import { clearFeaturePropKeys, getFeaturePropKeys, registerFeaturePropKey } from './feature-prop-keys';
 import type { FeatureName } from './feature-registry';
@@ -86,6 +88,78 @@ describe('TbwGrid integration', () => {
     filtering.value = disabled;
     await nextTick();
     await vi.waitFor(() => expect(grid.getPluginByName('filtering')).toBeUndefined());
+  });
+
+  it('preserves feature plugin and filtering state across unrelated parent re-renders', async () => {
+    const rows = ref([
+      { id: 1, name: 'Alice' },
+      { id: 2, name: 'Bob' },
+    ]);
+    const extra = ref('first');
+    const filteringConfig = ref({ debounceMs: 50 });
+    app = createApp({
+      setup: () => () =>
+        h(TbwGrid, {
+          rows: rows.value,
+          gridConfig: {
+            getRowId: (row: { id: number }) => String(row.id),
+          },
+          selection: 'row',
+          filtering: { debounceMs: filteringConfig.value.debounceMs },
+          'data-extra': extra.value,
+        }),
+    });
+
+    app.mount(mountEl);
+    const grid = mountEl.querySelector('tbw-grid') as DataGridElement;
+    await vi.waitFor(() => expect(grid.getPluginByName('selection')).toBeDefined());
+    await vi.waitFor(() => expect(grid.getPluginByName('filtering')).toBeDefined());
+
+    const selectionBefore = grid.getPluginByName('selection');
+    const filteringBefore = grid.getPluginByName('filtering');
+
+    extra.value = 'second';
+    await nextTick();
+    await nextTick();
+
+    expect(grid.getPluginByName('selection')).toBe(selectionBefore);
+    expect(grid.getPluginByName('filtering')).toBe(filteringBefore);
+
+    rows.value = [
+      { id: 1, name: 'Alice updated' },
+      { id: 2, name: 'Bob updated' },
+    ];
+    await nextTick();
+    await nextTick();
+
+    expect(grid.getPluginByName('selection')).toBe(selectionBefore);
+    expect(grid.getPluginByName('filtering')).toBe(filteringBefore);
+  });
+
+  it('recreates a server-side feature plugin when its class-based data source instance changes', async () => {
+    class DataSourceA {
+      kind = 'a';
+    }
+    class DataSourceB {
+      kind = 'b';
+    }
+    const dataSource = ref(new DataSourceA());
+    app = createApp({
+      setup: () => () =>
+        h(TbwGrid, {
+          rows: [],
+          serverSide: { dataSource: dataSource.value },
+        }),
+    });
+
+    app.mount(mountEl);
+    const grid = mountEl.querySelector('tbw-grid') as DataGridElement;
+    await vi.waitFor(() => expect(grid.getPluginByName('serverSide')).toBeDefined());
+    const first = grid.getPluginByName('serverSide');
+
+    dataSource.value = new DataSourceB() as DataSourceA;
+    await nextTick();
+    await vi.waitFor(() => expect(grid.getPluginByName('serverSide')).not.toBe(first));
   });
 
   it('uses registered third-party feature attributes without forwarding them to the DOM', async () => {

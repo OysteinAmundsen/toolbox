@@ -4,6 +4,7 @@ import '../../lib/core/grid';
 import { EditingPlugin } from '../../lib/plugins/editing';
 import { GroupingColumnsPlugin } from '../../lib/plugins/grouping-columns';
 import { ResponsivePlugin } from '../../lib/plugins/responsive';
+import { SelectionPlugin } from '../../lib/plugins/selection';
 
 describe('tbw-grid accessibility', () => {
   it('sets grid role and aria counts on inner grid element', async () => {
@@ -368,5 +369,31 @@ describe('tbw-grid accessibility', () => {
     await nextFrame();
     const innerGrid = grid.querySelector('.rows-body');
     expect(innerGrid?.getAttribute('aria-label')).toBe('Explicit label');
+  });
+
+  it('announces into the live region, not the select-all checkbox label (#745)', async () => {
+    const grid = document.createElement('tbw-grid') as any;
+    grid.gridConfig = {
+      columns: [{ field: 'id' }, { field: 'name', sortable: true }],
+      plugins: [new SelectionPlugin({ mode: 'row', checkbox: true })],
+    };
+    grid.rows = [
+      { id: 1, name: 'B' },
+      { id: 2, name: 'A' },
+    ];
+    document.body.appendChild(grid);
+    await grid.ready?.();
+    await nextFrame();
+
+    const label = grid.querySelector('.tbw-checkbox-header .tbw-sr-only') as HTMLElement;
+    const liveRegion = grid.querySelector('.tbw-sr-only[aria-live]') as HTMLElement;
+    expect(label.textContent).toBe('Select all rows');
+
+    grid.sort('name', 'asc');
+    await nextFrame();
+
+    expect(label.textContent).toBe('Select all rows');
+    expect(liveRegion.textContent).toBe('Sorted by name, ascending');
+    grid.remove();
   });
 });

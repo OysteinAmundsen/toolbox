@@ -388,6 +388,7 @@ describe('ARIA Helpers', () => {
       gridEl = document.createElement('div');
       srOnly = document.createElement('div');
       srOnly.className = 'tbw-sr-only';
+      srOnly.setAttribute('aria-live', 'polite');
       gridEl.appendChild(srOnly);
     });
 
@@ -406,6 +407,35 @@ describe('ARIA Helpers', () => {
       const emptyGrid = document.createElement('div');
       // Should not throw
       announce(emptyGrid, 'Test message');
+    });
+
+    it('should skip a .tbw-sr-only label that precedes the live region (#745)', async () => {
+      const label = document.createElement('span');
+      label.className = 'tbw-sr-only';
+      label.textContent = 'Select all rows';
+      gridEl.prepend(label);
+
+      announce(gridEl, 'Sorted by name, ascending');
+      await new Promise((r) => requestAnimationFrame(r));
+
+      expect(label.textContent).toBe('Select all rows');
+      expect(srOnly.textContent).toBe('Sorted by name, ascending');
+    });
+
+    it("should skip a nested child grid's live region that precedes its own (#745)", async () => {
+      const host = document.createElement('tbw-grid');
+      const child = document.createElement('tbw-grid');
+      const childRegion = document.createElement('div');
+      childRegion.className = 'tbw-sr-only';
+      childRegion.setAttribute('aria-live', 'polite');
+      child.appendChild(childRegion);
+      host.append(child, srOnly);
+
+      announce(host, 'Parent message');
+      await new Promise((r) => requestAnimationFrame(r));
+
+      expect(childRegion.textContent).toBe('');
+      expect(srOnly.textContent).toBe('Parent message');
     });
 
     it('should skip announcement when a11y.announcements is false', async () => {
@@ -523,6 +553,7 @@ describe('ARIA Helpers', () => {
       gridEl = document.createElement('div');
       srOnly = document.createElement('div');
       srOnly.className = 'tbw-sr-only';
+      srOnly.setAttribute('aria-live', 'polite');
       gridEl.appendChild(srOnly);
       state = createAriaState();
     });

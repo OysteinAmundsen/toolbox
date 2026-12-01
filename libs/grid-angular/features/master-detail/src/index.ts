@@ -69,6 +69,7 @@ registerDetailRendererBridge(<TRow = unknown>(gridElement: HTMLElement, adapter:
     const viewRef = adapter.createTrackedEmbeddedView(template, context);
     const container = document.createElement('div');
     viewRef.rootNodes.forEach((node: Node) => container.appendChild(node));
+    adapter.trackViewContainer(container, viewRef);
     return container;
   };
 });

@@ -18,12 +18,16 @@ import type { ResponsivePluginConfig } from './index';
 class CardComponent {}
 
 function makeAdapter(): { adapter: GridAdapter; mount: ReturnType<typeof vi.fn> } {
-  const hostElement = document.createElement('section');
-  const componentRef = {
-    setInput: vi.fn(),
-    changeDetectorRef: { detectChanges: vi.fn() },
-  } as unknown as ComponentRef<unknown>;
-  const mount = vi.fn(() => ({ hostElement, componentRef }));
+  const mount = vi.fn(() => {
+    const hostElement = document.createElement('section');
+    const componentRef = {
+      hostView: { destroyed: false },
+      onDestroy: vi.fn(),
+      setInput: vi.fn(),
+      changeDetectorRef: { detectChanges: vi.fn() },
+    } as unknown as ComponentRef<unknown>;
+    return { hostElement, componentRef };
+  });
   const adapter = {
     mountComponentRenderer: <TCtx>(_cls: Type<unknown>, _map: (ctx: TCtx) => Record<string, unknown>) =>
       mount as (ctx: TCtx) => { hostElement: HTMLElement; componentRef: ComponentRef<unknown> },
@@ -64,6 +68,22 @@ describe('responsive preprocessor bridge', () => {
     expect(first).toBeInstanceOf(HTMLElement);
     expect(second).toBe(first);
     expect(mount).toHaveBeenCalledTimes(1);
+  });
+
+  it('remounts a card whose component host was destroyed', () => {
+    const pre = getFeatureConfigPreprocessor('responsive');
+    const { adapter, mount } = makeAdapter();
+    const out = pre!(
+      { cardRenderer: CardComponent } satisfies ResponsivePluginConfig,
+      adapter,
+    ) as ResponsivePluginConfig;
+    const row = { id: 5 };
+    const first = (out.cardRenderer as (r: unknown, i: number) => HTMLElement)(row, 0);
+    mount.mock.results[0].value.componentRef.hostView.destroyed = true;
+    const second = (out.cardRenderer as (r: unknown, i: number) => HTMLElement)(row, 0);
+
+    expect(second).not.toBe(first);
+    expect(mount).toHaveBeenCalledTimes(2);
   });
 
   it('passes through when config is boolean or undefined', () => {

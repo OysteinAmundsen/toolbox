@@ -2345,6 +2345,21 @@ describe('FilteringPlugin class', () => {
   // #region Panel close handler cleanup
 
   describe('setupPanelCloseHandler cleanup on detach', () => {
+    it('unmounts an open filter panel through the adapter on detach (#813)', () => {
+      const plugin = new FilteringPlugin();
+      const grid = createGridMock([{ name: 'A' }], [{ field: 'name', header: 'Name' }]);
+      const unmount = vi.fn();
+      Object.assign(grid, { __frameworkAdapter: { unmount } });
+      plugin.attach(grid as any);
+      const panel = document.body.appendChild(document.createElement('div'));
+      (plugin as any).panelElement = panel;
+
+      plugin.detach();
+
+      expect(unmount).toHaveBeenCalledWith(panel);
+      expect(panel.isConnected).toBe(false);
+      grid._cleanup();
+    });
     it('should not leak document click listeners when detach is called before setTimeout fires', () => {
       vi.useFakeTimers();
       const plugin = new FilteringPlugin();

@@ -91,6 +91,8 @@ export class ShellPlugin extends BaseGridPlugin<ShellConfig> {
   // dropdown is open; disconnected on close or when the panel state goes away.
   #reanchorObserver?: MutationObserver;
   #reanchorObserving = false;
+  /** Set when {@link needsStructuralRerender} answered `true`, i.e. core will rebuild the grid DOM. */
+  #rebuildPending = false;
 
   /** @internal Whether shell state has been created yet. */
   get hasState(): boolean {
@@ -296,6 +298,13 @@ export class ShellPlugin extends BaseGridPlugin<ShellConfig> {
 
   /** @internal Generic hook: move toolbar buttons back ahead of a structural rebuild. */
   override beforeStructuralRender(): void {
+    if (this.#rebuildPending) {
+      this.#rebuildPending = false;
+      // Core's `#render()` is about to discard the header (column + group-header rows); release its
+      // adapter views now. The light-DOM refresh path keeps the header, so it never sets the flag.
+      const header = this.grid._headerRowEl?.parentElement;
+      if (header) this.grid.__frameworkAdapter?.unmount?.(header);
+    }
     if (!this.hasState) return;
     prepareForRerender(this.shellState);
   }
@@ -323,13 +332,12 @@ export class ShellPlugin extends BaseGridPlugin<ShellConfig> {
     const newPosition = shell?.toolPanel?.position ?? 'right';
     const newMode = shell?.toolPanel?.mode ?? 'overlay';
 
-    return (
+    return (this.#rebuildPending =
       hadShell !== nowNeedsShell ||
       (!hadToolPanel && nowHasToolPanels) ||
       (hadToolPanel && toolPanelCount !== accordionSectionsBefore) ||
       (hadToolPanel && prevPosition !== newPosition) ||
-      (hadToolPanel && prevMode !== newMode)
-    );
+      (hadToolPanel && prevMode !== newMode));
   }
   // #endregion
 

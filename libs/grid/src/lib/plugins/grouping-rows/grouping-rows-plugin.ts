@@ -7,6 +7,7 @@
 import { GridClasses } from '../../core/constants';
 import { aggregatorRegistry } from '../../core/internal/aggregators';
 import { announce, getA11yMessage } from '../../core/internal/aria';
+import { clearRowForRebuild } from '../../core/internal/row-teardown';
 import { isFormFieldKeyTarget } from '../shared/form-field-target';
 import { renderLoadingPlaceholderRow } from '../shared/loading-placeholder';
 import { setSanitizedHTML } from '../../core/internal/sanitize';
@@ -967,6 +968,16 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
   }
 
   /**
+   * Release outgoing adapter content — a recycled data row's cell views or a previous
+   * `groupRowRenderer` host — before the row is rewritten, then empty it. Core skips
+   * cell reconciliation for rows this hook claims, so nothing else tears them down.
+   */
+  #releaseRowContent(rowEl: HTMLElement): void {
+    this.grid.__frameworkAdapter?.unmount?.(rowEl);
+    clearRowForRebuild(this.grid, rowEl);
+  }
+
+  /**
    * Render a row. Returns true if we handled the row (group row or loading placeholder), false otherwise.
    * @internal
    */
@@ -1004,11 +1015,9 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
         rowEl.className = 'data-grid-row group-row';
         (rowEl as RowElementInternal).__isCustomRow = true; // Mark for proper class reset on recycle
         rowEl.setAttribute('data-group-depth', String(row.__groupDepth));
-        if (typeof result === 'string') {
-          setSanitizedHTML(rowEl, result);
-        } else {
-          rowEl.replaceChildren(result);
-        }
+        if (typeof result === 'string' || rowEl.firstElementChild !== result) this.#releaseRowContent(rowEl);
+        if (typeof result === 'string') setSanitizedHTML(rowEl, result);
+        else rowEl.replaceChildren(result);
         return true;
       }
     }
@@ -1034,7 +1043,7 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
     // Clear any inline height from previous use (e.g., responsive card mode sets height: auto)
     // This ensures group rows use CSS-defined height, not stale inline styles from recycled elements
     rowEl.style.height = '';
-    rowEl.innerHTML = '';
+    this.#releaseRowContent(rowEl);
 
     const isFullWidth = config.fullWidth !== false; // default true
 

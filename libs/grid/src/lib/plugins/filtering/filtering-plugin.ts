@@ -501,22 +501,15 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
 
   /** @internal */
   override detach(): void {
+    // Release an open panel through the adapter (and its anchor/button/listener state) while the grid is still attached.
+    this.closeFilterPanel();
     super.detach();
     this.filters.clear();
     this.invalidateCache();
     this.columnLookup = null;
     this.columnLookupRef = null;
-    this.openPanelField = null;
-    if (this.panelElement) {
-      this.dismissTopLayer(this.panelElement);
-      this.panelElement.remove();
-      this.panelElement = null;
-    }
     this.searchText.clear();
     this.excludedValues.clear();
-    // Abort panel-scoped listeners (document click handler, etc.)
-    this.panelAbortController?.abort();
-    this.panelAbortController = null;
   }
   // #endregion
 
@@ -1255,6 +1248,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     const panel = this.panelElement;
     if (panel) {
       this.dismissTopLayer(panel);
+      this.grid.__frameworkAdapter?.unmount?.(panel);
       panel.remove();
       this.panelElement = null;
     }

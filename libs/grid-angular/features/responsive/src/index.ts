@@ -69,6 +69,7 @@ registerResponsiveCardRendererBridge(<TRow = unknown>(gridElement: HTMLElement, 
     const viewRef = adapter.createTrackedEmbeddedView(template, context);
     const container = document.createElement('div');
     viewRef.rootNodes.forEach((node: Node) => container.appendChild(node));
+    adapter.trackViewContainer(container, viewRef);
     return container;
   };
 });
@@ -127,13 +128,20 @@ registerFeatureConfigPreprocessor('responsive', (config, adapter) => {
     componentClass,
     (ctx) => ({ row: ctx.row, rowIndex: ctx.rowIndex, column: ctx.column }),
   );
-  const cached = new Map<unknown, HTMLElement>();
+  const cached = new WeakMap<object, ReturnType<typeof mount>>();
   const cardRenderer: NonNullable<ResponsivePluginConfig['cardRenderer']> = (row, rowIndex, column) => {
+    if ((typeof row !== 'object' && typeof row !== 'function') || row === null) {
+      const mounted = mount({ row, rowIndex, column });
+      return mounted.hostElement;
+    }
     const existing = cached.get(row);
-    if (existing) return existing;
-    const { hostElement } = mount({ row, rowIndex, column });
-    cached.set(row, hostElement);
-    return hostElement;
+    if (existing && !existing.componentRef.hostView.destroyed) return existing.hostElement;
+    const mounted = mount({ row, rowIndex, column });
+    cached.set(row, mounted);
+    mounted.componentRef.onDestroy(() => {
+      if (cached.get(row) === mounted) cached.delete(row);
+    });
+    return mounted.hostElement;
   };
   return { ...cfg, cardRenderer };
 });

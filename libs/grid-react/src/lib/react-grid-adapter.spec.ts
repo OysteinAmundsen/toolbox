@@ -298,6 +298,7 @@ describe('GridAdapter', () => {
         oldElement.setAttribute('field', 'recreatedEditor');
         registerColumnEditor(oldElement, () => 'old-editor');
         const editor = adapter.createEditor(oldElement);
+        if (!editor) throw new Error('Expected recreated editor');
 
         const replacement = document.createElement('tbw-grid-column');
         replacement.setAttribute('field', 'recreatedEditor');
@@ -451,6 +452,7 @@ describe('GridAdapter', () => {
 
         const editorSpec = adapter.createEditor(element);
         expect(typeof editorSpec).toBe('function');
+        if (!editorSpec) throw new Error('Expected registered editor');
 
         const result = editorSpec({
           row: { name: 'test' },
@@ -465,22 +467,13 @@ describe('GridAdapter', () => {
         expect(result.className).toBe('react-cell-editor');
       });
 
-      it('should return empty div for unregistered editor', () => {
+      it('should return undefined for unregistered editor', () => {
         const element = document.createElement('tbw-grid-column');
         element.setAttribute('field', 'unregisteredEditor');
 
         const editorSpec = adapter.createEditor(element);
-        const result = editorSpec({
-          row: {},
-          value: 'test',
-          field: 'unregisteredEditor',
-          column: {} as any,
-          commit: vi.fn(),
-          cancel: vi.fn(),
-        });
 
-        expect(result instanceof HTMLElement).toBe(true);
-        expect(result.tagName).toBe('DIV');
+        expect(editorSpec).toBeUndefined();
       });
 
       it('flushes the focused editor input via native .blur() on before-edit-close', () => {
@@ -494,6 +487,7 @@ describe('GridAdapter', () => {
         registerColumnEditor(column, (ctx) => `Editing: ${ctx.value}`);
 
         const editorSpec = adapter.createEditor(column);
+        if (!editorSpec) throw new Error('Expected registered editor');
         const container = editorSpec({
           row: { name: 'row' },
           value: 'v',
@@ -544,6 +538,7 @@ describe('GridAdapter', () => {
         registerColumnEditor(column, (ctx) => `Editing: ${ctx.value}`);
 
         const editorSpec = adapter.createEditor(column);
+        if (!editorSpec) throw new Error('Expected registered editor');
         const container = editorSpec({
           row: {},
           value: 'v',
@@ -768,6 +763,7 @@ describe('GridAdapter', () => {
         registerColumnEditor(element, () => 'editor content');
 
         const editorFn = adapter.createEditor(element);
+        if (!editorFn) throw new Error('Expected registered editor');
         const editorContainer = editorFn({
           value: 'test',
           row: {},

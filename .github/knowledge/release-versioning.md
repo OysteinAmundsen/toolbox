@@ -15,6 +15,7 @@ Config: [release-please-config.json](release-please-config.json) + `.release-ple
 - PATTERN: a single PR for all package bumps; component in the tag (`grid-3.0.0-beta.0`). `separate-pull-requests: false`.
 - COMMIT TYPES: `feat`/`fix`/`enhance`/`perf` visible in the changelog; `docs`/`style`/`chore`/`refactor`/`test`/`build`/`ci` hidden.
 - INVARIANT: each library is an independent release-please component — `feat(<scope>)!:` or a `BREAKING CHANGE:` footer majors ONLY that scope.
+- INVARIANT (PR merge): ruleset `main` (id 11488351, no bypass actors) = `required_signatures` + `non_fast_forward` + `deletion`; no classic branch protection. Contributor/agent commits are usually unsigned → PR shows `BLOCKED` → merge with **squash** only (GitHub web-flow-signs the squash commit; rebase/merge-commit would land unsigned commits). `gh pr merge <N> --squash` refuses on `BLOCKED`; `--admin` only skips the client pre-check (nothing to bypass — server still enforces signatures). Squash subject = conventional title + `(#N)`. Fork PRs need maintainer approval before CI runs (`action_required`).
 
 ## prerelease identifiers & `Release-As` bootstrap
 

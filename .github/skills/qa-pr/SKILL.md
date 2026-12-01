@@ -212,3 +212,6 @@ verdict, and the `📦` line naming the amended commit's subject, marked as alre
   scratch), not in the repo tree.
 - Use only these scripts (`gh` CLI) for thread I/O — never GitKraken MCP tools, which cannot
   reply inline, so per-thread responses get lost.
+- After `prettier --write` on a touched file, revert hunks that only reflow pre-existing lines.
+  Several plugin files sit at the `max-lines` limit (1000 code lines, `eslint.config.mjs`), so an
+  unrelated reflow fails `grid:lint` (PR #905: `grouping-rows-plugin.ts`).

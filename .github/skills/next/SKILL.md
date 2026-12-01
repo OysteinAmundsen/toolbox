@@ -219,7 +219,8 @@ preflight (`HEAD` == `headRefOid`), and script details. Each round:
 
 **Termination.** Quit at step 7 when there are no threads. Also quit when every thread in a round was a
 pushback that changed no code: re-reviewing an unchanged commit only re-litigates (same rule as `/qa-pr`).
-**Hard cap: 5 rounds.** After that, stop and report the threads still open.
+Do not stop after a fixed number of rounds. Continue repeating the review loop until Copilot has no
+unresolved threads. Follow `/qa-pr` for timeout handling and all other termination behavior.
 
 ## Final message
 

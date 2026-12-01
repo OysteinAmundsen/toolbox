@@ -548,6 +548,81 @@ const typeDefaults = useGridTypeDefaults();
 const iconOverrides = useGridIcons();
 const attrs = useAttrs();
 
+const featureCallbackTokens = new WeakMap<Function, number>();
+const featureObjectTokens = new WeakMap<object, number>();
+let nextFeatureCallbackToken = 0;
+let nextFeatureObjectToken = 0;
+
+function featureValueSignature(value: unknown, seen: WeakMap<object, number>, circular: number[]): string {
+  if (value === null) return 'null';
+  switch (typeof value) {
+    case 'undefined':
+      return 'undefined';
+    case 'string':
+      return `string:${JSON.stringify(value)}`;
+    case 'number':
+      return `number:${Object.is(value, -0) ? '-0' : String(value)}`;
+    case 'boolean':
+      return `boolean:${value}`;
+    case 'bigint':
+      return `bigint:${value.toString()}`;
+    case 'symbol':
+      return `symbol:${String(value)}`;
+    case 'function': {
+      let token = featureCallbackTokens.get(value);
+      if (token === undefined) {
+        token = ++nextFeatureCallbackToken;
+        featureCallbackTokens.set(value, token);
+      }
+      return `function:${token}`;
+    }
+  }
+
+  if (typeof value !== 'object') return String(value);
+
+  let seenId = seen.get(value);
+  if (seenId === undefined) {
+    seenId = circular.length;
+    circular.push(seenId);
+    seen.set(value, seenId);
+  } else {
+    return `cycle:${seenId}`;
+  }
+
+  if (Array.isArray(value)) {
+    return `array:[${value.map((item) => featureValueSignature(item, seen, circular)).join(',')}]`;
+  }
+  if (value instanceof Map) {
+    return `map:{${Array.from(
+      value.entries(),
+      ([key, item]) => `${featureValueSignature(key, seen, circular)}=>${featureValueSignature(item, seen, circular)}`,
+    ).join(',')}}`;
+  }
+  if (value instanceof Set) {
+    return `set:{${Array.from(value, (item) => featureValueSignature(item, seen, circular)).join(',')}}`;
+  }
+  if (value instanceof Date) return `date:${value.getTime()}`;
+  if (value instanceof RegExp) return `regexp:${value.toString()}`;
+
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    let token = featureObjectTokens.get(value);
+    if (token === undefined) {
+      token = ++nextFeatureObjectToken;
+      featureObjectTokens.set(value, token);
+    }
+    return `instance:${token}`;
+  }
+
+  const entries = Object.keys(value)
+    .sort()
+    .map(
+      (key) =>
+        `${JSON.stringify(key)}:${featureValueSignature((value as Record<string, unknown>)[key], seen, circular)}`,
+    );
+  return `object:{${entries.join(',')}}`;
+}
+
 function splitFeatureAttrs() {
   const keys = new Set<string>(getFeaturePropKeys());
   const features: Record<string, unknown> = {};
@@ -586,12 +661,19 @@ onBeforeUpdate(() => {
  * features can extend the recognised prop set via `registerFeaturePropKey`
  * without forking `<TbwGrid>`.
  */
-function createFeaturePlugins(): BaseGridPlugin[] {
+function createFeaturePlugins(featureProps: Record<string, unknown>): BaseGridPlugin[] {
   // Manual `plugins` prop is an escape hatch: when present it takes over
   // entirely, matching `<DataGrid plugins={...}>` in the React adapter.
   if (props.plugins) return [];
-  // Recreate plugin instances when a reactive attribute config mutates in place.
-  void featureAttrsVersion.value;
+  return createPluginsFromFeatures(featureProps) as BaseGridPlugin[];
+}
+
+let cachedFeatureKey: string | undefined;
+let cachedFeaturePlugins: BaseGridPlugin[] = [];
+
+const featurePlugins = computed(() => {
+  if (props.plugins) return [] as BaseGridPlugin[];
+
   const featureProps: Record<string, unknown> = { ...featureAttrs.value };
   for (const feature of getFeaturePropKeys()) {
     const propValue = props[feature as keyof typeof props];
@@ -599,18 +681,24 @@ function createFeaturePlugins(): BaseGridPlugin[] {
       featureProps[feature] = propValue;
     }
   }
-  return createPluginsFromFeatures(featureProps) as BaseGridPlugin[];
-}
+
+  void featureAttrsVersion.value;
+  const key = featureValueSignature(featureProps, new WeakMap(), []);
+  if (key !== cachedFeatureKey) {
+    cachedFeatureKey = key;
+    cachedFeaturePlugins = createFeaturePlugins(featureProps);
+  }
+  return cachedFeaturePlugins;
+});
 
 // Merged config with feature plugins
 const mergedConfig = computed<GridConfig<TRow> | undefined>(() => {
   const baseConfig = props.gridConfig ?? {};
-  const featurePlugins = createFeaturePlugins();
   const configPlugins = (baseConfig.plugins as BaseGridPlugin[]) ?? [];
   const manualPlugins = props.plugins ?? [];
 
   // Merge: manual plugins first, then feature plugins, then config plugins
-  const mergedPlugins = [...manualPlugins, ...featurePlugins, ...configPlugins];
+  const mergedPlugins = [...manualPlugins, ...featurePlugins.value, ...configPlugins];
 
   // Apply icon overrides if provided
   const icons = iconOverrides ? { ...baseConfig.icons, ...iconOverrides } : baseConfig.icons;

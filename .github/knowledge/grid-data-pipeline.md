@@ -13,6 +13,10 @@ related: [grid-render-pipeline, grid-core, grid-plugins-catalog-data, data-flow-
 
 Read order for a value bug: `resolveCellValue` (below) → the mutating call site (row-manager / EditingPlugin) → cache invalidation.
 
+## Date-only values (`core/internal/date-only.ts`)
+
+- INVARIANT (#737): inference and rendering share strict `YYYY-MM-DD` calendar validation; valid date-only strings format as UTC civil dates, independent of the user's timezone. Rendering and Export share the lazy UTC formatter via core's `@internal` export.
+
 ## value-accessor & field paths (`core/internal/value-accessor.ts`)
 
 - DECIDED (#230): `column.valueAccessor({ row, column, rowIndex })` = single source of truth for cell value resolution; sort/filter/render/export/clipboard/aggregators go via `resolveCellValue(row, column, rowIndex)`. Precedence: `sortComparator` for sort, `filterValue` for filter; else `valueAccessor` wins over plain field reads. `resolveCellValue` + `invalidateAccessorCache` exported from `public.ts`. INVARIANT (#508/PR #511): cache misses on `__loading` rows return `undefined` WITHOUT calling the accessor; FilteringPlugin wraps `filterValue` the same way. Covers every caller (sort/MultiSort key extraction, filter, render, export) in one place; custom `sortComparator`s still receive the placeholder ROW with an `undefined` value.

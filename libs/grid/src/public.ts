@@ -256,6 +256,9 @@ export {
   setByPath,
   writeCellField,
 } from './lib/core/internal/value-accessor';
+
+/** @internal Reused by core and plugins for civil date-only formatting. */
+export { formatDateValue } from './lib/core/internal/utils';
 // #endregion
 
 // #region Plugin Development

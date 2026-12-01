@@ -1,4 +1,5 @@
 import type { ColumnConfigMap, ColumnInternal, ColumnType, InferredColumnResult, PrimitiveColumnType } from '../types';
+import { parseDateOnly } from './date-only';
 /**
  * Best-effort primitive type inference for a cell value used during automatic column generation.
  */
@@ -7,8 +8,14 @@ function inferType(value: any): PrimitiveColumnType {
   if (typeof value === 'number') return 'number';
   if (typeof value === 'boolean') return 'boolean';
   if (value instanceof Date) return 'date';
-  if (typeof value === 'string' && /\d{4}-\d{2}-\d{2}/.test(value) && !isNaN(Date.parse(value))) return 'date';
+  if (typeof value === 'string' && isDateString(value)) return 'date';
   return 'string';
+}
+
+function isDateString(value: string): boolean {
+  const dateOnly = parseDateOnly(value);
+  if (dateOnly !== undefined) return dateOnly !== null;
+  return /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}| \d{2}:\d{2})/.test(value) && !isNaN(Date.parse(value));
 }
 /**
  * Derive column definitions from provided configuration or by inspecting the first row of data.

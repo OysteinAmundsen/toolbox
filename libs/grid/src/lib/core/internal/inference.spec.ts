@@ -7,6 +7,9 @@ describe('inference', () => {
     expect(inferType(true)).toBe('boolean');
     expect(inferType(new Date())).toBe('date');
     expect(inferType('2024-01-01')).toBe('date');
+    expect(inferType('INV-2024-01-15')).toBe('string');
+    expect(inferType('Meeting on 2024-01-15')).toBe('string');
+    expect(inferType('2024-01-15 (draft)')).toBe('string');
     expect(inferType('not-a-date')).toBe('string');
     expect(inferType(null)).toBe('string');
   });
@@ -41,6 +44,9 @@ describe('inference', () => {
   });
   it('treats a date-shaped but unparseable string as a string', () => {
     expect(inferType('2024-13-45')).toBe('string');
+    expect(inferType('2024-02-30')).toBe('string');
+    expect(inferType('0000-02-29')).toBe('date');
+    expect(inferType('0099-01-15')).toBe('date');
   });
 });
 

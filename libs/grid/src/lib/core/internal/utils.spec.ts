@@ -198,6 +198,50 @@ describe('utils', () => {
     it('should format date strings', () => {
       const result = formatDateValue('2024-01-15');
       expect(result).toMatch(/\d+/);
+      expect(formatDateValue('2024-01-15')).toBe(new Date(2024, 0, 15).toLocaleDateString());
+    });
+
+    it('should format date-only strings in UTC-negative time zones', () => {
+      const previousTimezone = process.env.TZ;
+      process.env.TZ = 'America/New_York';
+      try {
+        expect(formatDateValue('2024-01-15')).toBe(
+          new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', year: 'numeric', month: 'numeric', day: 'numeric' }).format(
+            new Date(Date.UTC(2024, 0, 15)),
+          ),
+        );
+      } finally {
+        if (previousTimezone === undefined) delete process.env.TZ;
+        else process.env.TZ = previousTimezone;
+      }
+    });
+
+    it('reuses the UTC date-only formatter', async () => {
+      vi.resetModules();
+      const { formatDateValue: formatFreshDateValue } = await import('./utils');
+      const DateTimeFormat = Intl.DateTimeFormat;
+      const formatterSpy = vi
+        .spyOn(Intl, 'DateTimeFormat')
+        .mockImplementation(function (...args) {
+          return new DateTimeFormat(...args);
+        });
+      try {
+        expect(formatFreshDateValue('2024-01-15')).toBeTruthy();
+        expect(formatFreshDateValue('2024-01-16')).toBeTruthy();
+        expect(formatterSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        formatterSpy.mockRestore();
+      }
+    });
+
+    it('should reject date-only strings that roll over invalid calendar dates', () => {
+      expect(formatDateValue('2024-02-30')).toBe('');
+    });
+
+    it('should format date-only strings with years below 100', () => {
+      for (const value of ['0000-02-29', '0099-01-15', '2024-02-29']) {
+        expect(formatDateValue(value)).toBe(new Date(value).toLocaleDateString(undefined, { timeZone: 'UTC' }));
+      }
     });
 
     it('should return empty string for invalid dates', () => {

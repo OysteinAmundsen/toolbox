@@ -1,3 +1,5 @@
+import { parseDateOnly } from './date-only';
+
 // #region Environment Helpers
 
 /**
@@ -42,12 +44,22 @@ export function formatDateValue(value: unknown): string {
   if (value instanceof Date) {
     return isNaN(value.getTime()) ? '' : value.toLocaleDateString();
   }
+  if (typeof value === 'string') {
+    const dateOnly = parseDateOnly(value);
+    if (dateOnly !== undefined) {
+      return dateOnly
+        ? (utcDateFormatter ??= new Intl.DateTimeFormat(undefined, { timeZone: 'UTC' })).format(dateOnly)
+        : '';
+    }
+  }
   if (typeof value === 'number' || typeof value === 'string') {
     const d = new Date(value);
     return isNaN(d.getTime()) ? '' : d.toLocaleDateString();
   }
   return '';
 }
+
+let utcDateFormatter: Intl.DateTimeFormat | undefined;
 
 /**
  * Get the row index from a cell element's data-row attribute.

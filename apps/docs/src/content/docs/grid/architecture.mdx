@@ -198,6 +198,7 @@ flowchart TB
 **Layer 1: Original Config (`#originalConfig`)**
 
 - Built from all sources via `#collectAllSources()`
+- Works on shallow copies of the source columns — the `gridConfig` / `columns` objects and arrays you pass in are never mutated or frozen, so frozen state (Immer, Redux Toolkit) and column arrays shared between grids are safe
 - Frozen after creation (`Object.freeze`)
 - Immutable — never modified after merge
 - Serves as the "reset point" for the effective config

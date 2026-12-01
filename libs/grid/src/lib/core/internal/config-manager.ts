@@ -411,28 +411,26 @@ export class ConfigManager<T = unknown> {
    */
   #collectAllSources(): GridConfig<T> {
     const base: GridConfig<T> = this.#gridConfig ? { ...this.#gridConfig } : {};
-    const configColumns: ColumnConfig<T>[] = Array.isArray(base.columns) ? [...base.columns] : [];
 
-    // Light DOM cached parse - clone to avoid mutation
+    // The `columns` prop has the highest structural precedence and replaces `gridConfig.columns`.
+    // Shallow-clone every source column: ordering, type defaults and per-column defaults below
+    // write onto these objects, and the array is frozen as `#originalConfig.columns`. Writing to
+    // the caller's objects crashed frozen/reused sources and leaked type defaults between merges (#736).
+    const programmatic: ColumnConfig<T>[] = this.#columns?.length
+      ? this.#columns
+      : Array.isArray(base.columns)
+        ? base.columns
+        : [];
+    const sourceCols = programmatic.map((c) => ({ ...c }));
     const domCols: ColumnConfig<T>[] = (this.#lightDomColumnsCache ?? []).map((c) => ({
       ...c,
     })) as ColumnConfig<T>[];
 
-    // Use mergeColumns to combine config columns with light DOM columns
-    // This handles all the complex merge logic including templates and renderers
+    // Combine programmatic columns with light DOM columns (templates, renderers, attributes)
     let columns: ColumnInternal<T>[] = mergeColumns(
-      configColumns as ColumnInternal<T>[],
+      sourceCols as ColumnInternal<T>[],
       domCols as ColumnInternal<T>[],
     ) as ColumnInternal<T>[];
-
-    // Columns prop highest structural precedence (overrides merged result)
-    if (this.#columns && (this.#columns as ColumnConfig<T>[]).length) {
-      // When columns prop is set, merge with light DOM columns for renderers/templates
-      columns = mergeColumns(
-        this.#columns as ColumnInternal<T>[],
-        domCols as ColumnInternal<T>[],
-      ) as ColumnInternal<T>[];
-    }
 
     // Inference. Mode resolved from standalone source (prop/attribute) then gridConfig.
     const rows = this.#grid.sourceRows;
@@ -441,13 +439,9 @@ export class ConfigManager<T = unknown> {
       // Always infer the full column set from data, then overlay provided columns by field.
       const inferred = inferColumns(rows as Record<string, unknown>[]).columns as ColumnInternal<T>[];
       // The overlay rebuilds positions in data-key order, so no column still sits where `order` placed it.
-      // Strip the marker on copies: computed columns come back as the caller's objects (PR #639).
-      columns = overlayInferred(inferred, columns).map((c) => {
-        if (c.__placedOrder === undefined) return c;
-        const copy = { ...c };
-        delete copy.__placedOrder;
-        return copy;
-      });
+      // Every column here is a merge-owned copy, so the marker is stripped in place (PR #639).
+      columns = overlayInferred(inferred, columns);
+      for (const c of columns) delete c.__placedOrder;
     } else if (columns.length === 0 && rows.length) {
       // 'auto' (default): infer only when nothing was provided.
       const result = inferColumns(rows as Record<string, unknown>[]);
@@ -509,6 +503,9 @@ export class ConfigManager<T = unknown> {
       });
 
       base.columns = columns as ColumnConfig<T>[];
+    } else if (base.columns) {
+      // Never freeze the caller's (empty) `gridConfig.columns` array.
+      base.columns = [];
     }
 
     // Individual prop overrides

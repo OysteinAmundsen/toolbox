@@ -258,6 +258,45 @@ describe('ConfigManager', () => {
     });
   });
 
+  describe('Source immutability (#736)', () => {
+    it('re-merges a `columns` prop with `order` without crashing or reordering the caller array', () => {
+      const cols = [{ field: 'id' as const }, { field: 'name' as const, order: 0 }];
+      configManager.setColumns(cols);
+      configManager.merge();
+      configManager.markSourcesChanged();
+      expect(() => configManager.merge()).not.toThrow();
+
+      expect(configManager.columns.map((c) => c.field)).toEqual(['name', 'id']);
+      expect(cols.map((c) => c.field)).toEqual(['id', 'name']);
+      expect(Object.isFrozen(cols)).toBe(false);
+    });
+
+    it('merges a deeply frozen gridConfig without throwing', () => {
+      const config: GridConfig<{ id: number; name: string }> = {
+        columns: [Object.freeze({ field: 'id' as const, type: 'number' as const })],
+        typeDefaults: { number: Object.freeze({ width: 90 }) },
+      };
+      Object.freeze(config.columns);
+      Object.freeze(config.typeDefaults);
+      configManager.setGridConfig(Object.freeze(config));
+      expect(() => configManager.merge()).not.toThrow();
+      expect(configManager.columns[0]).toMatchObject({ field: 'id', width: 90, sortable: true });
+    });
+
+    it('never writes defaults onto source columns, so a changed typeDefaults applies on re-merge', () => {
+      const format = (v: unknown) => `USD ${v}`;
+      const cols = [{ field: 'id' as const, type: 'number' as const, width: 50 }];
+      configManager.setGridConfig({ columns: cols, typeDefaults: { number: { format } } } as GridConfig<any>);
+      configManager.merge();
+      expect(configManager.columns[0].format).toBe(format);
+      expect(cols[0]).toEqual({ field: 'id', type: 'number', width: 50 });
+
+      configManager.setGridConfig({ columns: cols });
+      configManager.merge();
+      expect(configManager.columns[0].format).toBeUndefined();
+    });
+  });
+
   describe('Column Visibility', () => {
     beforeEach(() => {
       configManager.setGridConfig({

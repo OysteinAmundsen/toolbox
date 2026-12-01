@@ -93,6 +93,12 @@ related: [adapters-react, adapters-vue, adapters-angular, grid-core, grid-featur
 - TENSION: `GroupingRowsPlugin.ts` and `pinned-rows.ts` have `rowEl.innerHTML=''` paths without `releaseCell` (rely on `PortalBoundary`).
 - TESTS: `rows.spec.ts > releases cells when pool shrinks` + per-adapter coverage.
 
+## per-grid adapter ownership (#812)
+
+- INVARIANT: core light-DOM parsing MUST resolve `element.closest(...).__frameworkAdapter` before the shared adapter registry. Global registries may provide fallback/delegating adapters, but they must not override the element's owning grid.
+- INVARIANT: Angular's per-grid `GridAdapter` is stored only on `tbw-grid.__frameworkAdapter`; `ngOnDestroy` destroys it and removes the property. Angular MUST NOT append per-grid instances to `GridElement.registerAdapter()`.
+- TESTS: `columns.spec.ts > prefers the owning grid adapter over a first-registered global adapter`.
+
 ## a11y tree is core-only
 
 - INVARIANT: adapters set no `role`/`aria-*`/`tabindex`; renderer content mounts INSIDE core's `role="gridcell"` behind a semantics-free `display:contents` wrapper (React `div.react-cell-renderer`, Vue `div.vue-cell-renderer`, Angular bare `span`) → can't break `aria-required-parent`/`-children`.

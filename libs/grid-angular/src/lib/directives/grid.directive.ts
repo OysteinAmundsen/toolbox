@@ -820,9 +820,9 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
   private eventListeners: Map<string, (e: Event) => void> = new Map();
 
   ngOnInit(): void {
-    // Create and register the adapter
+    // Create a per-grid adapter. Framework registry entries are shared/module-level
+    // delegates; Angular's per-grid instance is resolved through __frameworkAdapter.
     this.adapter = new GridAdapter(this.injector, this.appRef, this.viewContainerRef);
-    GridElementClass.registerAdapter(this.adapter);
 
     const grid = this.elementRef.nativeElement;
 
@@ -989,6 +989,9 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
     // Cleanup adapter if needed
     if (this.adapter) {
       this.adapter.destroy?.();
+      if ((grid as any).__frameworkAdapter === this.adapter) {
+        delete (grid as any).__frameworkAdapter;
+      }
       this.adapter = null;
     }
   }

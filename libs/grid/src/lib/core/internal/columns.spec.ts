@@ -225,6 +225,35 @@ describe('parseLightDomColumns', () => {
       expect(col.headerRenderer).toBeUndefined();
       expect(col.headerLabelRenderer).toBeUndefined();
     });
+
+    it('prefers the owning grid adapter over a first-registered global adapter', () => {
+      const globalAdapter = {
+        canHandle: () => true,
+        createRenderer: () => () => document.createTextNode('wrong'),
+        createEditor: () => undefined,
+      };
+      const ownerAdapter = {
+        canHandle: () => true,
+        createRenderer: () => () => document.createTextNode('owner'),
+        createEditor: () => undefined,
+      };
+      (globalThis as any).DataGridElement = { getAdapters: () => [globalAdapter] };
+
+      const grid = document.createElement('tbw-grid') as HTMLElement & {
+        __frameworkAdapter?: typeof ownerAdapter;
+      };
+      grid.__frameworkAdapter = ownerAdapter;
+      grid.innerHTML = `
+        <tbw-grid-column field="x">
+          <tbw-grid-column-view></tbw-grid-column-view>
+        </tbw-grid-column>
+      `;
+      document.body.appendChild(grid);
+
+      const [col] = parseLightDomColumns(grid);
+      expect(((col.viewRenderer as () => Node)()) as Node).toBeDefined();
+      expect(((col.viewRenderer as () => Node)()).textContent).toBe('owner');
+    });
   });
 });
 

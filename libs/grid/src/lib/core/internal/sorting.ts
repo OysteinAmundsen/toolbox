@@ -10,9 +10,8 @@ import { accessorCacheRevision, createFieldReader, isPlainField, resolveCellValu
 
 /**
  * Default comparator used when no column-level `sortComparator` is configured.
- * Pushes `null`/`undefined` to the end and compares remaining values via `>` / `<`
- * operators, which works correctly for numbers and falls back to lexicographic
- * comparison for strings.
+ * Pushes `null`/`undefined`, `NaN`, and invalid `Date` values to the start and
+ * compares remaining values via `>` / `<`, with numbers ordered before strings.
  *
  * Use this as a fallback inside a custom `sortComparator` when you only need
  * special handling for certain values:
@@ -38,10 +37,19 @@ import { accessorCacheRevision, createFieldReader, isPlainField, resolveCellValu
  * @since 0.2.7
  */
 export function defaultComparator(a: unknown, b: unknown): number {
-  if (a == null && b == null) return 0;
-  if (a == null) return -1;
-  if (b == null) return 1;
-  return a > b ? 1 : a < b ? -1 : 0;
+  const aBlank =
+    a == null || (typeof a === 'number' && Number.isNaN(a)) || (a instanceof Date && Number.isNaN(a.getTime()));
+  const bBlank =
+    b == null || (typeof b === 'number' && Number.isNaN(b)) || (b instanceof Date && Number.isNaN(b.getTime()));
+  if (aBlank && bBlank) return 0;
+  if (aBlank) return -1;
+  if (bBlank) return 1;
+  const av = a instanceof Date ? a.getTime() : a;
+  const bv = b instanceof Date ? b.getTime() : b;
+  const aNumeric = typeof av === 'number' || typeof av === 'bigint' || typeof av === 'boolean';
+  const bNumeric = typeof bv === 'number' || typeof bv === 'bigint' || typeof bv === 'boolean';
+  if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
+  return av > bv ? 1 : av < bv ? -1 : 0;
 }
 
 /**
@@ -105,10 +113,19 @@ function sortInPlace(rows: any[], field: string, direction: 1 | -1): void {
       if (pinned !== 0) return pinned;
       const a = rA[field];
       const b = rB[field];
-      if (a == null && b == null) return 0;
-      if (a == null) return -direction;
-      if (b == null) return direction;
-      return a > b ? direction : a < b ? -direction : 0;
+      const aBlank =
+        a == null || (typeof a === 'number' && Number.isNaN(a)) || (a instanceof Date && Number.isNaN(a.getTime()));
+      const bBlank =
+        b == null || (typeof b === 'number' && Number.isNaN(b)) || (b instanceof Date && Number.isNaN(b.getTime()));
+      if (aBlank && bBlank) return 0;
+      if (aBlank) return -direction;
+      if (bBlank) return direction;
+      const av = a instanceof Date ? a.getTime() : a;
+      const bv = b instanceof Date ? b.getTime() : b;
+      const aNumeric = typeof av === 'number' || typeof av === 'bigint' || typeof av === 'boolean';
+      const bNumeric = typeof bv === 'number' || typeof bv === 'bigint' || typeof bv === 'boolean';
+      if (aNumeric !== bNumeric) return aNumeric ? -direction : direction;
+      return av > bv ? direction : av < bv ? -direction : 0;
     });
     return;
   }
@@ -138,7 +155,8 @@ function sortByExtractedKeys(rows: any[], read: (row: unknown) => unknown, direc
   for (let i = 0; i < n; i++) {
     const row = rows[i];
     order[i] = i;
-    keys[i] = read(row);
+    const key = read(row);
+    keys[i] = key instanceof Date ? key.getTime() : key;
     // Same test as `pinLoadingRows`, applied once per row instead of per compare.
     loading[i] = (row as { __loading?: unknown } | null)?.__loading === true ? 1 : 0;
   }
@@ -150,9 +168,14 @@ function sortByExtractedKeys(rows: any[], read: (row: unknown) => unknown, direc
     if (la !== lb) return la ? 1 : -1;
     const a = keys[ia];
     const b = keys[ib];
-    if (a == null && b == null) return 0;
-    if (a == null) return -direction;
-    if (b == null) return direction;
+    const aBlank = a == null || (typeof a === 'number' && Number.isNaN(a));
+    const bBlank = b == null || (typeof b === 'number' && Number.isNaN(b));
+    if (aBlank && bBlank) return 0;
+    if (aBlank) return -direction;
+    if (bBlank) return direction;
+    const aNumeric = typeof a === 'number' || typeof a === 'bigint' || typeof a === 'boolean';
+    const bNumeric = typeof b === 'number' || typeof b === 'bigint' || typeof b === 'boolean';
+    if (aNumeric !== bNumeric) return aNumeric ? -direction : direction;
     return (a as number) > (b as number) ? direction : (a as number) < (b as number) ? -direction : 0;
   });
 

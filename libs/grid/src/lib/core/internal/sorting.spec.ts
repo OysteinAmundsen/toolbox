@@ -236,6 +236,124 @@ describe('applySort', () => {
     expect(values[0]).toBeNull();
   });
 
+  it('sorts NaN and Invalid Date values as blank values', () => {
+    const numeric = makeGrid({
+      rows: [
+        { id: 1, value: 5 },
+        { id: 2, value: Number.NaN },
+        { id: 3, value: 0 },
+        { id: 4, value: 2 },
+      ],
+      columns: [{ field: 'value', sortable: true }],
+    });
+    applySort(numeric, numeric._columns[0], 1);
+    expect(Number.isNaN(numeric._rows[0].value)).toBe(true);
+    expect(numeric._rows.map((r: any) => r.value).slice(1)).toEqual([0, 2, 5]);
+
+    const dates = makeGrid({
+      rows: [
+        { id: 1, value: new Date('2024-03-01') },
+        { id: 2, value: new Date('invalid') },
+        { id: 3, value: new Date('2023-12-01') },
+      ],
+      columns: [{ field: 'value', sortable: true }],
+    });
+    applySort(dates, dates._columns[0], 1);
+    expect(dates._rows.map((r: any) => r.value.getTime())).toEqual([
+      Number.NaN,
+      1701388800000,
+      1709251200000,
+    ]);
+  });
+
+  it('fully sorts mixed number and string values', () => {
+    const g = makeGrid({
+      rows: [
+        { id: 1, value: 10 },
+        { id: 2, value: 'n/a' },
+        { id: 3, value: 2 },
+        { id: 4, value: 7 },
+        { id: 5, value: 'n/a' },
+        { id: 6, value: 1 },
+        { id: 7, value: 5 },
+      ],
+      columns: [{ field: 'value', sortable: true }],
+    });
+    applySort(g, g._columns[0], 1);
+    expect(g._rows.map((r: any) => r.value)).toEqual([1, 2, 5, 7, 10, 'n/a', 'n/a']);
+
+    applySort(g, g._columns[0], -1);
+    expect(g._rows.map((r: any) => r.value)).toEqual(['n/a', 'n/a', 10, 7, 5, 2, 1]);
+  });
+
+  it('orders booleans and bigints consistently in plain and accessor paths', () => {
+    const plain = makeGrid({
+      rows: [
+        { id: 1, value: false },
+        { id: 2, value: 2n },
+        { id: 3, value: 10 },
+        { id: 4, value: true },
+        { id: 5, value: 1 },
+      ],
+      columns: [{ field: 'value', sortable: true }],
+    });
+    applySort(plain, plain._columns[0], 1);
+    expect(plain._rows.map((r: any) => r.value)).toEqual([false, true, 1, 2n, 10]);
+    applySort(plain, plain._columns[0], -1);
+    expect(plain._rows.map((r: any) => r.value)).toEqual([10, 2n, true, 1, false]);
+
+    const accessorCols = [
+      {
+        field: 'computed',
+        valueAccessor: ({ row }: { row: { value: unknown } }) => row.value,
+      },
+    ];
+    const accessor = builtInSort(
+      [{ value: false }, { value: 2n }, { value: 10 }, { value: true }, { value: 1 }],
+      { field: 'computed', direction: 1 },
+      accessorCols as any,
+    );
+    expect(accessor.map((r) => r.value)).toEqual([false, true, 1, 2n, 10]);
+  });
+
+  it('sorts blank and mixed values consistently through dotted fields', () => {
+    const rows = [
+      { id: 1, nested: { value: Number.NaN } },
+      { id: 2, nested: { value: null } },
+      { id: 3, nested: { value: 5 } },
+      { id: 4, nested: { value: 'n/a' } },
+      { id: 5, nested: { value: 0 } },
+    ];
+    const cols = [{ field: 'nested.value' }] as any;
+
+    const ascending = builtInSort(rows, { field: 'nested.value', direction: 1 }, cols);
+    expect(ascending.map((r) => r.id)).toEqual([1, 2, 5, 3, 4]);
+
+    const descending = builtInSort(rows, { field: 'nested.value', direction: -1 }, cols);
+    expect(descending.map((r) => r.id)).toEqual([4, 3, 5, 1, 2]);
+  });
+
+  it('sorts invalid and valid dates consistently through accessors', () => {
+    const rows = [
+      { id: 1, value: new Date('2024-03-01') },
+      { id: 2, value: new Date('invalid') },
+      { id: 3, value: new Date('2023-12-01') },
+      { id: 4, value: null },
+    ];
+    const cols = [
+      {
+        field: 'computed',
+        valueAccessor: ({ row }: { row: { value: unknown } }) => row.value,
+      },
+    ] as any;
+
+    const ascending = builtInSort(rows, { field: 'computed', direction: 1 }, cols);
+    expect(ascending.map((r) => r.id)).toEqual([2, 4, 3, 1]);
+
+    const descending = builtInSort(rows, { field: 'computed', direction: -1 }, cols);
+    expect(descending.map((r) => r.id)).toEqual([1, 3, 2, 4]);
+  });
+
   it('emits sort-change event', () => {
     const g = makeGrid();
     applySort(g, g._columns[0], 1);
@@ -341,6 +459,22 @@ describe('defaultComparator', () => {
   it('returns 1 when second is null/undefined', () => {
     expect(defaultComparator(5, null)).toBe(1);
     expect(defaultComparator('a', undefined)).toBe(1);
+  });
+
+  it('treats NaN and invalid dates as blank values', () => {
+    expect(defaultComparator(Number.NaN, 5)).toBe(-1);
+    expect(defaultComparator(new Date('invalid'), 'value')).toBe(-1);
+    expect(defaultComparator(Number.NaN, Number.NaN)).toBe(0);
+    expect(defaultComparator(Number.NaN, null)).toBe(0);
+    expect(defaultComparator(undefined, new Date('invalid'))).toBe(0);
+  });
+
+  it('orders numbers before strings', () => {
+    expect(defaultComparator(10, 'n/a')).toBe(-1);
+    expect(defaultComparator('n/a', 10)).toBe(1);
+    expect(defaultComparator(false, 1)).toBe(-1);
+    expect(defaultComparator(2n, 10)).toBe(-1);
+    expect(defaultComparator(false, 'n/a')).toBe(-1);
   });
 
   it('compares numbers correctly', () => {

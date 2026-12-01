@@ -54,6 +54,31 @@ describe('setSanitizedHTML', () => {
     expect(host.querySelector('a')?.getAttribute('href')).toBeNull();
   });
 
+  it.each([
+    '<svg><a><set attributeName="href" to="javascript:alert(document.domain)"/><text>click</text></a></svg>',
+    '<svg><a><animate attributeName="href" values="javascript:alert(1)"/><text>click</text></a></svg>',
+    '<svg><a><animate attributeName="href" from="javascript:alert(1)" to="javascript:alert(1)"/><text>click</text></a></svg>',
+  ])('strips SVG SMIL links that supply a javascript: URL: %s', (payload) => {
+    setSanitizedHTML(host, payload);
+    expect(host.querySelector('set, animate')).toBeNull();
+  });
+
+  it('strips SMIL animation URL lists and semicolon-separated dangerous values', () => {
+    setSanitizedHTML(
+      host,
+      '<svg><animate attributeName="fill" values="https://safe.example; java&#9;script:alert(1)"/></svg>',
+    );
+    expect(host.querySelector('animate')).toBeNull();
+  });
+
+  it('strips SMIL elements that target href or event attributes', () => {
+    setSanitizedHTML(
+      host,
+      '<svg><set attributeName="HREF"/><animate attributeName=" ONCLICK"/><text>safe</text></svg>',
+    );
+    expect(host.querySelector('set, animate')).toBeNull();
+  });
+
   it('replaces previous content rather than appending', () => {
     setSanitizedHTML(host, '<span>first</span>');
     setSanitizedHTML(host, '<span>second</span>');

@@ -917,6 +917,8 @@ tbw-grid.form-disabled {
 
 For fine-grained control over validation and form state at the cell level, use a `FormArray` of `FormGroup`s. This approach exposes the `FormControl` for each cell in the editor context, allowing custom editors to bind directly:
 
+Sorting, filtering, and grouping keep each displayed row bound to its source `FormGroup`; edits, cancellation, and validation do not rely on the display index.
+
 ```typescript
 import { Component, input, output } from '@angular/core';
 import { FormArray, FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';

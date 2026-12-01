@@ -28,7 +28,7 @@ import {
 } from '@toolbox-web/grid-angular';
 import '@toolbox-web/grid/features/editing';
 import { getEditorTemplate, type GridEditorContext } from './grid-column-editor.directive';
-import { getFormArrayContext } from './grid-form-array.directive';
+import { getFormArrayContext, getFormArrayControlForRow } from './grid-form-array.directive';
 import { getLazyFormContext } from './grid-lazy-form.directive';
 import { getStructuralEditorTemplate } from './structural-editor.directive';
 
@@ -72,8 +72,7 @@ registerEditorSpecBridge(
     // uses `any` type defaults, which preserves assignability with the generic
     // `GridEditorContext<TValue, TRow>` at the `createEditorTemplateView` call.
     const template = (getStructuralEditorTemplate(element) ?? getEditorTemplate(element)) as
-      | ReturnType<typeof getStructuralEditorTemplate>
-      | undefined;
+      ReturnType<typeof getStructuralEditorTemplate> | undefined;
 
     if (!template) {
       // No template registered — let the grid use its built-in editors. This
@@ -96,11 +95,14 @@ registerEditorSpecBridge(
       // FormControl whether the grid uses `[formArray]` or `[lazyForm]`.
       let control: GridEditorContext<TValue, TRow>['control'];
       if (gridElement) {
-        const formContext = getFormArrayContext(gridElement) ?? getLazyFormContext(gridElement);
+        const formArrayContext = getFormArrayContext(gridElement);
+        const formContext = formArrayContext ?? getLazyFormContext(gridElement);
         if (formContext?.hasFormGroups) {
-          const gridRows = (gridElement as { rows?: TRow[] }).rows;
-          if (gridRows) {
-            const rowIndex = gridRows.indexOf(ctx.row);
+          if (formArrayContext) {
+            control = getFormArrayControlForRow(gridElement, ctx.row, ctx.field as string);
+          } else {
+            const gridRows = (gridElement as { rows?: TRow[] }).rows;
+            const rowIndex = gridRows?.indexOf(ctx.row) ?? -1;
             if (rowIndex >= 0) {
               control = formContext.getControl(rowIndex, ctx.field as string);
             }

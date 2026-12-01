@@ -17,6 +17,7 @@ import { FormArray, FormControl, FormGroup, type AbstractControl } from '@angula
 // directly via event dispatch). `input.required` / `input` return signal-like
 // getters whose value can be set per-test through the second argument.
 let mockInjectResolver: (token: unknown) => unknown = () => undefined;
+let mockEffectCallback: (() => void) | undefined;
 
 vi.mock('@angular/core', async () => {
   const actual = await vi.importActual<typeof import('@angular/core')>('@angular/core');
@@ -34,7 +35,10 @@ vi.mock('@angular/core', async () => {
   return {
     ...actual,
     inject: (token: unknown) => mockInjectResolver(token),
-    effect: () => ({ destroy: () => undefined }),
+    effect: (callback: () => void) => {
+      mockEffectCallback = callback;
+      return { destroy: () => undefined };
+    },
     input,
   };
 });
@@ -53,7 +57,7 @@ vi.mock('@angular/core/rxjs-interop', async () => {
 
 // Import after mocks
 import { DestroyRef, ElementRef } from '@angular/core';
-import { GridFormArray, getFormArrayContext } from './grid-form-array.directive';
+import { GridFormArray, getFormArrayContext, getFormArrayControlForRow } from './grid-form-array.directive';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -64,6 +68,7 @@ interface MockGrid extends HTMLElement {
   on: ReturnType<typeof vi.fn>;
   ready: ReturnType<typeof vi.fn>;
   getRowId: (row: { id?: string }) => string | undefined;
+  effectiveConfig: { getRowId?: (row: { id?: string }) => string | undefined };
   getPluginByName: ReturnType<typeof vi.fn>;
 }
 
@@ -73,6 +78,7 @@ function createMockGrid(initialRows: unknown[] = []): MockGrid {
   grid.on = vi.fn(() => () => undefined);
   grid.ready = vi.fn(() => Promise.resolve());
   grid.getRowId = (row) => row?.id;
+  grid.effectiveConfig = {};
   grid.getPluginByName = vi.fn(() => undefined);
   return grid;
 }
@@ -83,6 +89,7 @@ interface BuiltDirective {
   formArray: FormArray;
   setFormArray: (fa: FormArray) => void;
   setSyncValidation: (v: boolean) => void;
+  runSyncEffect: () => void;
 }
 
 function buildDirective(formArray: FormArray, syncValidation = true): BuiltDirective {
@@ -97,6 +104,8 @@ function buildDirective(formArray: FormArray, syncValidation = true): BuiltDirec
   };
 
   const directive = new GridFormArray();
+  const runSyncEffect = mockEffectCallback;
+  if (!runSyncEffect) throw new Error('GridFormArray sync effect was not captured');
   // The mocked `input.required` / `input` return a getter bound via `__setValue`
   (directive.formArray as unknown as { __setValue: (v: FormArray) => void }).__setValue(formArray);
   (directive.syncValidation as unknown as { __setValue: (v: boolean) => void }).__setValue(syncValidation);
@@ -108,6 +117,7 @@ function buildDirective(formArray: FormArray, syncValidation = true): BuiltDirec
     setFormArray: (fa) => (directive.formArray as unknown as { __setValue: (v: FormArray) => void }).__setValue(fa),
     setSyncValidation: (v) =>
       (directive.syncValidation as unknown as { __setValue: (v: boolean) => void }).__setValue(v),
+    runSyncEffect,
   };
 }
 
@@ -241,6 +251,15 @@ describe('GridFormArray (real directive)', () => {
       expect(ctx.getControl(99, 'name')).toBeUndefined();
     });
 
+    it('resolves a displayed row to its source FormControl', () => {
+      const { built, formArray } = setup();
+      built.grid.rows = [built.grid.rows[1], built.grid.rows[0]];
+
+      expect(getFormArrayControlForRow(built.grid, built.grid.rows[0], 'name')).toBe(
+        (formArray.at(1) as FormGroup).get('name'),
+      );
+    });
+
     it('getRowFormGroup returns the FormGroup at the row index', () => {
       const { ctx, formArray } = setup();
       expect(ctx.getRowFormGroup(0)).toBe(formArray.at(0));
@@ -306,6 +325,38 @@ describe('GridFormArray (real directive)', () => {
       expect(ctrl.value).toBe('Alicia');
       expect(ctrl.dirty).toBe(true);
       expect(ctrl.touched).toBe(true);
+    });
+
+    it('updates the source FormGroup when display rows are reordered', () => {
+      const fa = new FormArray([
+        new FormGroup({ name: new FormControl('Alice') }),
+        new FormGroup({ name: new FormControl('Bob') }),
+      ]);
+      const built = buildDirective(fa);
+      const captured = captureGridOnHandlers(built.grid);
+      built.directive.ngOnInit();
+      built.grid.rows = [built.grid.rows[1], built.grid.rows[0]];
+
+      captured.cellCommit!({ rowIndex: 0, field: 'name', value: 'Bobby', oldValue: 'Bob', rowId: 'r-bob' });
+
+      expect((fa.at(0) as FormGroup).get('name')?.value).toBe('Alice');
+      expect((fa.at(1) as FormGroup).get('name')?.value).toBe('Bobby');
+    });
+
+    it('updates the source FormGroup when a generated row shifts display indices', () => {
+      const fa = new FormArray([
+        new FormGroup({ name: new FormControl('Alice') }),
+        new FormGroup({ name: new FormControl('Bob') }),
+      ]);
+      const built = buildDirective(fa);
+      const captured = captureGridOnHandlers(built.grid);
+      built.directive.ngOnInit();
+      built.grid.rows = [{ group: 'A' }, ...built.grid.rows];
+
+      captured.cellCommit!({ rowIndex: 1, field: 'name', value: 'Alicia', oldValue: 'Alice', rowId: 'r-alice' });
+
+      expect((fa.at(0) as FormGroup).get('name')?.value).toBe('Alicia');
+      expect((fa.at(1) as FormGroup).get('name')?.value).toBe('Bob');
     });
 
     it('syncs invalid state to EditingPlugin via setInvalid when the control is invalid', () => {
@@ -389,6 +440,22 @@ describe('GridFormArray (real directive)', () => {
       expect(ctrl.pristine).toBe(true);
     });
 
+    it('reverts the source FormControl when display rows are reordered', () => {
+      const fa = new FormArray([
+        new FormGroup({ name: new FormControl('Alice') }),
+        new FormGroup({ name: new FormControl('Edited Bob') }),
+      ]);
+      const built = buildDirective(fa);
+      const captured = captureGridOnHandlers(built.grid);
+      built.directive.ngOnInit();
+      built.grid.rows = [built.grid.rows[1], built.grid.rows[0]];
+
+      captured.cellCancel!({ rowIndex: 0, field: 'name', previousValue: 'Bob' });
+
+      expect((fa.at(0) as FormGroup).get('name')?.value).toBe('Alice');
+      expect((fa.at(1) as FormGroup).get('name')?.value).toBe('Bob');
+    });
+
     it('is a no-op for unknown rows / fields', () => {
       const fa = new FormArray([new FormGroup({ name: new FormControl('Alice') })]);
       const built = buildDirective(fa);
@@ -400,6 +467,281 @@ describe('GridFormArray (real directive)', () => {
   });
 
   describe('row-commit handling', () => {
+    it('keeps row identity across sequential row-mode cell commits', () => {
+      const fa = new FormArray([
+        new FormGroup({
+          name: new FormControl('Alice'),
+          city: new FormControl('Paris'),
+          age: new FormControl(30),
+        }),
+        new FormGroup({
+          name: new FormControl('', { validators: () => ({ required: true }) }),
+          city: new FormControl('London'),
+          age: new FormControl(25),
+        }),
+      ]);
+      const built = buildDirective(fa);
+      const captured = captureGridOnHandlers(built.grid);
+      built.grid.getPluginByName.mockReturnValue({
+        config: { mode: 'row' },
+        setInvalid: vi.fn(),
+        clearInvalid: vi.fn(),
+        clearRowInvalid: vi.fn(),
+      });
+      built.directive.ngOnInit();
+      built.runSyncEffect();
+
+      const displayedRows = [built.grid.rows[1], built.grid.rows[0]];
+      built.grid.rows = displayedRows;
+
+      captured.cellCommit!({ rowIndex: 0, field: 'city', value: 'Berlin', oldValue: 'London', rowId: 'r-bob' });
+      built.grid.rows = displayedRows;
+      captured.cellCommit!({ rowIndex: 0, field: 'age', value: 26, oldValue: 25, rowId: 'r-bob' });
+      built.grid.rows = displayedRows;
+
+      expect((fa.at(1) as FormGroup).get('city')?.value).toBe('Berlin');
+      expect((fa.at(1) as FormGroup).get('age')?.value).toBe(26);
+
+      const event = new CustomEvent('row-commit', { cancelable: true });
+      const preventSpy = vi.spyOn(event, 'preventDefault');
+      captured.rowCommit!({ rowIndex: 0, rowId: 'r-bob', changed: true }, event);
+      expect(preventSpy).toHaveBeenCalled();
+    });
+
+    it.each(['inserted', 'removed'] as const)(
+      'keeps the active FormGroup identity when rows are %s above it',
+      (change) => {
+        const fa = new FormArray([
+          new FormGroup({ id: new FormControl('alice'), age: new FormControl(30) }),
+          new FormGroup({ id: new FormControl('bob'), age: new FormControl(25) }),
+          new FormGroup({ id: new FormControl('carol'), age: new FormControl(35) }),
+        ]);
+        const activeGroup = fa.at(1) as FormGroup;
+        const built = buildDirective(fa);
+        const captured = captureGridOnHandlers(built.grid);
+        built.grid.getPluginByName.mockReturnValue({
+          config: { mode: 'row' },
+          setInvalid: vi.fn(),
+          clearInvalid: vi.fn(),
+          clearRowInvalid: vi.fn(),
+        });
+        built.directive.ngOnInit();
+        built.runSyncEffect();
+
+        const removedRow = built.grid.rows[0];
+        const activeRow = built.grid.rows[1];
+        if (change === 'inserted') {
+          fa.insert(0, new FormGroup({ id: new FormControl('new'), age: new FormControl(5) }));
+        } else {
+          fa.removeAt(0);
+          expect(getFormArrayControlForRow(built.grid, removedRow, 'age')).toBeUndefined();
+        }
+        built.grid.rows = [activeRow];
+
+        captured.cellCommit!({ rowIndex: 0, field: 'age', value: 26, oldValue: 25, rowId: 'bob' });
+
+        expect(activeGroup.get('age')?.value).toBe(26);
+      },
+    );
+
+    it('surfaces errors from the grid row ID callback', () => {
+      const fa = new FormArray([new FormGroup({ id: new FormControl('alice'), age: new FormControl(30) })]);
+      const built = buildDirective(fa);
+      built.grid.getRowId = () => {
+        throw new Error('row ID failed');
+      };
+      built.grid.effectiveConfig.getRowId = built.grid.getRowId;
+
+      vi.useFakeTimers();
+      try {
+        built.runSyncEffect();
+
+        expect(() => vi.runOnlyPendingTimers()).toThrow('row ID failed');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('skips row ID lookup when no ID source is configured', () => {
+      const fa = new FormArray([new FormGroup({ name: new FormControl('Alice') })]);
+      const built = buildDirective(fa);
+      built.grid.getRowId = () => {
+        throw new Error('Cannot determine row ID');
+      };
+
+      vi.useFakeTimers();
+      try {
+        expect(() => built.directive.ngOnInit()).not.toThrow();
+        built.runSyncEffect();
+
+        expect(() => vi.runOnlyPendingTimers()).not.toThrow();
+        expect(getFormArrayControlForRow(built.grid, built.grid.rows[0], 'name')).toBe(
+          (fa.at(0) as FormGroup).get('name'),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('updates filtered-out rows from the cell-commit row identity', () => {
+      const fa = new FormArray([
+        new FormGroup({ id: new FormControl('alice'), age: new FormControl(30) }),
+        new FormGroup({ id: new FormControl('bob'), age: new FormControl(25) }),
+      ]);
+      const built = buildDirective(fa);
+      const captured = captureGridOnHandlers(built.grid);
+      built.directive.ngOnInit();
+      built.runSyncEffect();
+
+      const filteredRow = built.grid.rows[1];
+      built.grid.rows = [built.grid.rows[0]];
+
+      captured.cellCommit!({
+        rowIndex: -1,
+        row: filteredRow,
+        field: 'age',
+        value: 26,
+        oldValue: 25,
+        rowId: 'bob',
+      });
+
+      expect((fa.at(1) as FormGroup).get('age')?.value).toBe(26);
+    });
+
+    it('retains the active row mapping across snapshots before row processing', async () => {
+      const fa = new FormArray([
+        new FormGroup({ id: new FormControl('alice'), age: new FormControl(30) }),
+        new FormGroup({ id: new FormControl('bob'), age: new FormControl(25) }),
+        new FormGroup({ id: new FormControl('carol'), age: new FormControl(35) }),
+      ]);
+      const activeGroup = fa.at(1) as FormGroup;
+      const built = buildDirective(fa);
+      const captured = captureGridOnHandlers(built.grid);
+      built.grid.getPluginByName.mockReturnValue({
+        config: { mode: 'row' },
+        setInvalid: vi.fn(),
+        clearInvalid: vi.fn(),
+        clearRowInvalid: vi.fn(),
+      });
+      built.directive.ngOnInit();
+      built.runSyncEffect();
+
+      const activeRow = built.grid.rows[1];
+      (fa.at(0) as FormGroup).get('age')?.setValue(31);
+      await Promise.resolve();
+      (fa.at(2) as FormGroup).get('age')?.setValue(36);
+      built.grid.rows = [activeRow];
+
+      captured.cellCommit!({ rowIndex: 0, field: 'age', value: 26, oldValue: 25, rowId: 'bob' });
+
+      expect(activeGroup.get('age')?.value).toBe(26);
+    });
+
+    it('retains row mappings without stable IDs across value snapshots', () => {
+      const fa = new FormArray([
+        new FormGroup({ name: new FormControl('Alice') }),
+        new FormGroup({ name: new FormControl('Bob') }),
+      ]);
+      const built = buildDirective(fa);
+      built.directive.ngOnInit();
+      built.runSyncEffect();
+
+      const displayedRow = built.grid.rows[1];
+      (fa.at(0) as FormGroup).get('name')?.setValue('Alicia');
+      (fa.at(0) as FormGroup).get('name')?.setValue('Ally');
+
+      expect(getFormArrayControlForRow(built.grid, displayedRow, 'name')).toBe((fa.at(1) as FormGroup).get('name'));
+    });
+
+    it('rebinds the active row to a replacement FormGroup with the same ID', () => {
+      const fa = new FormArray([
+        new FormGroup({ id: new FormControl('alice'), age: new FormControl(30) }),
+        new FormGroup({ id: new FormControl('bob'), age: new FormControl(25) }),
+      ]);
+      const built = buildDirective(fa);
+      const captured = captureGridOnHandlers(built.grid);
+      built.grid.getPluginByName.mockReturnValue({
+        config: { mode: 'row' },
+        setInvalid: vi.fn(),
+        clearInvalid: vi.fn(),
+        clearRowInvalid: vi.fn(),
+      });
+      built.directive.ngOnInit();
+      built.runSyncEffect();
+
+      const activeRow = built.grid.rows[1];
+      const replacement = new FormArray([
+        new FormGroup({ id: new FormControl('alice'), age: new FormControl(30) }),
+        new FormGroup({ id: new FormControl('bob'), age: new FormControl(25) }),
+      ]);
+      built.setFormArray(replacement);
+      built.runSyncEffect();
+      built.grid.rows = [activeRow];
+
+      captured.cellCommit!({ rowIndex: 0, field: 'age', value: 26, oldValue: 25, rowId: 'bob' });
+
+      expect((replacement.at(1) as FormGroup).get('age')?.value).toBe(26);
+    });
+
+    it('refreshes control indices during a focused grid-mode edit', () => {
+      const fa = new FormArray([
+        new FormGroup({ id: new FormControl('alice'), age: new FormControl(30) }),
+        new FormGroup({ id: new FormControl('bob'), age: new FormControl(25) }),
+        new FormGroup({ id: new FormControl('carol'), age: new FormControl(35) }),
+      ]);
+      const activeGroup = fa.at(1) as FormGroup;
+      const built = buildDirective(fa);
+      const captured = captureGridOnHandlers(built.grid);
+      built.grid.getPluginByName.mockReturnValue({
+        config: { mode: 'grid' },
+        setInvalid: vi.fn(),
+        clearInvalid: vi.fn(),
+        clearRowInvalid: vi.fn(),
+      });
+      built.directive.ngOnInit();
+      built.runSyncEffect();
+
+      const displayedRows = built.grid.rows;
+      const editorCell = document.createElement('div');
+      editorCell.className = 'editing';
+      const editor = document.createElement('input');
+      editorCell.appendChild(editor);
+      built.grid.appendChild(editorCell);
+      document.body.appendChild(built.grid);
+      editor.focus();
+
+      fa.removeAt(0);
+
+      expect(built.grid.rows).toBe(displayedRows);
+      captured.cellCommit!({ rowIndex: 1, field: 'age', value: 26, oldValue: 25, rowId: 'bob' });
+
+      expect(activeGroup.get('age')?.value).toBe(26);
+    });
+
+    it('syncs initial grid-mode validation with source-row ids after display sorting', async () => {
+      const fa = new FormArray([
+        new FormGroup({ id: new FormControl('alice'), name: new FormControl('Alice') }),
+        new FormGroup({
+          id: new FormControl('bob'),
+          name: new FormControl('', { validators: () => ({ required: true }) }),
+        }),
+      ]);
+      const built = buildDirective(fa);
+      const setInvalid = vi.fn();
+      built.grid.getPluginByName.mockReturnValue({
+        config: { mode: 'grid' },
+        setInvalid,
+        clearInvalid: vi.fn(),
+        clearRowInvalid: vi.fn(),
+      });
+      built.directive.ngOnInit();
+      built.grid.rows = [built.grid.rows[1], built.grid.rows[0]];
+      await Promise.resolve();
+
+      expect(setInvalid).toHaveBeenCalledWith('bob', 'name', 'This field is required');
+      expect(setInvalid).not.toHaveBeenCalledWith('alice', 'name', expect.any(String));
+    });
+
     it('preventDefault is called when the FormGroup is invalid', () => {
       const fa = new FormArray([
         new FormGroup({
@@ -413,6 +755,46 @@ describe('GridFormArray (real directive)', () => {
       const event = new CustomEvent('row-commit', { cancelable: true });
       const preventSpy = vi.spyOn(event, 'preventDefault');
       captured.rowCommit!({ rowIndex: 0, rowId: 'r1', changed: true }, event);
+      expect(preventSpy).toHaveBeenCalled();
+    });
+
+    it('validates the source FormGroup when display rows are reordered', () => {
+      const fa = new FormArray([
+        new FormGroup({ name: new FormControl('Alice') }),
+        new FormGroup({ name: new FormControl('', { validators: () => ({ required: true }) }) }),
+      ]);
+      const built = buildDirective(fa);
+      const captured = captureGridOnHandlers(built.grid);
+      built.directive.ngOnInit();
+      built.grid.rows = [built.grid.rows[1], built.grid.rows[0]];
+
+      const event = new CustomEvent('row-commit', { cancelable: true });
+      const preventSpy = vi.spyOn(event, 'preventDefault');
+      captured.rowCommit!({ rowIndex: 0, rowId: 'r-bob', changed: true }, event);
+
+      expect(preventSpy).toHaveBeenCalled();
+    });
+
+    it('validates the committed row identity while a reordered snapshot is pending', () => {
+      const fa = new FormArray([
+        new FormGroup({ name: new FormControl('Alice') }),
+        new FormGroup({ name: new FormControl('', { validators: () => ({ required: true }) }) }),
+      ]);
+      const built = buildDirective(fa);
+      const captured = captureGridOnHandlers(built.grid);
+      built.directive.ngOnInit();
+      built.runSyncEffect();
+
+      const sourceRows = built.grid.rows;
+      const invalidDisplayRow = sourceRows[1];
+      built.grid.rows = [invalidDisplayRow, sourceRows[0]];
+      (fa.at(0) as FormGroup).get('name')?.setValue('Updated Alice');
+
+      const event = new CustomEvent('row-commit', { cancelable: true });
+      const preventSpy = vi.spyOn(event, 'preventDefault');
+      captured.rowCommit!({ rowIndex: 0, row: invalidDisplayRow, rowId: 'invalid-row', changed: true }, event);
+
+      expect(built.grid.rows[0]).not.toBe(invalidDisplayRow);
       expect(preventSpy).toHaveBeenCalled();
     });
 

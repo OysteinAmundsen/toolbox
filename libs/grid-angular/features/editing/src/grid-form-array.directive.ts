@@ -92,6 +92,68 @@ export interface FormArrayContext {
 
 // Symbol for storing form context on the grid element
 const FORM_ARRAY_CONTEXT = Symbol('formArrayContext');
+interface FormArraySourceRows {
+  rows: unknown[];
+  rowControls: WeakMap<object, AbstractControl>;
+  rowIds: WeakMap<object, string>;
+  controlIndices: Map<AbstractControl, number>;
+  idControls: Map<string, AbstractControl | null>;
+}
+
+// Keep row-to-control identity across snapshots; indices and ID matches are rebuilt per snapshot.
+const formArraySourceRows = new WeakMap<HTMLElement, FormArraySourceRows>();
+
+export function getFormArrayRowIndex(gridElement: HTMLElement, row: unknown): number {
+  const sourceRows = formArraySourceRows.get(gridElement);
+  if (!sourceRows) return -1;
+  if (row !== null && typeof row === 'object') {
+    const rowControl = sourceRows.rowControls.get(row);
+    const controlIndex = rowControl ? sourceRows.controlIndices.get(rowControl) : undefined;
+    if (controlIndex !== undefined) return controlIndex;
+
+    const rowId = sourceRows.rowIds.get(row);
+    const idControl = rowId ? sourceRows.idControls.get(rowId) : undefined;
+    return idControl ? (sourceRows.controlIndices.get(idControl) ?? -1) : -1;
+  }
+  return sourceRows.rows.indexOf(row);
+}
+
+function setFormArraySourceRows(grid: GridElement, formArray: FormArray, rows: unknown[]): void {
+  const previous = formArraySourceRows.get(grid);
+  const rowControls = previous?.rowControls ?? new WeakMap<object, AbstractControl>();
+  const rowIds = previous?.rowIds ?? new WeakMap<object, string>();
+  const controlIndices = new Map<AbstractControl, number>();
+  const idControls = new Map<string, AbstractControl | null>();
+
+  for (let sourceIndex = 0; sourceIndex < formArray.length; sourceIndex++) {
+    const rowControl = formArray.at(sourceIndex);
+    controlIndices.set(rowControl, sourceIndex);
+    const row = rows[sourceIndex];
+    if (row === null || typeof row !== 'object') continue;
+
+    rowControls.set(row, rowControl);
+    const hasConfiguredRowId = grid.effectiveConfig?.getRowId !== undefined;
+    const hasFallbackRowId = ('id' in row && row.id != null) || ('_id' in row && row._id != null);
+    if (!hasConfiguredRowId && !hasFallbackRowId) continue;
+
+    const rowId = grid.getRowId?.(row);
+    if (!rowId) continue;
+
+    rowIds.set(row, rowId);
+    idControls.set(rowId, idControls.has(rowId) ? null : rowControl);
+  }
+
+  formArraySourceRows.set(grid, { rows, rowControls, rowIds, controlIndices, idControls });
+}
+
+export function getFormArrayControlForRow(
+  gridElement: HTMLElement,
+  row: unknown,
+  field: string,
+): AbstractControl | undefined {
+  const rowIndex = getFormArrayRowIndex(gridElement, row);
+  return rowIndex >= 0 ? getFormArrayContext(gridElement)?.getControl(rowIndex, field) : undefined;
+}
 
 /**
  * Gets the FormArrayContext from a grid element, if present.
@@ -218,13 +280,16 @@ export class GridFormArray implements OnInit, OnDestroy {
     this.valueChangesSubscription = formArray.valueChanges
       .pipe(startWith(formArray.getRawValue()), takeUntilDestroyed(this.destroyRef))
       .subscribe(() => {
+        const rows = formArray.getRawValue();
+        setFormArraySourceRows(grid, formArray, rows);
+
         // Skip sync while an editor is actively focused in the grid.
         // The FormArray already has the latest values via its own controls;
         // re-setting grid.rows would create new object references and trigger
         // an unnecessary render cycle.
         if (this.#isEditorFocused(grid)) return;
 
-        grid.rows = formArray.getRawValue();
+        grid.rows = rows;
       });
   });
 
@@ -232,13 +297,27 @@ export class GridFormArray implements OnInit, OnDestroy {
     const grid = this.elementRef.nativeElement;
     if (!grid) return;
 
+    if (!formArraySourceRows.has(grid)) {
+      const formArray = this.formArray();
+      const rows = formArray.getRawValue();
+      setFormArraySourceRows(grid, formArray, rows);
+      grid.rows = rows;
+    }
+
     // Store the form context on the grid element for other directives to access
     this.#storeFormContext(grid);
 
     // Intercept cell-commit events to update the FormArray
     this.cellCommitUnsub = grid.on(
       'cell-commit',
-      (detail: { rowIndex: number; field: string; value: unknown; oldValue: unknown; rowId: string }) => {
+      (detail: {
+        rowIndex: number;
+        row?: unknown;
+        field: string;
+        value: unknown;
+        oldValue: unknown;
+        rowId: string;
+      }) => {
         this.#handleCellCommit(detail);
       },
     );
@@ -254,7 +333,7 @@ export class GridFormArray implements OnInit, OnDestroy {
     // Intercept row-commit events to prevent if FormGroup is invalid
     this.rowCommitUnsub = grid.on(
       'row-commit',
-      (detail: { rowIndex: number; rowId?: string; changed: boolean }, event: CustomEvent) => {
+      (detail: { rowIndex: number; row?: unknown; rowId?: string; changed: boolean }, event: CustomEvent) => {
         if (!this.syncValidation()) return;
         this.#handleRowCommit(event, detail);
       },
@@ -310,8 +389,7 @@ export class GridFormArray implements OnInit, OnDestroy {
     if (!grid) return false;
 
     const editingPlugin = grid.getPluginByName?.('editing') as
-      | (EditingPluginValidation & EditingPluginConfig)
-      | undefined;
+      (EditingPluginValidation & EditingPluginConfig) | undefined;
 
     return editingPlugin?.config?.mode === 'grid';
   }
@@ -390,13 +468,10 @@ export class GridFormArray implements OnInit, OnDestroy {
     }
   }
 
-  /**
-   * Gets the row ID for a given row index using the grid's getRowId method.
-   */
+  /** Gets the row ID for a FormArray source index using the grid's getRowId method. */
   #getRowId(grid: GridElement, rowIndex: number): string | undefined {
     try {
-      const rows = grid.rows;
-      const row = rows?.[rowIndex];
+      const row = formArraySourceRows.get(grid)?.rows[rowIndex];
       if (!row) return undefined;
       return grid.getRowId?.(row);
     } catch {
@@ -420,6 +495,15 @@ export class GridFormArray implements OnInit, OnDestroy {
     const formArray = this.formArray();
     const rowControl = formArray.at(rowIndex);
     return rowControl instanceof FormGroup ? rowControl : undefined;
+  }
+
+  #getRowFormGroupForGridRow(rowIndex: number, row?: unknown): FormGroup | undefined {
+    const grid = this.elementRef.nativeElement;
+    if (!grid) return undefined;
+    const targetRow = row !== undefined ? row : grid.rows?.[rowIndex];
+    if (targetRow === undefined) return undefined;
+    const formArrayIndex = getFormArrayRowIndex(grid, targetRow);
+    return formArrayIndex >= 0 ? this.#getRowFormGroup(formArrayIndex) : undefined;
   }
 
   /**
@@ -504,15 +588,16 @@ export class GridFormArray implements OnInit, OnDestroy {
    */
   #clearFormContext(grid: GridElement): void {
     delete (grid as unknown as Record<symbol, FormArrayContext>)[FORM_ARRAY_CONTEXT];
+    formArraySourceRows.delete(grid);
   }
 
   /**
    * Handles cell-commit events by updating the FormControl in the FormGroup.
    */
-  #handleCellCommit(detail: { rowIndex: number; field: string; value: unknown; rowId: string }): void {
+  #handleCellCommit(detail: { rowIndex: number; row?: unknown; field: string; value: unknown; rowId: string }): void {
     const { rowIndex, field, value, rowId } = detail;
 
-    const rowFormGroup = this.#getRowFormGroup(rowIndex);
+    const rowFormGroup = this.#getRowFormGroupForGridRow(rowIndex, detail.row);
     if (rowFormGroup) {
       const control = rowFormGroup.get(field);
       if (control) {
@@ -531,9 +616,8 @@ export class GridFormArray implements OnInit, OnDestroy {
   /**
    * Handles row-commit events - prevents commit if FormGroup has invalid controls.
    */
-  #handleRowCommit(event: Event, detail: { rowIndex: number }): void {
-    const { rowIndex } = detail;
-    const rowFormGroup = this.#getRowFormGroup(rowIndex);
+  #handleRowCommit(event: Event, detail: { rowIndex: number; row?: unknown }): void {
+    const rowFormGroup = this.#getRowFormGroupForGridRow(detail.rowIndex, detail.row);
 
     if (rowFormGroup && rowFormGroup.invalid) {
       // Prevent row commit if the FormGroup is invalid
@@ -547,7 +631,7 @@ export class GridFormArray implements OnInit, OnDestroy {
    */
   #handleCellCancel(detail: { rowIndex: number; field: string; previousValue: unknown }): void {
     const { rowIndex, field, previousValue } = detail;
-    const rowFormGroup = this.#getRowFormGroup(rowIndex);
+    const rowFormGroup = this.#getRowFormGroupForGridRow(rowIndex);
 
     if (rowFormGroup) {
       const control = rowFormGroup.get(field);

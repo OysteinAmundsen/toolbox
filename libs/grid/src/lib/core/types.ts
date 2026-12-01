@@ -422,6 +422,8 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
   _bodyEl: HTMLElement;
   _rowPool: RowElementInternal[];
   _resizeController: ResizeController;
+  /** Request a column-phase header rebuild. @internal */
+  requestColumnsRender(): void;
   _sortState: { field: string; direction: 1 | -1 } | null;
   sort(field: string | null, direction?: 'asc' | 'desc'): void;
   /** Original unfiltered/unprocessed rows. @internal */
@@ -566,6 +568,7 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
   /** @internal */ _schedulerProcessColumns(): void;
   /** @internal */ _schedulerProcessRows(): void;
   /** @internal */ _schedulerRenderHeader(): void;
+  /** @internal */ _schedulerRequestHeader(): void;
   /** @internal */ _schedulerUpdateTemplate(): void;
   /** @internal Re-window the rendered columns without the COLUMNS pipeline (see `RenderScheduler.requestWindow`). */
   _schedulerRewindow(): void;

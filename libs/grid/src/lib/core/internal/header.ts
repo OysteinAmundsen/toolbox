@@ -78,6 +78,14 @@ function createSortIndicator(grid: InternalGrid, col: ColumnInternal): HTMLEleme
   return icon;
 }
 
+function currentColumnIndex(grid: InternalGrid, col: ColumnInternal): number {
+  const visibleColumns = grid._visibleColumns;
+  const index = visibleColumns.indexOf(col);
+  if (index >= 0) return index;
+  if (grid._columns.includes(col)) return -1;
+  return visibleColumns.findIndex((candidate) => candidate.field === col.field);
+}
+
 /**
  * Create a resize handle element.
  *
@@ -89,7 +97,7 @@ function createSortIndicator(grid: InternalGrid, col: ColumnInternal): HTMLEleme
  * hidden with `aria-hidden`. `tabindex="-1"` keeps it out of the tab order —
  * one extra tab stop per column would swamp keyboard header navigation.
  */
-function createResizeHandle(grid: InternalGrid, col: ColumnInternal, colIndex: number, cell: HTMLElement): HTMLElement {
+function createResizeHandle(grid: InternalGrid, col: ColumnInternal, cell: HTMLElement): HTMLElement {
   const handle = document.createElement('div');
   handle.className = 'resize-handle';
   handle.setAttribute('role', 'button');
@@ -103,12 +111,18 @@ function createResizeHandle(grid: InternalGrid, col: ColumnInternal, colIndex: n
     e.preventDefault();
     // Capture on the handle itself so the drag keeps tracking once the pointer
     // leaves the header cell, or the header is re-rendered mid-drag.
-    grid._resizeController.start(e, colIndex, cell, handle);
+    const currentIndex = currentColumnIndex(grid, col);
+    if (currentIndex >= 0) {
+      grid._resizeController.start(e, currentIndex, cell, handle);
+    }
   });
   handle.addEventListener('dblclick', (e: MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
-    grid._resizeController.resetColumn(colIndex);
+    const currentIndex = currentColumnIndex(grid, col);
+    if (currentIndex >= 0) {
+      grid._resizeController.resetColumn(currentIndex);
+    }
   });
   return handle;
 }
@@ -151,6 +165,45 @@ function appendRendererOutput(cell: HTMLElement, output: Node | string | void | 
 // #endregion
 
 // #region Render Header
+function getDeepActiveElement(): Element | null {
+  let active = document.activeElement;
+  while (active instanceof HTMLElement && active.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+  return active;
+}
+
+function getComposedHosts(activeElement: Element): Element[] {
+  const hosts: Element[] = [];
+  let host: Element = activeElement;
+  let root = host.getRootNode();
+  while (root instanceof ShadowRoot) {
+    host = root.host;
+    hosts.push(host);
+    root = host.getRootNode();
+  }
+  return hosts;
+}
+
+function getAllDescendants(root: ParentNode): HTMLElement[] {
+  const descendants: HTMLElement[] = [];
+  for (const element of Array.from(root.querySelectorAll<HTMLElement>('*'))) {
+    descendants.push(element);
+    if (element.shadowRoot) {
+      descendants.push(...getAllDescendants(element.shadowRoot));
+    }
+  }
+  return descendants;
+}
+
+function findHeaderTagDescendants(cell: HTMLElement, tag: string): HTMLElement[] {
+  return getAllDescendants(cell).filter(
+    (candidate) => candidate.matches(tag),
+  ).filter(
+    (candidate) => !candidate.matches('.resize-handle,.tbw-filter-btn,[part~="sort-indicator"]'),
+  );
+}
+
 /**
  * Rebuild the header row DOM based on current column configuration, attaching
  * sorting and resize affordances where enabled.
@@ -168,6 +221,34 @@ export function renderHeader(grid: GridHost): void {
 
   // Guard: DOM may not be built yet
   if (!headerRow) {
+    return;
+  }
+
+  const activeElement = getDeepActiveElement();
+  const activeHeaderCell =
+    activeElement instanceof HTMLElement
+      ? Array.from(headerRow.querySelectorAll<HTMLElement>('.cell')).find((cell) => {
+          if (cell.contains(activeElement)) return true;
+          return getComposedHosts(activeElement).some((host) => cell.contains(host));
+        }) ?? null
+      : null;
+  const activeField =
+    activeHeaderCell && headerRow.contains(activeHeaderCell) ? activeHeaderCell.getAttribute('data-field') : null;
+  const activeColIndex =
+    activeHeaderCell && headerRow.contains(activeHeaderCell) ? activeHeaderCell.getAttribute('data-col') : null;
+  const activeDescendant =
+    activeHeaderCell && activeElement instanceof HTMLElement && activeElement !== activeHeaderCell
+      ? activeElement.matches('.resize-handle,[part~="sort-indicator"]')
+        ? null
+        : activeElement
+      : null;
+  const activeDescendantTag = activeDescendant?.tagName.toLowerCase() || null;
+  const activeDescendantIndex =
+    activeDescendant && activeDescendantTag
+      ? findHeaderTagDescendants(activeHeaderCell!, activeDescendantTag).indexOf(activeDescendant)
+      : -1;
+
+  if (grid._resizeController?.isResizing) {
     return;
   }
 
@@ -259,7 +340,7 @@ export function renderHeader(grid: GridHost): void {
     }
     if (isColumnResizable(grid, col)) {
       cell.classList.add('resizable');
-      cell.appendChild(createResizeHandle(grid, col, i, cell));
+      cell.appendChild(createResizeHandle(grid, col, cell));
     }
 
     headerRow.appendChild(cell);
@@ -275,6 +356,30 @@ export function renderHeader(grid: GridHost): void {
   } else {
     headerRow.removeAttribute('role');
     headerRow.removeAttribute('aria-rowindex');
+  }
+
+  if (activeField != null) {
+    const cells = Array.from(headerRow.querySelectorAll<HTMLElement>('.cell'));
+    const cell =
+      (activeColIndex != null
+        ? cells.find(
+            (candidate) =>
+              candidate.getAttribute('data-col') === activeColIndex &&
+              candidate.getAttribute('data-field') === activeField,
+          )
+        : null) ??
+      cells.find((candidate) => candidate.getAttribute('data-field') === activeField);
+    if (cell) {
+      let replacement: HTMLElement | null = null;
+      if (!replacement && activeDescendantTag && activeDescendantIndex >= 0) {
+        replacement = findHeaderTagDescendants(cell, activeDescendantTag)[activeDescendantIndex] ?? null;
+      }
+      if (replacement) {
+        replacement.focus({ preventScroll: true });
+      } else if (activeElement === activeHeaderCell) {
+        cell.focus({ preventScroll: true });
+      }
+    }
   }
 }
 // #endregion

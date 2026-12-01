@@ -2334,6 +2334,11 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     renderHeader(this);
   }
 
+  /** @internal Request a HEADER render (header DOM and plugin afterRender, no row-model rebuild). */
+  _schedulerRequestHeader(): void {
+    this.#scheduler.requestPhase(RenderPhase.HEADER, 'resize-header-replay');
+  }
+
   /** @internal Update CSS grid template (COLUMNS phase). */
   _schedulerUpdateTemplate(): void {
     updateTemplate(this);

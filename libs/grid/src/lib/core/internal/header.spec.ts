@@ -44,6 +44,7 @@ function makeGrid(opts: Partial<any> = {}) {
       start: () => {
         /* empty */
       },
+      isResizing: false,
     },
     dispatchEvent: () => {
       /* empty */
@@ -63,6 +64,58 @@ describe('renderHeader', () => {
     const cells = g._headerRowEl.querySelectorAll('.cell');
     expect(cells.length).toBe(2);
   });
+
+  it('does not rebuild the header during a resize drag', () => {
+    const g = makeGrid();
+    renderHeader(g);
+    const originalCell = g._headerRowEl.querySelector('.cell');
+    g._resizeController.isResizing = true;
+
+    renderHeader(g);
+
+    expect(g._headerRowEl.querySelector('.cell')).toBe(originalCell);
+  });
+
+  it('restores focus to the same header field after rebuilding', () => {
+    const g = makeGrid();
+    document.body.appendChild(g._headerRowEl.parentElement);
+    renderHeader(g);
+    const nameCell = g._headerRowEl.querySelector('[data-field="name"]') as HTMLElement;
+    nameCell.focus();
+    expect(document.activeElement).toBe(nameCell);
+
+    renderHeader(g);
+
+    expect(document.activeElement).toBe(g._headerRowEl.querySelector('[data-field="name"]'));
+    g._headerRowEl.parentElement.remove();
+  });
+
+  it('restores focus to an interactive child of a custom header', () => {
+    const g = makeGrid({
+      columns: [
+        {
+          field: 'name',
+          sortable: false,
+          headerRenderer: () => {
+            const button = document.createElement('button');
+            button.textContent = 'Open';
+            return button;
+          },
+        },
+      ],
+    });
+    document.body.appendChild(g._headerRowEl.parentElement);
+    renderHeader(g);
+    const button = g._headerRowEl.querySelector('button') as HTMLButtonElement;
+    button.focus();
+    expect(document.activeElement).toBe(button);
+
+    renderHeader(g);
+
+    expect(document.activeElement).toBe(g._headerRowEl.querySelector('button'));
+    g._headerRowEl.parentElement.remove();
+  });
+
 
   it('sets columnheader role on each cell', () => {
     const g = makeGrid();
@@ -304,6 +357,44 @@ describe('renderHeader', () => {
       renderHeader(g);
       const handle = g._headerRowEl.querySelector('.resize-handle');
       expect(handle).toBeTruthy();
+    });
+
+    it('does not retarget a stale handle when its same-field column is hidden', () => {
+      const original = { field: 'shared', resizable: true, hidden: false };
+      const duplicate = { field: 'shared', resizable: true };
+      const g = makeGrid({ columns: [original, duplicate] });
+      const start = vi.fn();
+      const resetColumn = vi.fn();
+      g._resizeController.start = start;
+      g._resizeController.resetColumn = resetColumn;
+      renderHeader(g);
+      const handle = g._headerRowEl.querySelector('.resize-handle')!;
+
+      original.hidden = true;
+      handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+      handle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+
+      expect(start).not.toHaveBeenCalled();
+      expect(resetColumn).not.toHaveBeenCalled();
+    });
+
+    it('uses field fallback for a stale handle after its column object is replaced', () => {
+      const original = { field: 'shared', resizable: true };
+      const replacement = { field: 'shared', resizable: true };
+      const g = makeGrid({ columns: [original] });
+      const start = vi.fn();
+      const resetColumn = vi.fn();
+      g._resizeController.start = start;
+      g._resizeController.resetColumn = resetColumn;
+      renderHeader(g);
+      const handle = g._headerRowEl.querySelector('.resize-handle')!;
+
+      g._columns[0] = replacement;
+      handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+      handle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+
+      expect(start).toHaveBeenCalledWith(expect.any(PointerEvent), 0, expect.any(HTMLElement), handle);
+      expect(resetColumn).toHaveBeenCalledWith(0);
     });
 
     // The handle is an interactive control, not decoration: tapping it opens the

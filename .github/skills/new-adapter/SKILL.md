@@ -168,7 +168,7 @@ libs/grid-{framework}/
         ├── GridToolPanel.{ext}          # Tool panel component
         ├── GridToolButtons.{ext}        # Tool buttons component
         ├── GridResponsiveCard.{ext}     # Responsive card component
-        └── composables.ts               # useGrid(), useGridEvent() (or hooks/stores)
+        └── use-grid.ts                  # useGrid() (or hooks/stores)
 ```
 
 ### project.json
@@ -388,7 +388,9 @@ The main wrapper component should:
 Implement at minimum:
 
 - **`useGrid()`** — Returns the grid element ref for programmatic API access
-- **`useGridEvent(eventName, handler)`** — Type-safe event subscription with automatic cleanup on component destroy
+- **Per-feature accessors** (`useGridSelection()`, etc.) — one per feature subpath, mirroring the existing adapters
+
+Events are **not** a hook: expose them as wrapper-component event props/outputs (see above). A separate `useGridEvent()` hook was removed in v2.
 
 ## Step 3: Scaffold the Demo App
 
@@ -645,7 +647,7 @@ dist/libs/grid-{framework}/
 - [ ] `libs/grid-{framework}/` created with all config files
 - [ ] `FrameworkAdapter` implemented (`canHandle`, `createRenderer`, `createEditor`, `releaseCell`, `unmount`)
 - [ ] Wrapper component created with props, events, and child component support
-- [ ] `useGrid()` and `useGridEvent()` composables/hooks implemented
+- [ ] `useGrid()` and per-feature accessor composables/hooks implemented
 - [ ] Feature registry + all 26 feature modules created
 - [ ] `GridColumn`, `GridDetailPanel`, `GridToolPanel`, `GridToolButtons`, `GridResponsiveCard` components created
 - [ ] Type-level defaults support (type registry) implemented

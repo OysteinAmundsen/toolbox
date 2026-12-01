@@ -114,7 +114,7 @@ export class GridComponent { ... }
 
 **Components:** `DataGrid`, `GridColumn`, `GridDetailPanel`, `GridToolPanel`, `GridToolButtons`
 
-**Hooks:** `useGrid` (programmatic access), `useGridEvent` (type-safe event subscription)
+**Hooks:** `useGrid` (programmatic access), `useGridOverlay` (overlay editors), per-feature hooks such as `useGridSelection` (from `@toolbox-web/grid-react/features/*`). Events are props on `<DataGrid>` (`onCellClick`, …).
 
 **Types:** `ReactGridConfig` (extends `GridConfig` with React renderers), `ReactColumnConfig`
 
@@ -146,14 +146,15 @@ function App() {
 - `src/lib/DataGrid.tsx` — Main `DataGrid` component
 - `src/lib/react-grid-adapter.ts` — Adapter that renders React elements
 - `src/lib/GridColumn.tsx` — Declarative column with render props
-- `src/lib/hooks/` — `useGrid`, `useGridEvent`
+- `src/lib/use-grid.ts`, `src/lib/use-grid-overlay.ts` — `useGrid`, `useGridOverlay`
+- `src/lib/event-props.ts` — `EventProps` + `EVENT_PROP_MAP` (event props)
 - `src/index.ts` — Public exports
 
 ### Pattern
 
 - Use **render props** or **React component types** in config
 - Extend `ReactGridConfig` / `ReactColumnConfig` for new renderable slots
-- Add hooks for new event subscriptions if needed
+- Add new events to `EventProps` / `EVENT_PROP_MAP` in `src/lib/event-props.ts`
 - Export from `src/index.ts`
 
 ### Testing
@@ -168,7 +169,7 @@ function App() {
 
 **Components:** `DataGrid`, `GridColumn`, `GridDetailPanel`, `GridToolPanel`, `GridToolButtons`
 
-**Composables:** `useGrid` (programmatic access), `useGridEvent` (event subscription)
+**Composables:** `useGrid` (programmatic access), `useGridOverlay` (overlay editors), per-feature composables such as `useGridSelection` (from `@toolbox-web/grid-vue/features/*`). Events are template handlers (`@cell-click`, …).
 
 **Types:** `VueGridConfig` (extends `GridConfig` with Vue slot renderers), `VueColumnConfig`
 
@@ -200,7 +201,7 @@ const config = {
 
 - `src/lib/DataGrid.vue` — Main `DataGrid` component
 - `src/lib/vue-grid-adapter.ts` — Adapter that renders Vue slots
-- `src/lib/composables.ts` — `useGrid`, `useGridEvent`
+- `src/lib/use-grid.ts`, `src/lib/use-grid-overlay.ts` — `useGrid`, `useGridOverlay`
 - `src/lib/registry files` — WeakMap-based registries for panels, cards, etc.
 - `src/index.ts` — Public exports
 

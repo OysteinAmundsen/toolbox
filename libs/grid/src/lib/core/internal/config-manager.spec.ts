@@ -446,6 +446,64 @@ describe('ConfigManager', () => {
       expect(idCol.__renderedWidth).toBe(150);
     });
 
+    it('should not serialize CSS track widths as pixels', () => {
+      configManager.setGridConfig({
+        columns: [
+          { field: 'percent', header: 'Percent', width: '30%' },
+          { field: 'fraction', header: 'Fraction', width: '2fr' },
+          { field: 'minmax', header: 'Minmax', width: 'minmax(120px, 1fr)' },
+          { field: 'pixels', header: 'Pixels', width: 150 },
+        ],
+      });
+      configManager.merge();
+
+      const state = configManager.collectState([]);
+
+      expect(state.columns.find((column) => column.field === 'percent')?.width).toBeUndefined();
+      expect(state.columns.find((column) => column.field === 'fraction')?.width).toBeUndefined();
+      expect(state.columns.find((column) => column.field === 'minmax')?.width).toBeUndefined();
+      expect(state.columns.find((column) => column.field === 'pixels')?.width).toBe(150);
+    });
+
+    it('should ignore non-finite widths when applying column state', () => {
+      const invalidWidths = [Number.NaN, Number.POSITIVE_INFINITY, null];
+
+      for (const width of invalidWidths) {
+        configManager.applyState(
+          {
+            columns: [{ field: 'id', order: 0, visible: true, width: width as number }],
+          },
+          [],
+        );
+
+        const idCol = configManager.columns.find((column) => column.field === 'id');
+        expect(idCol?.width).toBe(100);
+        expect((idCol as ColumnInternal<unknown> | undefined)?.__renderedWidth).toBeUndefined();
+      }
+    });
+
+    it('should not serialize non-finite rendered widths', () => {
+      configManager.setGridConfig({
+        columns: [
+          { field: 'nan', header: 'NaN', width: 100 },
+          { field: 'infinity', header: 'Infinity', width: 100 },
+        ],
+      });
+      configManager.merge();
+
+      const nanColumn = configManager.columns.find((column) => column.field === 'nan') as ColumnInternal<unknown>;
+      const infinityColumn = configManager.columns.find(
+        (column) => column.field === 'infinity',
+      ) as ColumnInternal<unknown>;
+      nanColumn.__renderedWidth = Number.NaN;
+      infinityColumn.__renderedWidth = Number.POSITIVE_INFINITY;
+
+      const state = configManager.collectState([]);
+
+      expect(state.columns.find((column) => column.field === 'nan')?.width).toBeUndefined();
+      expect(state.columns.find((column) => column.field === 'infinity')?.width).toBeUndefined();
+    });
+
     it('should reset state to original', () => {
       const plugins: BaseGridPlugin[] = [];
 

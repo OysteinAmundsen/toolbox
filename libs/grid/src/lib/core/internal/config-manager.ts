@@ -549,10 +549,12 @@ export class ConfigManager<T = unknown> {
 
         // Include width if set
         const internalCol = col as ColumnInternal<T>;
-        if (internalCol.__renderedWidth !== undefined) {
-          state.width = internalCol.__renderedWidth;
-        } else if (col.width !== undefined) {
-          state.width = typeof col.width === 'string' ? parseFloat(col.width) : col.width;
+        if (typeof internalCol.__renderedWidth === 'number') {
+          if (Number.isFinite(internalCol.__renderedWidth)) {
+            state.width = internalCol.__renderedWidth;
+          }
+        } else if (typeof col.width === 'number' && Number.isFinite(col.width)) {
+          state.width = col.width;
         }
 
         // Include sort state
@@ -635,7 +637,7 @@ export class ConfigManager<T = unknown> {
 
       const updated: ColumnInternal<T> = { ...col };
 
-      if (s.width !== undefined) {
+      if (typeof s.width === 'number' && Number.isFinite(s.width)) {
         updated.width = s.width;
         updated.__renderedWidth = s.width;
       }

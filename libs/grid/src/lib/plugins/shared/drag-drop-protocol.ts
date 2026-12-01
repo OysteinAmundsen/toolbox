@@ -45,6 +45,13 @@ export function clearCurrentDragSession(): void {
   currentSession = null;
 }
 
+/** @internal */
+export function takeCurrentDragSession<T = unknown>(): { sessionId: string; payload: RowDragPayload<T> } | null {
+  const session = getCurrentDragSession<T>();
+  clearCurrentDragSession();
+  return session;
+}
+
 // ---------------------------------------------------------------------------
 // MIME types
 // ---------------------------------------------------------------------------
@@ -225,6 +232,7 @@ export function createAutoScroller(
   viewport: HTMLElement,
   options: AutoScrollOptions = {},
   onScrollChange?: (active: boolean) => void,
+  scrollTarget: HTMLElement = viewport,
 ): AutoScroller {
   const edgeSize = options.edgeSize ?? 60;
   const baseSpeed = options.speed ?? 8;
@@ -264,11 +272,11 @@ export function createAutoScroller(
       return;
     }
 
-    const before = viewport.scrollTop;
-    viewport.scrollTop = before + delta;
+    const before = scrollTarget.scrollTop;
+    scrollTarget.scrollTop = before + delta;
 
     // Stop if we hit a boundary (no movement happened)
-    if (viewport.scrollTop === before) {
+    if (scrollTarget.scrollTop === before) {
       setActive(false);
       return;
     }

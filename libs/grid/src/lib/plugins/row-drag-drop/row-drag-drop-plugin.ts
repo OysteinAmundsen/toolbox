@@ -60,6 +60,7 @@ import {
   hasAnyRowDragMime,
   mimeForZone,
   setCurrentDragSession,
+  takeCurrentDragSession,
 } from '../shared/drag-drop-protocol';
 import type { RowMovePosition, RowMoveResolution, RowMoveStep } from '../shared/row-move';
 import {
@@ -378,6 +379,7 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
     // Virtualization recycles row DOM elements during scroll; re-apply the
     // `draggable` attribute so newly-shown rows still accept HTML5 drag.
     this.applyRowDraggable();
+    this.dropRowIndex = this.dropTarget = this.dropCheck = null;
   }
 
   /**
@@ -868,7 +870,14 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
 
     // Auto-scroll the target viewport
     if (this.config.autoScroll !== false) {
-      this.ensureAutoScroller();
+      if (!this.autoScroller) {
+        const viewport = this.gridElement.querySelector<HTMLElement>('.rows-viewport');
+        if (viewport) {
+          const scrollTarget = this.internalGrid._virtualization?.container ?? viewport;
+          const opts = typeof this.config.autoScroll === 'object' ? this.config.autoScroll : undefined;
+          this.autoScroller = createAutoScroller(viewport, opts, (active) => this.gridElement.classList.toggle('tbw-grid--auto-scrolling', active), scrollTarget);
+        }
+      }
       this.autoScroller?.onPointerMove(de.clientY);
     }
   }
@@ -895,17 +904,15 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
     this.clearDropTargetClasses();
 
     const dt = de.dataTransfer;
-    if (!dt) return;
-
     // Resolve payload — prefer same-window session, fall back to dataTransfer JSON
-    const session = getCurrentDragSession<T>();
+    const session = takeCurrentDragSession<T>();
     let payload: RowDragPayload<T> | null = session?.payload ?? null;
     let liveRows: T[] | null = null;
 
     if (payload) {
       const lookup = lookupDragSession<T>(payload.sessionId);
       if (lookup) liveRows = lookup;
-    } else {
+    } else if (dt) {
       const raw = dt.getData(TBW_ROW_DRAG_MIME);
       payload = decodePayload<T>(raw);
       if (payload) {
@@ -913,6 +920,7 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
         if (lookup) liveRows = lookup;
       }
     }
+    if (payload) clearDragSession(payload.sessionId);
     // A dragged row left the display mid-drag (`trackRows` emptied the indices): nothing to drop.
     if (!payload || (payload.rows.length > 0 && payload.rowIndices.length === 0)) return;
 
@@ -920,7 +928,7 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
     const rowEl = (de.target as HTMLElement).closest('.data-grid-row') as HTMLElement | null;
     const rows = this.internalGrid._rows ?? [];
     const pos = computeDropPosition(rowEl, de.clientY, (el) => this.getRowIndex(el), rows.length);
-    let targetIndex = this.dropRowIndex ?? pos.insertIndex;
+    let targetIndex = pos.insertIndex;
 
     const isIntra = payload.sourceGridId === this.gridId;
     const dropZone = this.config.dropZone ?? '';
@@ -930,8 +938,7 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
       // half decide the move: "after the last child of A" and "before B" share
       // an insert index but mean different parents in a tree.
       const fromIndex = payload.rowIndices[0];
-      const over = this.dropTarget ??
-        (pos.overIndex !== null ? { index: pos.overIndex, before: pos.isBefore } : null) ?? {
+      const over = (pos.overIndex !== null ? { index: pos.overIndex, before: pos.isBefore } : null) ?? {
           // Below the last row: the end of the list (a tree's top level), not after its last descendant.
           index: END_OF_ROWS,
           before: false,
@@ -1274,16 +1281,6 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
       }
     }
     return { rows: [originRow], indices: [originIndex] };
-  }
-
-  private ensureAutoScroller(): void {
-    if (this.autoScroller) return;
-    const viewport = this.gridElement.querySelector<HTMLElement>('.rows-viewport');
-    if (!viewport) return;
-    const opts = typeof this.config.autoScroll === 'object' ? this.config.autoScroll : undefined;
-    this.autoScroller = createAutoScroller(viewport, opts, (active) => {
-      this.gridElement.classList.toggle('tbw-grid--auto-scrolling', active);
-    });
   }
 
   private applyDropPositionClasses(rowEl: HTMLElement | null, isBefore: boolean): void {

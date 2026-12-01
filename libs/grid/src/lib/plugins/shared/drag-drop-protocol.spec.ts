@@ -243,6 +243,19 @@ describe('drag-drop-protocol — auto-scroller', () => {
     expect(viewport.scrollTop).toBeGreaterThan(100);
   });
 
+  it('writes scrollTop to a separate scroll target while using the viewport for edge geometry', () => {
+    const scrollTarget = document.createElement('div');
+    Object.defineProperty(scrollTarget, 'scrollTop', { value: 100, writable: true });
+    const onChange = vi.fn();
+    const scroller = createAutoScroller(viewport, { edgeSize: 50, speed: 5, maxSpeed: 10 }, onChange, scrollTarget);
+
+    scroller.onPointerMove(180);
+    rafCb?.(performance.now());
+
+    expect(scrollTarget.scrollTop).toBeGreaterThan(100);
+    expect(onChange).toHaveBeenCalledWith(true);
+  });
+
   it('does nothing when pointer is in the middle', () => {
     const scroller = createAutoScroller(viewport, { edgeSize: 50, speed: 5, maxSpeed: 10 });
     scroller.onPointerMove(100); // middle of 0..200

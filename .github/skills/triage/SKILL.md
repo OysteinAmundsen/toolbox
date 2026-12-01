@@ -9,6 +9,10 @@ disable-model-invocation: true
 Invoke `/triage` to reassess the entire open backlog. Priority expresses **what to work on next in the
 current backlog**, not a permanent severity classification. Reconsider existing labels on every run.
 
+**Helper script:** [`scripts/triage.ts`](scripts/triage.ts) implements the mechanical parts of steps 1
+and 4 (fetch, drift check, guarded apply). It writes to `tmp/triage/` (gitignored) and needs only an
+authenticated `gh`. The judgement in steps 2 and 3 stays with you.
+
 ## 1. Gather the backlog
 
 Confirm the target repository with `gh repo view --json nameWithOwner` and authenticate with
@@ -27,6 +31,16 @@ needed for batching; do not truncate to a fixed issue count. If retrieval fails 
 stop without changing labels. Read every issue's title, body, and labels; inspect comments or linked
 issues when needed to resolve impact, evidence, status, or dependencies. Do not treat `/next`'s picker
 as the complete backlog: it has a fixed limit and excludes issues from selection.
+
+```bash
+bun .github/skills/triage/scripts/triage.ts fetch   # add --full to keep every body section
+```
+
+This checks the three labels, then fetches every page and excludes PRs. It writes `snapshot.json` and
+prints one line per issue with a priority tally. It also writes the bodies to `bodies-NN.md` chunks
+(≤18 kB each, so `view` never truncates); read every chunk. Condensed mode drops code blocks, footers and
+proposal/API/alternatives/verification sections, which is enough to judge impact. Re-read with `--full`
+or `gh issue view` when the evidence is in a dropped section.
 
 ## 2. Evaluate and compare
 
@@ -61,8 +75,9 @@ and flag uncertainty in the report.
 
 Present the full proposed change list, including each issue's old and new priority and a concise
 reason; include initial and proposed tier counts, unchanged count, and uncertain assessments. Do not
-expose sensitive security details in the report. Ask for explicit approval to update **those issue
-labels** before any GitHub mutation. If approval is declined or not provided, stop with the proposal;
+expose sensitive security details in the report. Write the changes to `tmp/triage/plan.json` as
+`[{ "number": 827, "to": "P1", "reason": "…" }]` (changed issues only; no-op entries are rejected).
+Ask for explicit approval to update **those issue labels** before any GitHub mutation. If approval is declined or not provided, stop with the proposal;
 invoking `/triage` alone does not authorize remote writes.
 
 ## 4. Apply and verify
@@ -77,6 +92,16 @@ from the checked snapshot, stop and report the conflict rather than overwriting 
 Use `gh issue edit <number> --add-label P2 --remove-label P1` with the actual desired and obsolete
 labels; omit flags that are not needed and remove every conflicting canonical or legacy priority
 label. Never remove unrelated labels. Verify the resulting labels after each edit.
+
+```bash
+bun .github/skills/triage/scripts/triage.ts drift                # exit 1 = reassess + re-approve
+bun .github/skills/triage/scripts/triage.ts apply --dry-run      # optional: preview gh commands
+bun .github/skills/triage/scripts/triage.ts apply                # exit 2 = conflict, 3 = edit/verify failed
+```
+
+`apply` performs the per-issue re-read, conflict stop, edit and label verification described above.
+It prints the verified issues before any stop. A run of 36 edits takes a few minutes, so start it in
+the background.
 
 If an edit or verification fails, stop and report the issue, error, and which changes were already
 verified; do not claim success or blindly retry. On success, report counts, the changes and reasons,

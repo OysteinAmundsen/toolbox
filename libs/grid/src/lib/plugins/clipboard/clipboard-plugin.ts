@@ -131,6 +131,7 @@ export class ClipboardPlugin extends BaseGridPlugin<ClipboardConfig> {
   /** @internal */
   static override readonly dependencies: PluginDependency[] = [
     { name: 'selection', required: false, reason: 'Enables copy/paste of selected cells instead of entire grid' },
+    { name: 'serverSide', required: false, reason: 'Avoids local growth when a server data source owns row data' },
   ];
 
   /** @internal */

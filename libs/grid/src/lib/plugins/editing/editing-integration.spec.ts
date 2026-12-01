@@ -3768,12 +3768,8 @@ describe('EditingPlugin', () => {
         input.dispatchEvent(new Event('blur', { bubbles: true }));
         await nextFrame();
 
-        // No cell-commit since nullable is not set and we just left it empty
-        // The editor commits '' which differs from null, so cell-commit fires
-        // but the value should not be null
-        // Actually with nullable undefined, the text editor commits '' for non-null clearing
-        // and when original was null and input is empty, it commits '' too now
-        expect(committed).toBe(true);
+        // An untouched null value remains null for the default non-nullable text editor.
+        expect(committed).toBe(false);
       });
     });
 

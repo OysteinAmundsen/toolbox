@@ -9,6 +9,7 @@
 
 import { DEFAULT_A11Y_MESSAGES } from '../defaults';
 import type { A11yMessages, GridConfig } from '../types';
+import { isOwnTarget } from './utils';
 
 // #region Types
 
@@ -211,13 +212,29 @@ export function updateAriaLabels<T>(
 // #region Live Announcements
 
 /**
+ * Resolve the grid's own live region. Matched on `[aria-live]` because
+ * `.tbw-sr-only` is also a visually-hidden utility class (the selection
+ * plugin's "Select all rows" label precedes the region in the header, #745),
+ * and filtered by ownership because a nested child grid renders inside `.rows`,
+ * so its region also precedes ours in document order.
+ */
+function findLiveRegion(gridEl: HTMLElement): Element | null {
+  const candidates = gridEl.querySelectorAll?.('.tbw-sr-only[aria-live]');
+  if (!candidates) return null;
+  for (const el of candidates) {
+    if (isOwnTarget(gridEl, el)) return el;
+  }
+  return null;
+}
+
+/**
  * Announce a message to screen readers via the grid's aria-live region.
  * Clears then sets text to ensure repeated messages are re-announced.
  *
  * Respects `effectiveConfig.a11y.announcements` — if set to `false`,
  * the announcement is silently skipped.
  *
- * @param gridEl - The grid host element (or any ancestor containing `.tbw-sr-only`)
+ * @param gridEl - The grid host element (owner of the `.tbw-sr-only[aria-live]` region)
  * @param message - The message to announce
  */
 export function announce(gridEl: HTMLElement, message: string): void {
@@ -230,7 +247,7 @@ export function announce(gridEl: HTMLElement, message: string): void {
       : undefined;
   if (config?.a11y?.announcements === false) return;
 
-  const el = gridEl.querySelector?.('.tbw-sr-only');
+  const el = findLiveRegion(gridEl);
   if (!el) return;
   // Clear first so identical consecutive messages are still announced
   el.textContent = '';

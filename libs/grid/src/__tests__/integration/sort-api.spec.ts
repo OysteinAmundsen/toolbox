@@ -515,7 +515,7 @@ describe('grid.sort() API', () => {
     grid.sort(null);
     await nextFrame(2);
 
-    expect(grid.querySelector('.tbw-sr-only')?.textContent).toBe('Sort cleared');
+    expect(grid.querySelector('.tbw-sr-only[aria-live]')?.textContent).toBe('Sort cleared');
   });
 
   it('sort(null) rebuilds the row model through row-structure plugins', async () => {

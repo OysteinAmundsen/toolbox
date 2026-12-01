@@ -42,7 +42,7 @@ describe('emptyRenderer integration (#321)', () => {
     // through the grid's `.tbw-sr-only` live region instead.
     expect(overlay?.getAttribute('role')).toBe('presentation');
     await nextFrame(2);
-    expect(grid.querySelector('.tbw-sr-only')?.textContent).toBe(DEFAULT_EMPTY_MESSAGE);
+    expect(grid.querySelector('.tbw-sr-only[aria-live]')?.textContent).toBe(DEFAULT_EMPTY_MESSAGE);
   });
 
   it('hides the overlay once rows are populated', async () => {

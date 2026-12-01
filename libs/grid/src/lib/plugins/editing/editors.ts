@@ -138,7 +138,7 @@ function createDateEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HTML
         }
         return;
       }
-      ctx.commit(readDateValue(input, column, readCellField(ctx.row, ctx.field) ?? ctx.value));
+      ctx.commit(readDateValue(input, column, resolveLiveEditorValue(ctx) ?? ctx.value));
     };
 
     input.addEventListener('change', commit);

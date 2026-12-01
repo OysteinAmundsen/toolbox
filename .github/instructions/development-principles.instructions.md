@@ -22,7 +22,7 @@ When the constraints below conflict, resolve them in this order. A higher-priori
 
 - **Perceived vs. measured performance** — perceived wins. A user-visible artefact (blank rows during scroll, flicker, late paint, momentum that stutters or feels different per device) reads as "slow" even when a native/compositor path measures faster. Never adopt a faster-measuring approach that can expose one.
 - **Performance vs. maintainability** — prefer maintainability **unless** the code is on a documented hot path (scroll, cell render, virtualization, render scheduler tick) **or** the perf gap is measurable and material in a benchmark.
-- **Bundle size vs. maintainability** — if a change pushes `index.js` over the 45 kB gzipped soft warning, prefer the smaller implementation; if it would breach 51 kB gzipped, the smaller implementation is mandatory.
+- **Bundle size vs. maintainability** — if a change pushes `index.js` over the 45 kB gzipped soft warning, prefer the smaller implementation; if it would breach the 50 kB gzipped hard limit, the smaller implementation is mandatory.
 - **Bundle size vs. performance** — ship the perf optimisation only if it fits the budget. If it doesn't, find a smaller form (lazy-load, plugin entry point, simpler algorithm).
 - **Speed of delivery vs. anything above** — never. "It was faster to write" is not a valid justification.
 
@@ -50,7 +50,7 @@ Avoid shortcuts and quick hacks. Prefer correct, maintainable solutions even whe
 
 ## Bundle Size
 
-- **Core budget**: `index.js` must stay ≤170 kB raw and ≤51 kB gzipped (build fails); a warning fires at 45 kB gzipped — treat that as the design target, not the limit
+- **Core budget**: `index.js` must stay ≤170 kB raw and ≤50 kB gzipped (build fails); a warning fires at 45 kB gzipped — treat that as the design target, not the limit
 - **Plugin budget**: Each plugin ≤50 kB
 - **Adapter budgets**: `grid-react/index.js` ≤50 kB, `grid-vue/index.js` ≤50 kB
 - **Enforced automatically**: Vite `bundleBudget` plugin fails the build on violations (see `tools/vite-bundle-budget.ts`)

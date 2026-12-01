@@ -589,9 +589,9 @@ export default defineConfig(({ command }) => ({
           bundleBudget({
             outDir,
             budgets: [
-              // Core: warn at 45 kB gzip, hard fail at 52 kB gzip / 170 kB raw (temporary for #910).
+              // Core: warn at 45 kB gzip, hard fail at 50 kB gzip / 170 kB raw.
               // Keep core lean — push features to plugins unless they cost performance.
-              { path: 'index.js', maxSize: 170 * 1024, maxGzip: 52 * 1024, warnGzip: 45 * 1024 },
+              { path: 'index.js', maxSize: 170 * 1024, maxGzip: 50 * 1024, warnGzip: 45 * 1024 },
               // Plugins: 55 kB raw ceiling. Editing is the outlier — it owns editors,
               // dirty tracking, validation, cell/row/grid modes, undo integration,
               // cascade, and focus management, and legitimately needs the headroom.

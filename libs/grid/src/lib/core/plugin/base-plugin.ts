@@ -913,7 +913,9 @@ export abstract class BaseGridPlugin<TConfig = unknown> implements GridPlugin {
    * Uses ROWS phase - does NOT trigger processColumns hooks.
    */
   protected requestRender(): void {
-    this.grid?.requestRender?.();
+    const requestRowModelRender = this.grid?._requestRowModelRender;
+    if (requestRowModelRender) requestRowModelRender.call(this.grid);
+    else this.grid?.requestRender?.();
   }
 
   /**

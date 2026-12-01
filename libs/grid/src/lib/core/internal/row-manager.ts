@@ -74,6 +74,15 @@ function removeRowsByIdentity<T>(rows: T[], removals: readonly T[]): T[] {
   return pendingRemovals.size === initialSize ? rows : remainingRows;
 }
 
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+function writeFieldAndInvalidate<T>(row: T, field: string, value: unknown): void {
+  writeCellField(row, field, value);
+  invalidateAccessorCache(row as object);
+}
+
 type TransactionRowEntry<T> = { row: T; index: number };
 
 type TransactionRowResolver<T> = (id: string) => TransactionRowEntry<T> | undefined;
@@ -84,7 +93,6 @@ type TransactionRowResolver<T> = (id: string) => TransactionRowEntry<T> | undefi
 
 export class RowManager<T = any> {
   readonly #grid: GridHost<T>;
-  #rowIdVersion = 0;
 
   constructor(grid: GridHost<T>) {
     this.#grid = grid;
@@ -121,6 +129,7 @@ export class RowManager<T = any> {
     commit = true,
   ): Array<{ field: string; oldValue: unknown; newValue: unknown }> {
     const grid = this.#grid;
+    const visibleRow = index < 0 ? undefined : grid._rows[index];
     const changedFields: Array<{ field: string; oldValue: unknown; newValue: unknown }> = [];
     let rowId: string | undefined = id;
 
@@ -128,15 +137,17 @@ export class RowManager<T = any> {
       // Guard against prototype-pollution keys before any read/query/write.
       if (field === '__proto__' || field === 'constructor' || field === 'prototype') continue;
 
-      const oldValue = readCellField(row, field);
-      if (oldValue === newValue) continue;
+      const sourceOldValue = readCellField(row, field);
+      const visibleOldValue = visibleRow ? readCellField(visibleRow, field) : sourceOldValue;
+      if (sourceOldValue === newValue && visibleOldValue === newValue) continue;
+      const oldValue = sourceOldValue === newValue ? visibleOldValue : sourceOldValue;
 
       grid.__sortEpoch = undefined;
       const responses = commit
         ? grid.query?.<boolean>('commitCellValue', {
             rowIndex: index,
-            rowId: id,
-            row,
+            rowId: rowId ?? id,
+            row: visibleRow ?? row,
             field,
             oldValue,
             newValue,
@@ -149,20 +160,19 @@ export class RowManager<T = any> {
       if (responses?.includes(false)) continue; // vetoed (validation/abortion)
 
       if (!responses?.includes(true)) {
+        grid.__rowDataRevision = (grid.__rowDataRevision ?? 0) + 1;
         // No data plugin handled it — apply in place (legacy behavior).
-        writeCellField(row, field, newValue);
         // Invalidate the WHOLE row's accessor cache, not just (row, field): a
         // `valueAccessor` can read ANY property (e.g. field `deal.comments`
         // reading `row.dealComment`), so the cache entry — keyed by
         // `column.field` — need not match the mutated property name.
-        invalidateAccessorCache(row as object);
+        writeFieldAndInvalidate(row, field, newValue);
+        if (visibleRow && visibleRow !== row) writeFieldAndInvalidate(visibleRow, field, newValue);
       }
-      // else: a data plugin already applied (and tracked) the value.
 
       const nextRowId = tryResolveRowId(row, grid.effectiveConfig?.getRowId);
       if (nextRowId !== rowId) {
         rowId = nextRowId;
-        this.#rowIdVersion++;
         grid._rebuildRowIdMap();
       }
 
@@ -216,8 +226,7 @@ export class RowManager<T = any> {
       }
 
       const { row, index } = entry;
-      const changedFields = this.#applyRowChanges(id, row, index, changes, source);
-      if (changedFields.length > 0) anyChanged = true;
+      if (this.#applyRowChanges(id, row, index, changes, source).length > 0) anyChanged = true;
     }
 
     // Schedule a single re-render for all changes.
@@ -226,10 +235,13 @@ export class RowManager<T = any> {
     // sort/filter from #rows, which moves rows inserted via insertRow()
     // to their sorted position — appearing as "ghost" duplicates.
     // Since data was already mutated in-place, fastPatchRow will pick up
-    // the new values from the row object directly.
+    // the new values from the row object directly. A pending async sort is the
+    // exception: it must be restarted from the updated source rows.
     if (anyChanged) {
       invalidateCellCache(grid);
-      grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION);
+      grid._requestSchedulerPhase(
+        grid.__asyncSortPending ? RenderPhase.ROWS : RenderPhase.VIRTUALIZATION,
+      );
       grid._emitDataChange();
     }
   }
@@ -238,6 +250,7 @@ export class RowManager<T = any> {
 
   async insertRow(index: number, row: T, animate = true): Promise<void> {
     const grid = this.#grid;
+    const asyncSortPending = grid.__asyncSortPending === true;
 
     // Clamp index to valid range
     const idx = Math.max(0, Math.min(index, grid._rows.length));
@@ -252,6 +265,7 @@ export class RowManager<T = any> {
 
     // Refresh caches and trigger immediate re-render
     this.#invalidateAndRerender();
+    if (asyncSortPending) grid._requestSchedulerPhase(RenderPhase.ROWS);
 
     // Notify plugins about the inserted row (e.g., editing dirty tracking)
     grid._pluginManager?.emitPluginEvent('row-inserted', { row, index: idx });
@@ -259,7 +273,7 @@ export class RowManager<T = any> {
     grid._emitDataChange();
 
     if (animate) {
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await nextFrame();
       await animateRow(grid, idx, 'insert');
     }
   }
@@ -268,30 +282,40 @@ export class RowManager<T = any> {
     const grid = this.#grid;
     const row = grid._rows[index];
     if (!row) return undefined;
+    const initialId = tryResolveRowId(row, grid.effectiveConfig?.getRowId);
+    const sourceRow = initialId === undefined ? row : (grid._getSourceRowEntry(initialId)?.row ?? row);
 
     if (animate) {
       await animateRow(grid, index, 'remove');
     }
+    const asyncSortPending = grid.__asyncSortPending === true;
 
-    // Find current position by reference (may have shifted during animation)
-    const currentIdx = grid._rows.indexOf(row);
-    if (currentIdx < 0) return row; // Already removed by something else
+    // The row-model pipeline may have replaced a copied display row while the animation ran.
+    const sourceIndex = grid.sourceRows.indexOf(sourceRow);
+    let currentIdx = grid._rows.indexOf(row);
+    if (currentIdx < 0) {
+      if (sourceIndex < 0) return row;
+      const currentId = tryResolveRowId(sourceRow, grid.effectiveConfig?.getRowId);
+      currentIdx =
+        currentId === undefined ? grid._rows.indexOf(sourceRow) : (grid._getRowEntry(currentId)?.index ?? -1);
+    }
 
-    // Remove from processed view
-    const newRows = [...grid._rows];
-    newRows.splice(currentIdx, 1);
-    grid._rows = newRows;
+    if (currentIdx >= 0) {
+      const newRows = [...grid._rows];
+      newRows.splice(currentIdx, 1);
+      grid._rows = newRows;
+    }
 
-    // Remove from source data
-    const srcIdx = grid.sourceRows.indexOf(row);
-    if (srcIdx >= 0) {
+    if (sourceIndex >= 0) {
       const newSource = [...grid.sourceRows];
-      newSource.splice(srcIdx, 1);
+      newSource.splice(sourceIndex, 1);
       grid.sourceRows = newSource;
     }
+    grid.__rowDataRevision = (grid.__rowDataRevision ?? 0) + 1;
 
     // Refresh caches and trigger immediate re-render
     this.#invalidateAndRerender();
+    if (asyncSortPending) grid._requestSchedulerPhase(RenderPhase.ROWS);
 
     grid._emitDataChange();
 
@@ -304,18 +328,20 @@ export class RowManager<T = any> {
   // --- Transaction API ---
 
   async applyTransaction(transaction: RowTransaction<T>, animate = true): Promise<TransactionResult<T>> {
+    const grid = this.#grid;
     const result: TransactionResult<T> = { added: [], updated: [], removed: [] };
     const rowResolver = this.#createTransactionRowResolver();
 
     // 1. Process removes first (before indices shift from inserts)
     const hasAnimatedRemoval = await this.#txRemove(transaction, result, animate, rowResolver);
+    const asyncSortPending = grid.__asyncSortPending === true;
     // 2. Process updates (in-place mutation, no structural change).
     //    Removed IDs are skipped so updates don't target removed rows.
     this.#txUpdate(transaction, result, rowResolver);
     // 3. Process adds (append to end)
     this.#txAdd(transaction, result);
     // 4. Single render pass for all mutations
-    this.#txRender(result);
+    this.#txRender(result, asyncSortPending);
     // 5-7. Animations + stale-attribute cleanup
     if (animate) await this.#txAnimate(result, hasAnimatedRemoval);
 
@@ -356,10 +382,18 @@ export class RowManager<T = any> {
     const sourceRows = grid.sourceRows;
     const presentRows = new Set(grid._rows);
     for (const row of sourceRows) presentRows.add(row);
-    const removedRows = removedEntries.filter(({ row }) => presentRows.has(row)).map(({ row }) => row);
+    const removedRows: T[] = [];
+    const removedIndexes = new Set<number>();
+    for (const { id, row } of removedEntries) {
+      if (!presentRows.has(row)) continue;
+      removedRows.push(row);
+      const currentId = tryResolveRowId(row, grid.effectiveConfig?.getRowId) ?? id;
+      const index = grid._getRowEntry(currentId)?.index;
+      if (index !== undefined) removedIndexes.add(index);
+    }
     if (removedRows.length === 0) return hasAnimatedRemoval;
 
-    const nextRows = removeRowsByIdentity(grid._rows, removedRows);
+    const nextRows = grid._rows.filter((_, index) => !removedIndexes.has(index));
     if (nextRows !== grid._rows) grid._rows = nextRows;
 
     const nextSourceRows = removeRowsByIdentity(sourceRows, removedRows);
@@ -404,55 +438,23 @@ export class RowManager<T = any> {
 
   #createTransactionRowResolver(): TransactionRowResolver<T> {
     const grid = this.#grid;
-    let sourceLookup: Map<string, TransactionRowEntry<T>> | undefined;
-    let sourceLookupRows: T[] | undefined;
-    let sourceLookupGetRowId = grid.effectiveConfig?.getRowId;
-    let lookupVersion = this.#rowIdVersion;
-
-    const getSourceLookup = (): Map<string, TransactionRowEntry<T>> => {
-      const sourceRows = grid.sourceRows;
-      const getRowId = grid.effectiveConfig?.getRowId;
-      if (!sourceLookup || sourceLookupRows !== sourceRows || sourceLookupGetRowId !== getRowId) {
-        sourceLookup = new Map();
-        sourceLookupRows = sourceRows;
-        sourceLookupGetRowId = getRowId;
-
-        for (let index = 0; index < sourceRows.length; index++) {
-          const row = sourceRows[index];
-          const sourceId = tryResolveRowId(row, getRowId);
-          if (sourceId !== undefined && !sourceLookup.has(sourceId)) {
-            sourceLookup.set(sourceId, { row, index: -1 });
-          }
-        }
-      }
-
-      return sourceLookup;
-    };
-
-    return (id) => {
-      if (lookupVersion !== this.#rowIdVersion) {
-        sourceLookupRows = undefined;
-        lookupVersion = this.#rowIdVersion;
-      }
-
-      const visible = grid._getRowEntry(id);
-      if (visible) return visible;
-
-      return getSourceLookup().get(id);
-    };
+    return (id) => grid._getSourceRowEntry(id);
   }
 
   /** Transaction phase 4 — one render pass covering every mutation in the batch. */
-  #txRender(result: TransactionResult<T>): void {
+  #txRender(result: TransactionResult<T>, asyncSortPending: boolean): void {
     const grid = this.#grid;
     const hasStructuralChange = result.added.length > 0 || result.removed.length > 0;
     const hasUpdates = result.updated.length > 0;
 
     if (hasStructuralChange) {
       this.#invalidateAndRerender();
+      if (asyncSortPending) grid._requestSchedulerPhase(RenderPhase.ROWS);
     } else if (hasUpdates) {
       invalidateCellCache(grid);
-      grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION);
+      grid._requestSchedulerPhase(
+        asyncSortPending ? RenderPhase.ROWS : RenderPhase.VIRTUALIZATION,
+      );
     }
 
     if (hasStructuralChange || hasUpdates) grid._emitDataChange();
@@ -463,7 +465,7 @@ export class RowManager<T = any> {
     const grid = this.#grid;
 
     if (result.added.length > 0) {
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await nextFrame();
       for (const row of result.added) {
         const idx = grid._rows.indexOf(row);
         if (idx >= 0) await animateRow(grid, idx, 'insert');

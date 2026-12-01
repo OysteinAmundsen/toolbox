@@ -5,7 +5,13 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ColumnConfig } from '../types';
-import { accessorAsFilterValue, invalidateAccessorCache, resolveCellValue } from './value-accessor';
+import {
+  accessorAsFilterValue,
+  accessorCacheRevision,
+  hasAccessorCacheInvalidationSince,
+  invalidateAccessorCache,
+  resolveCellValue,
+} from './value-accessor';
 
 interface Row {
   id: number;
@@ -213,6 +219,17 @@ describe('value-accessor', () => {
       expect(resolveCellValue(row, derived)).toBe(1); // still cached
       invalidateAccessorCache();
       expect(resolveCellValue(row, derived)).toBe(2);
+    });
+
+    it('does not scan rows when the global invalidation revision is unchanged', () => {
+      const rows = new Proxy([] as unknown[], {
+        get(target, property, receiver) {
+          if (property === 'some') throw new Error('row scan should be skipped');
+          return Reflect.get(target, property, receiver);
+        },
+      });
+
+      expect(hasAccessorCacheInvalidationSince(rows, accessorCacheRevision)).toBe(false);
     });
   });
 

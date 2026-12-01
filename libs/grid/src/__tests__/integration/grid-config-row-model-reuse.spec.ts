@@ -345,6 +345,39 @@ describe('gridConfig reassignment reuses an unchanged row model (#710)', () => {
     });
   });
 
+  describe('pending async sorts track row-data mutations', () => {
+    afterEach(() => {
+      document.body.innerHTML = '';
+    });
+
+    it('ignores a stale result and sorts the updated rows after updateRow', async () => {
+      const pending: Array<{ rows: Row[]; resolve: (rows: Row[]) => void }> = [];
+      const sortHandler = (rows: Row[]) =>
+        new Promise<Row[]>((resolve) => {
+          pending.push({ rows: rows.map((row) => ({ ...row })), resolve });
+        });
+      const grid = await mount(rowsOf(3, 1, 2), { sortHandler });
+      const sortChange = vi.fn();
+      grid.addEventListener('sort-change', sortChange);
+
+      grid.sort('value', 'asc');
+      expect(pending).toHaveLength(1);
+
+      grid.updateRow('0', { value: 0 });
+      await nextFrame(2);
+      expect(pending).toHaveLength(2);
+
+      pending[0].resolve(pending[0].rows.sort((a, b) => a.value - b.value));
+      await nextFrame(2);
+      expect(grid._rows.find((row) => row.id === 0)?.value).toBe(0);
+
+      pending[1].resolve(pending[1].rows.sort((a, b) => a.value - b.value));
+      await nextFrame(2);
+      expect(values(grid)).toEqual([0, 1, 2]);
+      expect(sortChange).toHaveBeenCalledOnce();
+    });
+  });
+
   it.each([false, true])(
     'processes rows for an explicit request coalesced with the config (first: %s)',
     async (first) => {

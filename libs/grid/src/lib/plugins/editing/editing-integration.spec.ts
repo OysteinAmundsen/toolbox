@@ -2911,6 +2911,145 @@ describe('EditingPlugin', () => {
       expect(editingPlugin.dirty).toBe(false);
     });
 
+    it('revertRow restores both the copied display row and its source row', async () => {
+      const editingPlugin = new EditingPlugin({ dirtyTracking: true });
+      const source = [{ id: 1, name: 'Alice', age: 30 }];
+      grid.gridConfig = {
+        columns: [{ field: 'name', editable: true }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+        sortHandler: (rows: any[]) => rows.map((row) => ({ ...row })),
+      };
+      grid.rows = source;
+      await waitUpgrade(grid);
+      grid.sort('name', 'asc');
+      await waitUpgrade(grid);
+
+      grid.updateRow('1', { name: 'Bob' });
+      expect(source[0].name).toBe('Bob');
+      editingPlugin.revertRow('1');
+
+      expect(source[0].name).toBe('Alice');
+      expect(grid.rows[0].name).toBe('Alice');
+    });
+
+    it('revertAll restores both copied display rows and their source rows', async () => {
+      const editingPlugin = new EditingPlugin({ dirtyTracking: true });
+      const source = [
+        { id: 1, name: 'Alice', age: 30 },
+        { id: 2, name: 'Bob', age: 25 },
+      ];
+      grid.gridConfig = {
+        columns: [{ field: 'name', editable: true }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+        sortHandler: (rows: any[]) => rows.map((row) => ({ ...row })),
+      };
+      grid.rows = source;
+      await waitUpgrade(grid);
+      grid.sort('name', 'asc');
+      await waitUpgrade(grid);
+
+      grid.updateRows([
+        { id: '1', changes: { name: 'Modified1' } },
+        { id: '2', changes: { name: 'Modified2' } },
+      ]);
+      expect(source.map((row) => row.name)).toEqual(['Modified1', 'Modified2']);
+      editingPlugin.revertAll();
+
+      expect(source.map((row) => row.name)).toEqual(['Alice', 'Bob']);
+      expect(grid.rows.map((row: { name: string }) => row.name)).toEqual(['Alice', 'Bob']);
+    });
+
+    it('does not overwrite source-only values when cancelling a copied row edit', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click' });
+      const source = [{ id: 1, name: 'Alice', age: 30 }];
+      grid.gridConfig = {
+        columns: [{ field: 'name', editable: true }, { field: 'age', editable: true }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+        sortHandler: (rows: any[]) => rows.map((row) => ({ ...row })),
+      };
+      grid.rows = source;
+      await waitUpgrade(grid);
+      grid.sort('name', 'asc');
+      await waitUpgrade(grid);
+      editingPlugin.beginBulkEdit(0);
+      source[0].age = 31;
+      grid._rows[0].name = 'Edited';
+
+      editingPlugin.cancelActiveRowEdit();
+
+      expect(source[0]).toEqual({ id: 1, name: 'Alice', age: 31 });
+      expect(grid.rows[0]).toEqual({ id: 1, name: 'Alice', age: 30 });
+    });
+
+    it('restores a copied row edit from the source baseline, not the display baseline', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click' });
+      const source = [{ id: 1, name: 'Alice', age: 30 }];
+      grid.gridConfig = {
+        columns: [{ field: 'name', editable: true }, { field: 'age', editable: true }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+        sortHandler: (rows: any[]) => rows.map((row) => ({ ...row, age: 40 })),
+      };
+      grid.rows = source;
+      await waitUpgrade(grid);
+      grid.sort('name', 'asc');
+      await waitUpgrade(grid);
+
+      editingPlugin.beginBulkEdit(0);
+      grid.updateRow('1', { age: 50 });
+      editingPlugin.cancelActiveRowEdit();
+
+      expect(source[0].age).toBe(30);
+      expect(grid.rows[0].age).toBe(40);
+    });
+
+    it('restores array order when cancelling a copied row edit', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click' });
+      const source = [{ id: 1, values: ['A', 'B'] }];
+      grid.gridConfig = {
+        columns: [{ field: 'values', editable: true }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+        sortHandler: (rows: any[]) => rows.map((row) => ({ ...row })),
+      };
+      grid.rows = source;
+      await waitUpgrade(grid);
+      grid.sort('values', 'asc');
+      await waitUpgrade(grid);
+
+      editingPlugin.beginBulkEdit(0);
+      grid.updateRow('1', { values: ['B', 'A'] });
+      editingPlugin.cancelActiveRowEdit();
+
+      expect(source[0].values).toEqual(['A', 'B']);
+      expect(grid.rows[0].values).toEqual(['A', 'B']);
+    });
+
+    it('restores array order when cancelling a copied row edit', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click' });
+      const source = [{ id: 1, values: ['A', 'B'] }];
+      grid.gridConfig = {
+        columns: [{ field: 'values', editable: true }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+        sortHandler: (rows: any[]) => rows.map((row) => ({ ...row })),
+      };
+      grid.rows = source;
+      await waitUpgrade(grid);
+      grid.sort('values', 'asc');
+      await waitUpgrade(grid);
+
+      editingPlugin.beginBulkEdit(0);
+      grid.updateRow('1', { values: ['B', 'A'] });
+      editingPlugin.cancelActiveRowEdit();
+
+      expect(source[0].values).toEqual(['A', 'B']);
+      expect(grid.rows[0].values).toEqual(['A', 'B']);
+    });
+
     it('getDirtyRows returns only modified rows', async () => {
       const editingPlugin = new EditingPlugin({
         editOn: 'click',

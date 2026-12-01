@@ -424,6 +424,14 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
   _resizeController: ResizeController;
   /** Request a column-phase header rebuild. @internal */
   requestColumnsRender(): void;
+  /** Request a row-model rebuild without declaring external row data changed. @internal */
+  _requestRowModelRender?(): void;
+  /** Capture the current row-model configuration for async sort validation. @internal */
+  _sortContextKey(): unknown[];
+  /** Whether the source-row array has changed since the last row-model build. @internal */
+  __rowsPending?: boolean;
+  /** Capture the column inputs passed to a sort handler. @internal */
+  _sortColumnKey(): unknown[];
   _sortState: { field: string; direction: 1 | -1 } | null;
   sort(field: string | null, direction?: 'asc' | 'desc'): void;
   /** Original unfiltered/unprocessed rows. @internal */
@@ -432,6 +440,12 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
   __frameworkAdapter?: FrameworkAdapter;
   /** Accessor cache revision for the last valid direct built-in sort. @internal */
   __sortEpoch?: number;
+  /** Per-grid row-data version used to reject stale async sort results. @internal */
+  __rowDataRevision?: number;
+  /** Per-grid row-model input version for plugin-triggered pipeline changes. @internal */
+  __rowModelInputRevision?: number;
+  /** True while an async sort request or its row-pipeline replay is outstanding. @internal */
+  __asyncSortPending?: boolean;
   __rowRenderEpoch: number;
   /** Latest window-only epoch; definition changes advance the render epoch past it. */
   __windowEpoch?: number;

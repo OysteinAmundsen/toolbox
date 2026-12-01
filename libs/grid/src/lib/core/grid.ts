@@ -32,7 +32,7 @@ import { animateRow, animateRowById, animateRows } from './internal/row-animatio
 import { resolveRowIdOrThrow, RowManager, tryResolveRowId } from './internal/row-manager';
 import { releasePooledRow } from './internal/row-teardown';
 import { invalidateCellCache, renderVisibleRows, syncHeaderRowCount } from './internal/rows';
-import { applySort, clearSort, reapplyCoreSort, toggleSort } from './internal/sorting';
+import { applySort, clearSort, emitPendingSortChange, reapplyCoreSort, toggleSort } from './internal/sorting';
 import { addPluginStyles, injectStyles } from './internal/style-injector';
 import { getActiveGridTag, GRID_TAG_NAME, setActiveGridTag } from './internal/tag-registry';
 import {
@@ -461,7 +461,11 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
   // Row ID Map - O(1) lookup for rows by ID
   #rowIdMap = new Map<string, { row: T; index: number }>();
   #rowIdMapDirty = false;
+  #sourceRowIdMap = new Map<string, T>();
+  #sourceRowIdMapRows?: T[];
+  __rowsPending = false;
   #initialSortCleared = false;
+  #initialSortAttempted?: [T[], number, unknown, string, unknown];
   // #endregion
 
   // #region Derived State
@@ -603,6 +607,9 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
   }
 
   declare __sortEpoch?: number;
+  declare __rowDataRevision?: number;
+  declare __rowModelInputRevision?: number;
+  declare __asyncSortPending?: boolean;
 
   /**
    * Framework adapter instance set by framework directives (Angular Grid, React DataGrid).
@@ -650,8 +657,11 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     const next = Array.isArray(value) ? value : [];
     const oldValue = this.#rows;
     this.#rows = next;
+    this.#sourceRowIdMap.clear();
+    this.#sourceRowIdMapRows = undefined;
     this.__sortEpoch = undefined;
     if (oldValue !== next) {
+      this.__rowsPending = true;
       this.#queueUpdate('rows');
     }
   }
@@ -680,6 +690,8 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
   /** @internal Used by RowManager for insertRow/removeRow mutations (always passes an array). */
   set sourceRows(rows: T[]) {
     this.#rows = rows;
+    this.#sourceRowIdMap.clear();
+    this.#sourceRowIdMapRows = undefined;
     this.__sortEpoch = undefined;
     // The recorded key can no longer match; drop it so it doesn't pin the replaced arrays.
     this.#rowModelKey = [];
@@ -1130,6 +1142,13 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
    * @internal Plugin API
    */
   requestRender(): void {
+    this.__rowDataRevision = (this.__rowDataRevision ?? 0) + 1;
+    this.#sourceRowIdMapRows = undefined;
+    this._requestRowModelRender();
+  }
+
+  _requestRowModelRender(): void {
+    this.__rowModelInputRevision = (this.__rowModelInputRevision ?? 0) + 1;
     this.#scheduler.requestPhase(RenderPhase.ROWS);
   }
 
@@ -1970,6 +1989,7 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
   _rebuildRowIdMap(): void {
     this.#rowIdMapDirty = false;
     this.#rowIdMap.clear();
+    this.#sourceRowIdMapRows = undefined;
     const getRowId = this.#effectiveConfig.getRowId;
 
     for (let index = 0; index < this._rows.length; index++) {
@@ -2114,6 +2134,18 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     return key;
   }
 
+  _sortContextKey(): unknown[] {
+    const key = this.#captureRowModelKey();
+    key[4] = this.__rowModelInputRevision ?? 0;
+    return key.slice(3);
+  }
+
+  _sortColumnKey(): unknown[] {
+    const key: unknown[] = [];
+    pushRowModelEntries(key, this._columns, new Set(), -1);
+    return key;
+  }
+
   /**
    * @internal Record the current `_rows` as the row model of the current inputs. `sortOnly`
    * (a direct sort) advances the key only when every other input was already processed.
@@ -2186,10 +2218,23 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     const baseRows = this.#rows;
 
     // Apply initialSort on first data load (no active sort and config specifies one)
-    if (!this._sortState && !this.#initialSortCleared && this.#effectiveConfig.initialSort) {
-      const { field, direction } = this.#effectiveConfig.initialSort;
+    const initialSort = this.#effectiveConfig.initialSort;
+    const attempted = this.#initialSortAttempted;
+    if (
+      !this._sortState &&
+      !this.#initialSortCleared &&
+      initialSort &&
+      (!attempted ||
+        attempted[0] !== this.#rows ||
+        attempted[1] !== (this.__rowDataRevision ?? 0) ||
+        attempted[2] !== this.#effectiveConfig ||
+        attempted[3] !== initialSort.field ||
+        attempted[4] !== initialSort.direction)
+    ) {
+      const { field, direction } = initialSort;
       const col = (this._columns as ColumnConfig<T>[]).find((c) => c.field === field);
       if (col) {
+        this.#initialSortAttempted = [this.#rows, this.__rowDataRevision ?? 0, this.#effectiveConfig, field, direction];
         this._sortState = { field, direction: direction === 'desc' ? -1 : 1 };
       }
     }
@@ -2199,7 +2244,13 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
 
     // Re-apply core sort before plugins so sorted order is maintained on data refresh.
     // This runs BEFORE processRows so grouping/filtering work on sorted data.
+    const sortState = this._sortState;
+    const dataRevision = this.__rowDataRevision ?? 0;
     const sortedRows = reapplyCoreSort(this, originalRows);
+    if (this._sortState !== sortState || this.#rows !== baseRows || (this.__rowDataRevision ?? 0) !== dataRevision) {
+      return;
+    }
+    if (!this.__asyncSortPending && this._sortState) this.#initialSortAttempted = undefined;
 
     // Let plugins process rows (they may add, remove, transform rows)
     // Plugins can add markers for specialized rendering via the renderRow hook
@@ -2211,8 +2262,10 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     // Store processed rows for rendering
     // Note: processedRows may contain group markers that plugins handle via renderRow hook
     this._rows = processedRows as T[];
+    this.__rowsPending = false;
     // The `_rows` setter marks the row ID map dirty for a lazy rebuild via #ensureRowIdMap.
     this._markRowModelCurrent();
+    emitPendingSortChange(this);
 
     // Position cache rebuild is NOT needed here — the scheduler always calls
     // refreshVirtualWindow(force=true) after _schedulerProcessRows(), which
@@ -2899,28 +2952,29 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
   }
 
   /**
-   * Resolve a row by ID from the full source dataset, including rows that are
-   * filtered or paged out of the visible `_rows`.
+   * Resolve the canonical source row by ID, including rows that are filtered
+   * or paged out of the visible `_rows`.
    *
-   * Fast path: returns the visible entry (with its `_rows` index) when the row
-   * is currently rendered. Slow path: linearly scans `sourceRows` and returns
-   * `{ row, index: -1 }` when the row exists only in the source data (the `-1`
-   * signals "not in the processed view"). Used by the row mutation APIs so a
-   * filtered-out row can still be updated instead of crashing.
+   * The returned row always comes from `sourceRows`; its index is the matching
+   * processed-view index, or `-1` when it is not visible.
    * @internal
    */
   _getSourceRowEntry(id: string): { row: T; index: number } | undefined {
     const visible = this._getRowEntry(id);
-    if (visible) return visible;
-
     const getRowId = this.#effectiveConfig.getRowId;
-    const rows = this.#rows;
-    for (let index = 0; index < rows.length; index++) {
-      if (tryResolveRowId(rows[index], getRowId) === id) {
-        return { row: rows[index], index: -1 };
+    if (this.#sourceRowIdMapRows !== this.#rows) {
+      this.#sourceRowIdMap.clear();
+      for (const row of this.#rows) {
+        const rowId = tryResolveRowId(row, getRowId);
+        if (rowId !== undefined && !this.#sourceRowIdMap.has(rowId)) {
+          this.#sourceRowIdMap.set(rowId, row);
+        }
       }
+      this.#sourceRowIdMapRows = this.#rows;
     }
-    return undefined;
+
+    const source = this.#sourceRowIdMap.get(id);
+    return source ? { row: source, index: visible?.index ?? -1 } : visible;
   }
 
   /**

@@ -52,13 +52,13 @@ This covers grid, grid-angular, grid-react, and grid-vue. All targets must pass:
 
 ### 2. Check Bundle Size Budget
 
-Step 1's build already hard-enforces the budget via the Vite `bundleBudget` plugin (build fails if `dist/libs/grid/index.js` exceeds 170 kB raw or 51 kB gzipped). To read the exact raw/gzip sizes for every entry deterministically, run the shared report script:
+Step 1's build already hard-enforces the budget via the Vite `bundleBudget` plugin (build fails if `dist/libs/grid/index.js` exceeds 170 kB raw or 50 kB gzipped). To read the exact raw/gzip sizes for every entry deterministically, run the shared report script:
 
 ```bash
 bun run tools/build-size-report.ts
 ```
 
-Confirm the **core (index.js)** `grid` cell is within budget (≤ 170 kB raw, ≤ 51 kB gzipped; soft warning at 45 kB gzipped). For a soft-warning or over-budget result, follow the `bundle-check` skill's investigation checklist.
+Confirm the **core (index.js)** `grid` cell is within budget (≤ 170 kB raw, ≤ 50 kB gzipped; soft warning at 45 kB gzipped). For a soft-warning or over-budget result, follow the `bundle-check` skill's investigation checklist.
 
 ### 3. Review CHANGELOG
 

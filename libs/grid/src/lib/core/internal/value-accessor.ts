@@ -33,6 +33,8 @@ type CacheColumn<TRow> = ColumnConfig<TRow> & { [accessorCacheIdentity]?: object
 let accessorCache = new WeakMap<object, Map<string, WeakMap<object, CacheBox>>>();
 /** @internal Revision of explicit cache invalidations. */
 export let accessorCacheRevision = 0;
+let accessorCacheResetRevision = 0;
+const rowAccessorRevisions = new WeakMap<object, number>();
 
 // #region Nested dotted-path field access (issue #438)
 
@@ -280,6 +282,7 @@ export function resolveCellValue<TRow>(row: TRow, column: ColumnConfig<TRow>, ro
 export function invalidateAccessorCache(row?: object, field?: string): void {
   accessorCacheRevision++;
   if (!row) {
+    accessorCacheResetRevision = accessorCacheRevision;
     // Full reset: replace the WeakMap in O(1) (it is not iterable, so it
     // cannot be cleared entry-by-entry); the GC reclaims the old one. This
     // is what the reactive-accessor recipes rely on when external state
@@ -287,11 +290,24 @@ export function invalidateAccessorCache(row?: object, field?: string): void {
     accessorCache = new WeakMap();
     return;
   }
+  rowAccessorRevisions.set(row, accessorCacheRevision);
   if (!field) {
     accessorCache.delete(row);
     return;
   }
   accessorCache.get(row)?.delete(field);
+}
+
+export function hasAccessorCacheInvalidationSince(rows: readonly unknown[] | null, revision: number): boolean {
+  if (accessorCacheRevision === revision) return false;
+  if (accessorCacheResetRevision > revision) return true;
+  return (
+    rows?.some((row) => {
+      if (row === null || typeof row !== 'object') return false;
+      const rowRevision = rowAccessorRevisions.get(row);
+      return rowRevision !== undefined && rowRevision > revision;
+    }) ?? false
+  );
 }
 
 /**

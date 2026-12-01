@@ -366,7 +366,7 @@ After fixing, verify the improvement:
 | Scroll handler              | < 1ms per event                            |
 | Initial render (1000 rows)  | < 50ms                                     |
 | Cell render (single)        | < 0.1ms                                    |
-| Bundle size (core)          | ≤ 170 kB raw, ≤ 51 kB gzip (warn at 45 kB) |
+| Bundle size (core)          | ≤ 170 kB raw, ≤ 50 kB gzip (warn at 45 kB) |
 | Row virtualization overscan | 8 rows default                             |
 
 ## Key Files to Investigate

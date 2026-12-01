@@ -1,5 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { applySort, builtInSort, clearSort, defaultComparator, reapplyCoreSort, toggleSort } from './sorting';
+import {
+  applySort,
+  builtInSort,
+  clearSort,
+  defaultComparator,
+  emitPendingSortChange,
+  reapplyCoreSort,
+  toggleSort,
+} from './sorting';
+import { invalidateAccessorCache } from './value-accessor';
 
 // Mock renderHeader to avoid import resolution issues in tests
 vi.mock('./header', () => ({
@@ -26,6 +35,12 @@ function makeGrid(opts: Partial<any> = {}) {
     ],
     get _visibleColumns() {
       return this._columns.filter((c: any) => !c.hidden);
+    },
+    _sortContextKey() {
+      return [this.sourceRows, this.__rowModelInputRevision ?? 0, this._pluginManager, this.effectiveConfig];
+    },
+    _sortColumnKey() {
+      return this._columns.flatMap((column: any) => Object.entries(column).flat());
     },
     _headerRowEl: host.querySelector('.header-row') as HTMLElement,
     _bodyEl: host.querySelector('.rows') as HTMLElement,
@@ -152,6 +167,17 @@ describe('toggleSort', () => {
 });
 
 describe('applySort', () => {
+  it('does not capture async rollback snapshots for the synchronous built-in sort', () => {
+    const g = makeGrid();
+    const contextKey = vi.spyOn(g, '_sortContextKey');
+    const columnKey = vi.spyOn(g, '_sortColumnKey');
+
+    applySort(g, g._columns[0], 1);
+
+    expect(contextKey).not.toHaveBeenCalled();
+    expect(columnKey).not.toHaveBeenCalled();
+  });
+
   it('preserves sparse view entries when reconstructing source order', () => {
     const first = { value: 1 };
     const second = { value: 1 };
@@ -419,6 +445,139 @@ describe('applySort', () => {
     expect(g._rows.map((r: any) => r.id)).toEqual([1, 2, 3]);
   });
 
+  it.each(['during handler invocation', 'while the request is pending'])(
+    'restarts an async sort after accessor invalidation %s',
+    async (timing) => {
+      let resolveSort!: (rows: any[]) => void;
+      const requestPhase = vi.fn();
+      const g = makeGrid({ _requestSchedulerPhase: requestPhase });
+      const source = g.sourceRows as Array<{ id: number; value: number }>;
+      const invalidate = () => {
+        source[0].value = 0;
+        invalidateAccessorCache(source[0]);
+      };
+      g.effectiveConfig = {
+        sortHandler: (_rows: any[]) => {
+          if (timing === 'during handler invocation') invalidate();
+          return new Promise((resolve) => {
+            resolveSort = resolve;
+          });
+        },
+      };
+
+      applySort(g, g._columns[2], 1);
+      if (timing === 'while the request is pending') invalidate();
+      resolveSort([{ id: 1, value: 10 }]);
+      await Promise.resolve();
+
+      expect(requestPhase).toHaveBeenCalledWith(4);
+      expect(g.__asyncSortPending).toBe(false);
+    },
+  );
+
+  it('does not restart a pending sort when another grid invalidates its row cache', async () => {
+    let resolveSort!: (rows: Array<{ id: number; name: string; value: number }>) => void;
+    const requestPhase = vi.fn();
+    const sortingGrid = makeGrid({ _requestSchedulerPhase: requestPhase });
+    const unrelatedGrid = makeGrid();
+    sortingGrid.effectiveConfig = {
+      sortHandler: (_rows: Array<{ id: number; name: string; value: number }>) =>
+        new Promise((resolve) => {
+          resolveSort = resolve;
+        }),
+    };
+
+    applySort(sortingGrid, sortingGrid._columns[0], 1);
+    invalidateAccessorCache(unrelatedGrid.sourceRows[0]);
+    resolveSort([...sortingGrid.sourceRows].reverse());
+    await Promise.resolve();
+
+    expect(sortingGrid._rows.map((row: { id: number }) => row.id)).toEqual([2, 1, 3]);
+    expect(requestPhase).not.toHaveBeenCalled();
+  });
+
+  it.each(['sortComparator', 'valueAccessor'] as const)(
+    'restarts a pending sort when its %s changes',
+    async (input) => {
+      let resolveSort!: (rows: Array<{ id: number; name: string; value: number }>) => void;
+      const requestPhase = vi.fn();
+      const g = makeGrid({ _requestSchedulerPhase: requestPhase });
+      const originalRows = g._rows.slice();
+      const column = g._columns[1];
+      g.effectiveConfig = {
+        sortHandler: () =>
+          new Promise((resolve) => {
+            resolveSort = resolve;
+          }),
+      };
+
+      applySort(g, column, 1);
+      if (input === 'sortComparator') column.sortComparator = () => 0;
+      else column.valueAccessor = (row: { name: string }) => row.name;
+      resolveSort([...originalRows].reverse());
+      await Promise.resolve();
+
+      expect(requestPhase).toHaveBeenCalledWith(4);
+      expect(g.__asyncSortPending).toBe(false);
+      expect(g._rows).toEqual(originalRows);
+    },
+  );
+
+  it('ignores out-of-order async sortHandler results', async () => {
+    let resolveFirst!: (rows: any[]) => void;
+    let resolveLatest!: (rows: any[]) => void;
+    const g = makeGrid();
+    g.effectiveConfig = {
+      sortHandler: (_rows: any[], state: { field: string }) =>
+        new Promise((resolve) => {
+          if (state.field === 'id') resolveFirst = resolve;
+          else resolveLatest = resolve;
+        }),
+    };
+
+    applySort(g, g._columns[0], 1);
+    applySort(g, g._columns[1], -1);
+    resolveLatest([{ id: 2, name: 'Bob' }, { id: 1, name: 'Alice' }]);
+    await Promise.resolve();
+    resolveFirst([{ id: 3, name: 'Charlie' }]);
+    await Promise.resolve();
+
+    expect(g._sortState).toEqual({ field: 'name', direction: -1 });
+    expect(g._rows.map((row: any) => row.id)).toEqual([2, 1]);
+  });
+
+  it('ignores a pending async result after the core sort state changes', async () => {
+    let resolveSort!: (rows: any[]) => void;
+    const g = makeGrid();
+    g.effectiveConfig = {
+      sortHandler: () =>
+        new Promise((resolve) => {
+          resolveSort = resolve;
+        }),
+    };
+    const originalRows = g._rows.slice();
+
+    applySort(g, g._columns[0], 1);
+    g._sortState = { field: 'name', direction: 1 };
+    resolveSort([{ id: 1 }, { id: 2 }, { id: 3 }]);
+    await Promise.resolve();
+
+    expect(g._sortState).toEqual({ field: 'name', direction: 1 });
+    expect(g._rows).toEqual(originalRows);
+    expect(g.__events).toHaveLength(0);
+  });
+
+  it('restores the previous state and rows when an async sortHandler rejects', async () => {
+    const g = makeGrid();
+    g.effectiveConfig = { sortHandler: () => Promise.reject(new Error('sort failed')) };
+
+    applySort(g, g._columns[0], 1);
+    await Promise.resolve();
+
+    expect(g._sortState).toBeNull();
+    expect(g._rows.map((row: any) => row.id)).toEqual([3, 1, 2]);
+  });
+
   it('emits sort-change to BOTH the DOM and the plugin event bus', () => {
     // Regression: ServerSidePlugin (and other plugins) subscribe to sort-change via
     // `this.on(...)`, which listens on the plugin event bus — not DOM events.
@@ -436,6 +595,285 @@ describe('applySort', () => {
 
     // Plugin bus event also fires so plugins like ServerSide react
     expect(emitPluginEvent).toHaveBeenCalledWith('sort-change', { field: 'name', direction: -1 });
+  });
+
+  it('replays async rebuild results without re-running the handler or emitting sort-change', async () => {
+    const handler = vi.fn((rows: any[]) => Promise.resolve([...rows].reverse()));
+    const g = makeGrid({ _requestSchedulerPhase: vi.fn() });
+    g._sortState = { field: 'id', direction: 1 };
+    g.effectiveConfig = { sortHandler: handler };
+
+    reapplyCoreSort(g, g.sourceRows.slice());
+    await Promise.resolve();
+
+    expect(g._requestSchedulerPhase).toHaveBeenCalledWith(4);
+    expect(g._rows.map((row: any) => row.id)).toEqual([3, 1, 2]);
+    expect(g.__events).toHaveLength(0);
+
+    const replayed = reapplyCoreSort(g, g.sourceRows.slice());
+
+    expect(replayed.map((row: any) => row.id)).toEqual([2, 1, 3]);
+    expect(handler).toHaveBeenCalledOnce();
+    expect(g.__events).toHaveLength(0);
+  });
+
+  it('keeps in-place async mutations out of the interim row model', async () => {
+    let resolveSort!: (rows: any[]) => void;
+    const handler = vi.fn((rows: any[]) => {
+      rows.reverse();
+      return new Promise<any[]>((resolve) => {
+        resolveSort = resolve;
+      });
+    });
+    const g = makeGrid();
+    g._sortState = { field: 'id', direction: 1 };
+    g.effectiveConfig = { sortHandler: handler };
+    const input = g.sourceRows.slice();
+    const originalOrder = input.map((row: any) => row.id);
+
+    const interim = reapplyCoreSort(g, input);
+
+    expect(interim.map((row: any) => row.id)).toEqual(originalOrder);
+    expect(input.map((row: any) => row.id)).toEqual(originalOrder);
+    resolveSort(handler.mock.calls[0][0]);
+  });
+
+  it('keeps an unchanged async pipeline request across row rebuilds', async () => {
+    let resolveSort!: (rows: any[]) => void;
+    const handler = vi.fn(
+      (rows: any[]) =>
+        new Promise<any[]>((resolve) => {
+          resolveSort = () => resolve([...rows].reverse());
+        }),
+    );
+    const g = makeGrid({ _requestSchedulerPhase: vi.fn() });
+    g._sortState = { field: 'id', direction: 1 };
+    g.effectiveConfig = { sortHandler: handler };
+
+    reapplyCoreSort(g, g.sourceRows.slice());
+    reapplyCoreSort(g, g.sourceRows.slice());
+
+    expect(handler).toHaveBeenCalledOnce();
+    resolveSort([]);
+    await Promise.resolve();
+    expect(reapplyCoreSort(g, g.sourceRows.slice()).map((row: any) => row.id)).toEqual([2, 1, 3]);
+  });
+
+  it.each(['sortComparator', 'valueAccessor'] as const)(
+    'restarts an async replay when the active sort %s changes',
+    async (input) => {
+      let resolveSort!: (rows: any[]) => void;
+      const handler = vi
+        .fn()
+        .mockImplementationOnce(
+          (rows: any[]) =>
+            new Promise<any[]>((resolve) => {
+              resolveSort = () => resolve([...rows].reverse());
+            }),
+        )
+        .mockImplementationOnce((rows: any[]) => Promise.resolve(rows));
+      const g = makeGrid({ _requestSchedulerPhase: vi.fn() });
+      g._sortState = { field: 'id', direction: 1 };
+      g.effectiveConfig = { sortHandler: handler };
+
+      reapplyCoreSort(g, g.sourceRows.slice());
+      resolveSort([]);
+      await Promise.resolve();
+      g._columns = [{ ...g._columns[0], [input]: () => 0 }, ...g._columns.slice(1)];
+
+      reapplyCoreSort(g, g.sourceRows.slice());
+
+      expect(handler).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('clears async sort state when rebuilding without an active sort', async () => {
+    let resolveSort!: (rows: any[]) => void;
+    const requestPhase = vi.fn();
+    const handler = vi.fn(
+      () =>
+        new Promise<any[]>((resolve) => {
+          resolveSort = resolve;
+        }),
+    );
+    const g = makeGrid({ _requestSchedulerPhase: requestPhase });
+    g._sortState = { field: 'id', direction: 1 };
+    g.effectiveConfig = { sortHandler: handler };
+
+    reapplyCoreSort(g, g.sourceRows.slice());
+    g._sortState = null;
+    reapplyCoreSort(g, g.sourceRows.slice());
+    resolveSort([]);
+    await Promise.resolve();
+
+    expect(g.__asyncSortPending).toBe(false);
+    expect(requestPhase).not.toHaveBeenCalled();
+  });
+
+  it('does not restore an applied sort after sort is cleared', async () => {
+    const handler = vi
+      .fn()
+      .mockResolvedValueOnce([{ id: 2 }, { id: 1 }, { id: 3 }])
+      .mockRejectedValueOnce(new Error('sort failed'));
+    const g = makeGrid();
+    g._pluginManager = { _hasRowStructurePlugins: true };
+    g.effectiveConfig = { sortHandler: handler };
+    g._sortState = { field: 'id', direction: 1 };
+
+    reapplyCoreSort(g, g.sourceRows.slice());
+    await Promise.resolve();
+    reapplyCoreSort(g, g.sourceRows.slice());
+
+    g._sortState = null;
+    reapplyCoreSort(g, g.sourceRows.slice());
+    g._pluginManager._hasRowStructurePlugins = false;
+    applySort(g, g._columns[1], 1);
+    await Promise.resolve();
+
+    expect(g._sortState).toBeNull();
+  });
+
+  it('restores a prior sort across direct and pipeline paths without replaying a filtered view', async () => {
+    const sourceRows = [
+      { id: 1, value: 3 },
+      { id: 2, value: 1 },
+      { id: 3, value: 2 },
+    ];
+    const inputs: Array<{ field: string; ids: number[] }> = [];
+    const handler = vi.fn((rows: typeof sourceRows, state: { field: string }) => {
+      inputs.push({ field: state.field, ids: rows.map((row) => row.id) });
+      if (state.field === 'value') return Promise.reject(new Error('new sort failed'));
+      if (state.field === 'id') {
+        return Promise.resolve([...rows].sort((a, b) => a.id - b.id));
+      }
+      return Promise.reject(new Error('unexpected sort'));
+    });
+    const g = makeGrid({
+      rows: sourceRows,
+      columns: [{ field: 'id' }, { field: 'value' }],
+      _requestSchedulerPhase: vi.fn(),
+    });
+    g.effectiveConfig = { sortHandler: handler };
+    g._rows = [sourceRows[0], sourceRows[2]];
+
+    applySort(g, g._columns[0], 1);
+    await Promise.resolve();
+    g._pluginManager = { _hasRowStructurePlugins: true };
+    g._sortState = { field: 'value', direction: 1 };
+    reapplyCoreSort(g, sourceRows.slice());
+    await Promise.resolve();
+
+    expect(g._sortState).toEqual({ field: 'id', direction: 1 });
+    reapplyCoreSort(g, sourceRows.slice());
+    expect(inputs.at(-1)).toEqual({ field: 'id', ids: [1, 2, 3] });
+  });
+
+  it('rebuilds a prior pipeline sort from source after a direct-path sort rejects', async () => {
+    const requestPhase = vi.fn();
+    const rows = [
+      { id: 1, value: 3 },
+      { id: 2, value: 1 },
+      { id: 3, value: 2 },
+    ];
+    const handler = vi.fn((_rows: typeof rows, state: { field: string }) =>
+      state.field === 'id'
+        ? Promise.resolve([..._rows].sort((a, b) => a.id - b.id))
+        : Promise.reject(new Error('sort failed')),
+    );
+    const g = makeGrid({
+      rows,
+      columns: [{ field: 'id' }, { field: 'value' }],
+      _pluginManager: { _hasRowStructurePlugins: true },
+      _requestSchedulerPhase: requestPhase,
+    });
+    g.effectiveConfig = { sortHandler: handler };
+    g._sortState = { field: 'id', direction: 1 };
+    reapplyCoreSort(g, rows.slice());
+    await Promise.resolve();
+    reapplyCoreSort(g, rows.slice());
+    g._pluginManager._hasRowStructurePlugins = false;
+
+    applySort(g, g._columns[1], 1);
+    await Promise.resolve();
+
+    expect(g._sortState).toEqual({ field: 'id', direction: 1 });
+    expect(requestPhase).toHaveBeenCalledWith(4);
+  });
+
+  it('lets a synchronous rebuild supersede an earlier async result', async () => {
+    let resolveFirst!: (rows: any[]) => void;
+    const handler = vi
+      .fn()
+      .mockImplementationOnce((_rows: any[]) => new Promise((resolve) => (resolveFirst = resolve)))
+      .mockImplementationOnce((rows: any[]) => [...rows].reverse());
+    const g = makeGrid({ _requestSchedulerPhase: vi.fn() });
+    g._sortState = { field: 'id', direction: 1 };
+    g.effectiveConfig = { sortHandler: handler };
+
+    reapplyCoreSort(g, g.sourceRows.slice());
+    g.__rowDataRevision = 1;
+    g._rows = reapplyCoreSort(g, g.sourceRows.slice());
+    resolveFirst([{ id: 99 }]);
+    await Promise.resolve();
+
+    expect(g._rows.map((row: any) => row.id)).toEqual([2, 1, 3]);
+    expect(g._requestSchedulerPhase).not.toHaveBeenCalled();
+  });
+
+  it('restores the last applied sort when a new sort rejects while another is pending', async () => {
+    let resolveFirst!: (rows: any[]) => void;
+    let rejectLatest!: (reason: Error) => void;
+    const g = makeGrid();
+    g.effectiveConfig = {
+      sortHandler: (_rows: any[], state: { field: string }) =>
+        new Promise((resolve, reject) => {
+          if (state.field === 'id') resolveFirst = resolve;
+          else rejectLatest = reject;
+        }),
+    };
+
+    applySort(g, g._columns[0], 1);
+    applySort(g, g._columns[1], -1);
+    rejectLatest(new Error('sort failed'));
+    await Promise.resolve();
+
+    expect(g._sortState).toBeNull();
+    expect(g._rows.map((row: any) => row.id)).toEqual([3, 1, 2]);
+
+    resolveFirst([{ id: 99 }]);
+    await Promise.resolve();
+    expect(g._rows.map((row: any) => row.id)).toEqual([3, 1, 2]);
+  });
+
+  it('does not restore rows from a replaced source when the new rebuild rejects', async () => {
+    let resolveFirst!: (rows: any[]) => void;
+    let rejectLatest!: (reason: Error) => void;
+    const g = makeGrid({ _requestSchedulerPhase: vi.fn() });
+    g._requestSchedulerPhase = vi.fn(() => g._schedulerProcessRows());
+    const rowsB = [{ id: 8 }, { id: 7 }];
+    g._sortState = { field: 'id', direction: 1 };
+    g.effectiveConfig = {
+      sortHandler: (rows: any[]) =>
+        new Promise((resolve, reject) => {
+          if (rows[0]?.id === 8) rejectLatest = reject;
+          else resolveFirst = resolve;
+        }),
+    };
+
+    reapplyCoreSort(g, g.sourceRows.slice());
+    resolveFirst([{ id: 1 }, { id: 2 }, { id: 3 }]);
+    await Promise.resolve();
+    g._rows = reapplyCoreSort(g, g.sourceRows.slice());
+    expect(g._rows.map((row: any) => row.id)).toEqual([1, 2, 3]);
+
+    g.sourceRows = rowsB;
+    reapplyCoreSort(g, rowsB.slice());
+    rejectLatest(new Error('sort failed'));
+    await Promise.resolve();
+
+    expect(g._sortState).toBeNull();
+    expect(g._requestSchedulerPhase).toHaveBeenCalledWith(4);
+    expect(g._rows.map((row: any) => row.id)).toEqual([8, 7]);
   });
 });
 
@@ -456,11 +894,6 @@ describe('defaultComparator', () => {
     expect(defaultComparator(undefined, 'a')).toBe(-1);
   });
 
-  it('returns 1 when second is null/undefined', () => {
-    expect(defaultComparator(5, null)).toBe(1);
-    expect(defaultComparator('a', undefined)).toBe(1);
-  });
-
   it('treats NaN and invalid dates as blank values', () => {
     expect(defaultComparator(Number.NaN, 5)).toBe(-1);
     expect(defaultComparator(new Date('invalid'), 'value')).toBe(-1);
@@ -475,6 +908,11 @@ describe('defaultComparator', () => {
     expect(defaultComparator(false, 1)).toBe(-1);
     expect(defaultComparator(2n, 10)).toBe(-1);
     expect(defaultComparator(false, 'n/a')).toBe(-1);
+  });
+
+  it('returns 1 when second is null/undefined', () => {
+    expect(defaultComparator(5, null)).toBe(1);
+    expect(defaultComparator('a', undefined)).toBe(1);
   });
 
   it('compares numbers correctly', () => {
@@ -780,6 +1218,147 @@ describe('sorting with row-structure plugins (grouping/tree/pivot)', () => {
 
       // Should take fast path
       expect(g._rows.map((r: any) => r.id)).toEqual([1, 2, 3]);
+    });
+  });
+
+  describe('async sort request generations', () => {
+    it('restarts a pending sort when sort-relevant column metadata changes', async () => {
+      let resolveSort!: (rows: any[]) => void;
+      const requestPhase = vi.fn();
+      const g = makeGrid({ _requestSchedulerPhase: requestPhase });
+      const column = g._columns[0];
+      column.meta = { serverField: 'old-id' };
+      g._sortColumnKey = () => g._columns.map((item: any) => JSON.stringify(item.meta ?? {}));
+      const originalRows = g._rows.slice();
+      g.effectiveConfig = {
+        sortHandler: () =>
+          new Promise((resolve) => {
+            resolveSort = resolve;
+          }),
+      };
+
+      applySort(g, column, 1);
+      column.meta.serverField = 'new-id';
+      resolveSort([...originalRows].reverse());
+      await Promise.resolve();
+
+      expect(requestPhase).toHaveBeenCalledWith(4);
+      expect(g._rows).toEqual(originalRows);
+    });
+
+    it('rebuilds the prior sort when the row-model context changes during a rejected request', async () => {
+      type Row = { id: number; name: string; value: number };
+      const requests: Array<{ resolve: (rows: Row[]) => void; reject: (reason: Error) => void }> = [];
+      const requestPhase = vi.fn();
+      const g = makeGrid({ _requestSchedulerPhase: requestPhase });
+      let contextRevision = 0;
+      g._sortContextKey = () => [contextRevision];
+      g.effectiveConfig = {
+        sortHandler: (_rows: Row[]) =>
+          new Promise<Row[]>((resolve, reject) => requests.push({ resolve, reject })),
+      };
+
+      applySort(g, g._columns[0], 1);
+      requests[0].resolve(g.sourceRows.slice().reverse());
+      await Promise.resolve();
+
+      applySort(g, g._columns[1], 1);
+      const pending = requests.at(-1);
+      if (!pending) throw new Error('Second sort request was not started');
+      contextRevision++;
+      pending.reject(new Error('sort failed'));
+      await Promise.resolve();
+
+      expect(g._sortState).toEqual({ field: 'id', direction: 1 });
+      expect(g.__asyncSortPending).toBe(true);
+      expect(requestPhase).toHaveBeenCalledWith(4);
+    });
+
+    it('preserves the latest sort when sortHandler re-enters grid.sort', async () => {
+      const requests: Array<{ field: string; resolve: (rows: any[]) => void }> = [];
+      const g = makeGrid();
+      g.effectiveConfig = {
+        sortHandler: (_rows: any[], state: { field: string }) =>
+          new Promise((resolve) => {
+            requests.push({ field: state.field, resolve });
+            if (state.field === 'id') applySort(g, g._columns[1], 1);
+          }),
+      };
+
+      applySort(g, g._columns[0], 1);
+      expect(requests.map(({ field }) => field)).toEqual(['id', 'name']);
+      requests.find(({ field }) => field === 'name')?.resolve([
+        { id: 1, name: 'Alice' },
+        { id: 2, name: 'Bob' },
+        { id: 3, name: 'Charlie' },
+      ]);
+      await Promise.resolve();
+      requests.find(({ field }) => field === 'id')?.resolve([
+        { id: 1, name: 'Charlie' },
+        { id: 2, name: 'Bob' },
+        { id: 3, name: 'Alice' },
+      ]);
+      await Promise.resolve();
+
+      expect(g._sortState).toEqual({ field: 'name', direction: 1 });
+      expect(g._rows.map((row: any) => row.name)).toEqual(['Alice', 'Bob', 'Charlie']);
+    });
+
+    it('does not overwrite a nested synchronous sort result', () => {
+      type Row = { id: number; name: string; value: number };
+      const g = makeGrid();
+      g.effectiveConfig = {
+        sortHandler: (rows: Row[], state: { field: string }) => {
+          if (state.field === 'id') {
+            applySort(g, g._columns[1], 1);
+            return rows.slice().reverse();
+          }
+          return rows.slice().sort((a, b) => a.name.localeCompare(b.name));
+        },
+      };
+
+      applySort(g, g._columns[0], 1);
+
+      expect(g._sortState).toEqual({ field: 'name', direction: 1 });
+      expect(g._rows.map((row: Row) => row.name)).toEqual(['Alice', 'Bob', 'Charlie']);
+    });
+
+    it('reuses the last applied full-source order on unchanged pipeline rebuilds', async () => {
+      const handler = vi.fn((rows: any[]) => Promise.resolve([...rows].reverse()));
+      const g = makeGrid({ _requestSchedulerPhase: vi.fn() });
+      g._sortState = { field: 'id', direction: 1 };
+      g.effectiveConfig = { sortHandler: handler };
+
+      reapplyCoreSort(g, g.sourceRows.slice());
+      await Promise.resolve();
+      const appliedRows = reapplyCoreSort(g, g.sourceRows.slice());
+      const unchangedRefresh = reapplyCoreSort(g, g.sourceRows.slice());
+
+      expect(appliedRows.map((row: any) => row.id)).toEqual([2, 1, 3]);
+      expect(unchangedRefresh.map((row: any) => row.id)).toEqual([2, 1, 3]);
+      expect(handler).toHaveBeenCalledOnce();
+    });
+
+    it('drops a deferred notification when the committed sort state differs', async () => {
+      type Row = { id: number; name: string; value: number };
+      const requests: Array<{ resolve: (rows: Row[]) => void }> = [];
+      const g = makeGrid();
+      g.effectiveConfig = {
+        sortHandler: (_rows: Row[]) => new Promise<Row[]>((resolve) => requests.push({ resolve })),
+      };
+
+      applySort(g, g._columns[0], 1);
+      g._pluginManager = { _hasRowStructurePlugins: true };
+      reapplyCoreSort(g, g.sourceRows.slice());
+      const request = requests.at(-1);
+      if (!request) throw new Error('Pipeline sort request was not started');
+      request.resolve(g.sourceRows.slice().reverse());
+      await Promise.resolve();
+      reapplyCoreSort(g, g.sourceRows.slice());
+      g._sortState = { field: 'name', direction: -1 };
+      emitPendingSortChange(g);
+
+      expect(g.__events).toHaveLength(0);
     });
   });
 });

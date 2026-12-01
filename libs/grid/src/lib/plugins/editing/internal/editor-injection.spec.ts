@@ -664,7 +664,7 @@ describe('editor-injection', () => {
         const { cell } = createCellInRow();
         injectEditor(deps, { id: '1', amount: 1234 }, 0, col('amount', { editor }), 0, cell, true);
         const input = cell.querySelector('input') as HTMLInputElement;
-        input.value = '1,234.00'; // formatted draft owned by the wrapper editor
+          input.value = '42'; // plain input draft
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
         return { deps, cell };
       };

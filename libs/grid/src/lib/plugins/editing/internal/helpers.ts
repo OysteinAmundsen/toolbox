@@ -148,8 +148,9 @@ export function readNativeEditorValue<T>(
   originalValue: unknown,
   currentValue: unknown,
 ): unknown {
-  const value =
-    input instanceof HTMLInputElement && input.type === 'date' ? (currentValue ?? originalValue) : originalValue;
+  const value = input instanceof HTMLInputElement && input.type === 'date' && currentValue == null
+    ? originalValue
+    : currentValue;
   return getInputValue(input, column, value);
 }
 

@@ -28,6 +28,19 @@ type AnyColumn = ColumnConfig<any>;
 // Utilities
 // ============================================================================
 
+function resolveLiveEditorRow(ctx: ColumnEditorContext): unknown {
+  const grid = ctx.grid as (typeof ctx.grid & {
+    _getRowEntry?: (rowId: string) => { row: unknown } | undefined;
+  }) | undefined;
+  return ctx.rowId && grid?._getRowEntry
+    ? grid._getRowEntry(ctx.rowId)?.row ?? ctx.row
+    : ctx.row;
+}
+
+function resolveLiveEditorValue(ctx: ColumnEditorContext): unknown {
+  return readCellField(resolveLiveEditorRow(ctx) as Record<string, unknown>, ctx.field);
+}
+
 /** Resolve column.options (handles both array and function forms) */
 function resolveOptions(column: AnyColumn): ColumnOption[] {
   const raw = column.options;
@@ -62,6 +75,8 @@ function createNumberEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HT
 
     const commit = () => {
       if (input.value === '') {
+        const liveValue = resolveLiveEditorValue(ctx);
+        if (liveValue == null) return;
         if (column.nullable) {
           ctx.commit(null);
         } else {
@@ -206,12 +221,15 @@ function createSelectEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HT
       if (column.multi) {
         const next = readMultiSelectValue(select, column);
         // Compare with the row, not a local cache: a vetoed commit leaves it unchanged, so blur retries.
-        if (isSameEditorValue(readCellField(ctx.row, ctx.field), next)) return;
+        if (isSameEditorValue(readCellField(resolveLiveEditorRow(ctx) as Record<string, unknown>, ctx.field), next)) return;
         ctx.commit(next);
       } else if (column.nullable && select.value === NULLABLE_BLANK_VALUE) {
         ctx.commit(null);
       } else {
-        ctx.commit(select.value);
+        const selected = Array.from(select.options).find((option) => option.selected);
+        const next = selected && optionValues.has(selected) ? optionValues.get(selected) : select.value;
+        if (isSameEditorValue(resolveLiveEditorValue(ctx), next)) return;
+        ctx.commit(next);
       }
     };
 
@@ -240,9 +258,12 @@ function createTextEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HTML
     // Commit function preserves original type when possible
     const commit = () => {
       const inputVal = input.value;
+      const liveValue = resolveLiveEditorValue(ctx);
+      if (inputVal === (typeof liveValue === 'string' ? liveValue.replace(/[\n\r]/g, '') : liveValue != null ? String(liveValue) : '')) return;
 
       // Empty input handling
       if (inputVal === '') {
+        if (liveValue == null) return;
         if (column.nullable) {
           ctx.commit(null);
         } else {
@@ -258,8 +279,9 @@ function createTextEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HTML
         return;
       }
       // Preserve numeric type for custom column types (e.g., currency)
-      if (typeof ctx.value === 'number') {
-        ctx.commit(Number(inputVal));
+      if (typeof liveValue === 'number') {
+        const next = Number(inputVal);
+        if (!Number.isNaN(next)) ctx.commit(next);
       } else {
         ctx.commit(inputVal);
       }
@@ -352,11 +374,22 @@ function readDateValue(input: HTMLInputElement, column?: AnyColumn, originalValu
  */
 function readTextInputValue(input: HTMLInputElement, column?: AnyColumn, originalValue?: unknown): unknown {
   // For text inputs, check if original value was a number to preserve type
-  if (typeof originalValue === 'number') return readNumericValue(input.value, column);
-  // Nullable text: empty → null; non-nullable: empty → ''
-  if (input.value === '' && (originalValue === null || originalValue === undefined)) {
-    return column?.nullable ? null : '';
+  if (typeof originalValue === 'number') {
+    if (input.value === String(originalValue)) return originalValue;
+    const next = readNumericValue(input.value, column);
+    return typeof next === 'number' && Number.isNaN(next) ? originalValue : next;
   }
+  if (typeof originalValue === 'boolean') {
+    if (input.value === String(originalValue)) return originalValue;
+  }
+  if (originalValue instanceof Date) {
+    if (input.value === String(originalValue)) return originalValue;
+  }
+  if (Array.isArray(originalValue)) {
+    if (input.value === String(originalValue)) return originalValue;
+  }
+  // Untouched nullish values must not be converted by native readers.
+  if (input.value === '' && (originalValue === null || originalValue === undefined)) return originalValue;
   // Preserve values with characters <input> can't represent (newlines, etc.)
   if (typeof originalValue === 'string' && input.value === originalValue.replace(/[\n\r]/g, '')) {
     return originalValue;
@@ -379,6 +412,14 @@ function readTextControlValue(
   // (before the numeric branch, which would turn it into NaN). Mirrors createSelectEditor's commit.
   if (input instanceof HTMLSelectElement && column?.nullable && input.value === NULLABLE_BLANK_VALUE) {
     return null;
+  }
+  if (input instanceof HTMLSelectElement) {
+    const selected = Array.from(input.options).find((option) => option.selected);
+    if (selected && optionValues.has(selected)) {
+      const next = optionValues.get(selected);
+      if (originalValue === next) return originalValue;
+      return next;
+    }
   }
   // Check column type OR original value type — preserves numeric type for
   // custom column types (e.g., currency).
@@ -407,6 +448,9 @@ export function getInputValue(
     case 'checkbox':
       return input.checked;
     case 'number':
+      if (input.value === '' && (originalValue === null || originalValue === undefined)) {
+        return originalValue;
+      }
       return readNumericValue(input.value, column);
     case 'date':
       return readDateValue(input, column, originalValue);
@@ -455,6 +499,12 @@ function writeSelectValue(select: HTMLSelectElement, value: unknown, nullable: b
   } else if (value == null && Array.from(select.options).some((o) => isBlankSentinel(o, nullable))) {
     select.value = NULLABLE_BLANK_VALUE;
   } else {
+    const configured = Array.from(select.options).find((option) =>
+      optionValues.has(option) && optionValues.get(option) === value);
+    if (configured) {
+      select.selectedIndex = configured.index;
+      return;
+    }
     select.value = String(value ?? '');
   }
 }

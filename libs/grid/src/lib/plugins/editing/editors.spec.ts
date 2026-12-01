@@ -23,6 +23,102 @@ const selectedValues = (select: HTMLSelectElement) =>
     .filter((o) => o.selected)
     .map((o) => o.value);
 
+describe('built-in editor value preservation (#754)', () => {
+  it('maps a single select back to its typed option value', () => {
+    const column: ColumnConfig = {
+      field: 'level',
+      type: 'select',
+      options: [
+        { label: 'Low', value: 1 },
+        { label: 'High', value: 2 },
+      ],
+    };
+    const row = { level: 2 };
+    const commit = vi.fn((value: unknown) => {
+      row.level = value as number;
+    });
+    const ctx = {
+      row,
+      value: row.level,
+      field: 'level',
+      column,
+      rowId: '',
+      commit,
+      cancel: vi.fn(),
+      updateRow: vi.fn(),
+    } satisfies ColumnEditorContext;
+    const select = defaultEditorFor(column)(ctx) as HTMLSelectElement;
+
+    select.value = '1';
+    select.dispatchEvent(new Event('change'));
+    expect(commit).toHaveBeenCalledWith(1);
+  });
+
+  it('does not commit an untouched single or text editor', () => {
+    for (const value of [true, new Date(2026, 10, 30), ['x', 'y']]) {
+      const column: ColumnConfig = { field: 'value', type: value instanceof Date ? 'date' : 'text' };
+      const commit = vi.fn();
+      const ctx = {
+        row: { value },
+        value,
+        field: 'value',
+        column,
+        rowId: '',
+        commit,
+        cancel: vi.fn(),
+        updateRow: vi.fn(),
+      } satisfies ColumnEditorContext;
+      const input = defaultEditorFor(column)(ctx) as HTMLInputElement;
+      input.dispatchEvent(new Event('blur'));
+      expect(commit).not.toHaveBeenCalled();
+    }
+  });
+
+  it('returns the original numeric value when text input parsing is not finite', () => {
+    const column: ColumnConfig = { field: 'price', type: 'currency' };
+    const input = document.createElement('input');
+    input.value = '1.234,50';
+    expect(getInputValue(input, column, 1234.5)).toBe(1234.5);
+  });
+
+  it('preserves colliding typed single-select options across external round trips', () => {
+    const column: ColumnConfig = {
+      field: 'mixed',
+      type: 'select',
+      options: [
+        { label: 'Number', value: 1 },
+        { label: 'String', value: '1' },
+      ],
+    };
+    const row = { mixed: 1 };
+    const ctx = {
+      row,
+      value: row.mixed,
+      field: 'mixed',
+      column,
+      rowId: '',
+      commit: vi.fn(),
+      cancel: vi.fn(),
+      updateRow: vi.fn(),
+    } satisfies ColumnEditorContext;
+    const select = defaultEditorFor(column)(ctx) as HTMLSelectElement;
+
+    setInputValue(select, '1', column);
+    expect(getInputValue(select, column, '1')).toBe('1');
+  });
+
+  it('keeps untouched nullish native values unchanged', () => {
+    const text = document.createElement('input');
+    text.value = '';
+    expect(getInputValue(text, { field: 'value', nullable: false }, null)).toBeNull();
+
+    const number = document.createElement('input');
+    number.type = 'number';
+    number.value = '';
+    expect(getInputValue(number, { field: 'value', nullable: false, editorParams: { min: 5 } }, null)).toBeNull();
+  });
+});
+
 function multiSelect(values: string[], selected: string[]): HTMLSelectElement {
   const select = document.createElement('select');
   select.multiple = true;

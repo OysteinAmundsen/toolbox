@@ -91,8 +91,8 @@ The grid implements full keyboard navigation following the WAI-ARIA grid pattern
 | <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd> | Move to first/last row, same column |
 | <kbd>PgUp</kbd> | Move focus up one page (the rows visible in the viewport) |
 | <kbd>PgDn</kbd> | Move focus down one page (the rows visible in the viewport) |
-| <kbd>⇥ Tab</kbd> | Move to next cell (wraps to next row) |
-| <kbd>⇧ Shift</kbd> + <kbd>⇥ Tab</kbd> | Move to previous cell (wraps to previous row) |
+| <kbd>⇥ Tab</kbd> | Move to next cell (wraps to next row); on the last cell, or with no rows, focus moves on past the grid |
+| <kbd>⇧ Shift</kbd> + <kbd>⇥ Tab</kbd> | Move to previous cell (wraps to previous row); on the first cell, or with no rows, focus moves out before the grid |
 
 ### Plugin-Specific Shortcuts
 
@@ -125,14 +125,15 @@ The focus ring is 2px solid and uses `outline` (not `border`) so it doesn't affe
 
 When editing a cell, focus is trapped within the editor until the user commits (Enter/Tab) or cancels (Escape). Overlay editors (date pickers, dropdowns) use `registerExternalFocusContainer()` to extend the focus trap.
 
-### Roving Tabindex
+### Tab Order
 
-The grid uses a roving tabindex pattern:
-- Only the currently focused cell has `tabindex="0"`
-- All other cells have `tabindex="-1"`
-- This means **Tab** moves focus out of the grid, and **Shift+Tab** moves focus back to the last focused cell
+The grid host is a single tab stop (`tabindex="0"`). Cell focus is virtual: real DOM focus stays on the host while the `.cell-focus` class tracks the active cell, so row recycling during scroll can never drop focus.
 
-This matches the [WAI-ARIA grid pattern](https://www.w3.org/WAI/ARIA/apg/patterns/grid/) — a grid is *one* tab stop in the page's tab order. Once focus enters, arrow keys navigate.
+- **Tab** / **Shift+Tab** move one cell at a time, wrapping between rows.
+- On the last cell (**Tab**) or the first cell (**Shift+Tab**), and on a grid with no rows, the grid does not handle the key — the browser moves focus on, so keyboard users are never trapped ([SC 2.1.2](https://www.w3.org/WAI/WCAG22/Understanding/no-keyboard-trap.html)). During a row edit, the [Editing plugin](/grid/plugins/editing/) owns Tab until <kbd>Esc</kbd> or commit ends the edit. Known gap: Editing's grid mode (`mode: 'grid'`) still cancels Tab at the edges ([#882](https://github.com/OysteinAmundsen/toolbox/issues/882)).
+- Interactive controls inside the grid — toolbar buttons, sortable header cells, filter buttons, editable cells — are also in the page tab order, so forward **Tab** from the last cell visits them before leaving the grid.
+
+Arrow keys are the fastest way to move within the grid; see the [WAI-ARIA grid pattern](https://www.w3.org/WAI/ARIA/apg/patterns/grid/).
 
 ### Focus restoration
 
@@ -567,7 +568,7 @@ The default focus ring is 2px solid `var(--tbw-color-focus-ring)` using `outline
 
 ### 3. Use semantic `<button>` / `<a>` inside renderers
 
-Custom action buttons should be real `<button>` elements (or `<a href>` for navigation), not clickable `<div>`s. They inherit keyboard activation, focus, and screen-reader role for free. The grid's roving-tabindex pattern still works because the renderer is inside a `gridcell` — pressing <kbd>Enter</kbd> activates the button.
+Custom action buttons should be real `<button>` elements (or `<a href>` for navigation), not clickable `<div>`s. They inherit keyboard activation, focus, and screen-reader role for free. The grid's keyboard model still works because the renderer is inside a `gridcell` — pressing <kbd>Enter</kbd> activates the button.
 
 ### 4. Label fragmented controls
 

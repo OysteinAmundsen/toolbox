@@ -512,30 +512,73 @@ test.describe('Accessibility: axe-core scans', () => {
 
     const grid = page.locator('tbw-grid');
 
-    // Add a sibling button after the grid so Tab has somewhere meaningful to go.
+    // A button right before the grid gives Shift+Tab somewhere to land.
     await page.evaluate(() => {
       const btn = document.createElement('button');
       btn.id = '__test_outside_btn';
       btn.textContent = 'outside';
-      document.body.appendChild(btn);
+      const host = document.querySelector('tbw-grid')!;
+      host.parentElement!.insertBefore(btn, host);
     });
 
     await grid.focus();
-    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Control+Home');
     await page.waitForTimeout(150);
 
-    // Tab out of the grid to the sibling button.
+    // A real Shift+Tab on the first cell must leave the grid (#746, SC 2.1.2).
     // The grid's focusout fires with relatedTarget=#__test_outside_btn, which
     // the trap MUST treat as intentional and NOT yank focus back.
-    await page.evaluate(() => {
-      (document.getElementById('__test_outside_btn') as HTMLButtonElement).focus();
-    });
+    await page.keyboard.press('Shift+Tab');
     await page.waitForTimeout(50);
 
     const outsideFocused = await page.evaluate(
       () => (document.activeElement as HTMLElement | null)?.id === '__test_outside_btn',
     );
     expect(outsideFocused).toBe(true);
+  });
+
+  /** Press `key` on the focused grid; report whether the grid cancelled it. */
+  async function pressAndReportPrevented(page: Page, key: string): Promise<boolean | null> {
+    await page.evaluate(() => {
+      const w = window as Window & { __tabPrevented?: boolean };
+      delete w.__tabPrevented;
+      // Bubble listener on document runs after the grid's own keydown handler.
+      const listener = (e: KeyboardEvent) => {
+        if (e.key !== 'Tab') return;
+        w.__tabPrevented = e.defaultPrevented;
+        document.removeEventListener('keydown', listener);
+      };
+      document.addEventListener('keydown', listener);
+    });
+    await page.keyboard.press(key);
+    return page.evaluate(
+      () => (window as Window & { __tabPrevented?: boolean }).__tabPrevented ?? null,
+    );
+  }
+
+  test('Tab is not cancelled past the last cell or on an empty grid (#746)', async ({ page }) => {
+    await page.goto(DEMOS.vanilla);
+    await waitForGridReady(page);
+
+    const grid = page.locator('tbw-grid');
+    await grid.focus();
+
+    // Mid-grid Tab still moves cell to cell.
+    expect(await pressAndReportPrevented(page, 'Tab')).toBe(true);
+
+    await page.keyboard.press('Control+End');
+    await page.waitForTimeout(150);
+    expect(await pressAndReportPrevented(page, 'Tab'), 'Tab on the last cell must reach the browser').toBe(false);
+    expect(await grid.evaluate((el) => document.activeElement !== el), 'focus must move off the grid host').toBe(true);
+
+    await grid.evaluate((el) => {
+      (el as HTMLElement & { rows: unknown[] }).rows = [];
+    });
+    await page.waitForTimeout(150);
+    await grid.focus();
+    expect(await pressAndReportPrevented(page, 'Tab'), 'Tab on an empty grid must reach the browser').toBe(false);
+    await grid.focus();
+    expect(await pressAndReportPrevented(page, 'Shift+Tab'), 'Shift+Tab on an empty grid too').toBe(false);
   });
 
   // #endregion

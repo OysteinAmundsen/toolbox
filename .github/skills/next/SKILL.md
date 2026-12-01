@@ -1,14 +1,14 @@
 ---
 name: next
-description: Autonomous issue-to-PR loop. Picks the next open GitHub issue (or the one given), switches to an up-to-date `main`, creates a topic branch, implements the change through the full delivery workflow, runs `/qa branch`, commits, pushes, opens a PR, then runs the `/qa-pr` Copilot-review loop (request review → wait → fix/reply/resolve → amend → force-with-lease push → repeat) until Copilot has nothing left to comment on. Use when asked to "take the next issue" or `/next`. Never merges, closes or approves the PR.
+description: Autonomous issue-to-PR loop. Picks the most urgent open GitHub issue (security → data integrity → broken path → leaks → degraded, weighed by blast radius and evidence) or the one given, switches to an up-to-date `main`, creates a topic branch, implements the change through the full delivery workflow, runs `/qa branch`, commits, pushes, opens a PR, then runs the `/qa-pr` Copilot-review loop (request review → wait → fix/reply/resolve → amend → force-with-lease push → repeat) until Copilot has nothing left to comment on. Use when asked to "take the next issue" or `/next`. Never merges, closes or approves the PR.
 argument-hint: '[issue number]'
 disable-model-invocation: true
 ---
 
 # Next: issue → branch → implement → QA → PR → Copilot review loop
 
-Invoke as `/next` (auto-pick) or `/next <issue>` (the text after `/next` is an issue number to use instead
-of the auto-pick). One issue per invocation.
+Invoke as `/next` (urgency-ranked pick) or `/next <issue>` (the text after `/next` is an issue number to use
+instead of the urgency pick). One issue per invocation.
 
 **Consent.** Invoking `/next` is the user's standing consent for exactly the remote writes listed in
 `delivery-workflow.instructions.md` → "Standing consent: `/next`": a plain push of the new topic branch,
@@ -25,31 +25,87 @@ the seven delivery steps (step 7 becomes "commit + PR" below), `/qa branch`, and
 - `gh auth status` succeeds.
 - `git status --porcelain` is **empty**. Never stash, discard, or carry over the user's uncommitted work.
 
-## 1. Select the issue
+## 1. Select the most urgent issue
+
+Never take the first issue in a list. Build the shortlist, then **judge urgency** before picking.
+With `/next <issue>`, the user has already chosen: skip the urgency evaluation and go to step 1.4 below.
 
 ```bash
-bun .github/skills/next/pick-issue.mjs                  # top-ranked eligible issue (JSON)
+bun .github/skills/next/pick-issue.mjs                  # urgency shortlist (JSON)
 bun .github/skills/next/pick-issue.mjs <issue>          # explicit choice; exclusions become "warnings"
-bun .github/skills/next/pick-issue.mjs --list           # every open issue, ranked, with skip reasons
+bun .github/skills/next/pick-issue.mjs --list           # every open issue, pre-sorted, signals + skip reasons
 bun .github/skills/next/pick-issue.mjs --skip 723,708   # exclude issues already rejected this run
+bun .github/skills/next/pick-issue.mjs --limit 30       # widen the shortlist (default 20)
 ```
 
-Ranking: priority label (`P1` / `priority: P1` → P3 → none), then bug → perf → feature → other, then
-oldest. Auto-pick skips issues that are labelled `question` / `needs discussion` / `wontfix` / `duplicate`
-/ `invalid` / `Idea`, assigned to someone else, future-major (`v4: …`), `Blocked by` / `Depends on` an
-open issue, or already claimed by an open PR. The JSON includes a suggested `branch` and any
-`existingRemoteBranches` for the issue.
+**What the script does.** It filters out issues that cannot be picked. These are issues labelled
+`question` / `needs discussion` / `wontfix` / `duplicate` / `invalid` / `Idea`, or whose audit footer says
+they need a design decision. It also filters out issues that are assigned to someone else, future-major
+(`v4: …`), `Blocked by` / `Depends on` an open issue, or already claimed by an open PR.
 
-Then:
+For each remaining issue it computes objective `signals`:
 
-1. Read the whole issue: `gh issue view <n> --comments`.
-2. Run the **Step 0 Issue Evaluation** (`delivery-workflow.instructions.md`). Also check that it fits
-   one PR and needs no unresolved design decision.
+- `security`, `regression`: keyword flags.
+- `dependents`: open issues this one unblocks.
+- `external`: reported by someone other than the maintainer.
+- `engagement`: reactions + comments.
+- `blast`: `core` / `adapter` / `plugin`.
+- `confidence`: the audit footer's confidence.
+
+The shortlist is every eligible issue in the best priority tier (`P1` → `P3` → unlabelled), pre-sorted on
+those signals. It also includes any lower-tier issue flagged `security` or `regression`. Each entry carries
+the issue's `summary` and `actual` excerpts, a suggested `branch`, and any `existingRemoteBranches`. If
+`eligibleInTier` is larger than `shortlistedInTier`, rerun with a bigger `--limit`. The two fields compare
+only the selected-tier entries; lower-tier security/regression additions do not affect the truncation check.
+
+The pre-sort is only a starting order. Keyword flags have false positives, so confirm every flag
+against the excerpt.
+
+### Urgency evaluation
+
+1. **Classify every shortlisted issue** from its title, `summary` and `actual`. Most urgent first:
+
+   | Class                     | Meaning                                                                                                                                                                               |
+   | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | **S1 Security**           | Script execution, injection or data exposure reachable through a documented path.                                                                                                     |
+   | **S2 Data integrity**     | User data silently wrong, lost or written to the wrong place: the wrong row edited, rows dropped, values corrupted on commit, paste or export.                                        |
+   | **S3 Broken path**        | Documented or default usage throws, does nothing or cannot be completed, with no reasonable workaround. Includes WCAG A/AA blockers such as a keyboard trap or an inoperable control. |
+   | **S4 Resource growth**    | Leaks, unbounded growth, or state bleeding between grid instances in long-lived apps.                                                                                                 |
+   | **S5 Degraded**           | Wrong but visible and recoverable, has a workaround, needs a niche config combination, or is cosmetic.                                                                                |
+   | **S6 No wrong behaviour** | Performance, refactoring, DX.                                                                                                                                                         |
+
+2. **Apply modifiers** within a class. Together they may move an issue by at most one class:
+   - **Blast radius.** The default path in core, or every user of an adapter, ranks above an opt-in
+     plugin. A common config ranks above a niche combination.
+   - **Evidence.** These raise urgency: an `external` reporter, `engagement`, or a regression in a
+     released version. These lower it: `confidence` `medium` or below, or a repro that was "trace only"
+     or "happy-dom only".
+   - **Unblocks.** `dependents` > 0 raises urgency.
+   - **Fit.** At equal urgency, prefer the issue that cleanly fits one PR.
+3. **Respect the maintainer's tier.** Pick from the best priority tier. A lower-tier issue from the
+   shortlist may jump the tier only if it is confirmed **S1**, or **S2** with an executed repro. If an
+   issue's label looks clearly wrong, say so in the final message. Never relabel it.
+4. **Open only the contenders.** Run `gh issue view <n>` for the top two or three before deciding.
+   Don't open every shortlisted issue.
+5. **Record the ranking.** Keep a compact ranking table (issue, class, decisive modifiers) for the
+   final message. Rejections in the next steps fall through to the next row of this table.
+   Only rerun the script with `--skip` when the table runs out.
+
+### Then
+
+1. Read the whole pick: `gh issue view <n> --comments`.
+2. Run the **Step 0 Issue Evaluation** (`delivery-workflow.instructions.md`). Also check that the issue
+   fits one PR and needs no unresolved design decision.
 3. **Rejected** (fails Step 0, needs a decision, too big, or `existingRemoteBranches` holds unmerged work)
-   → do not implement. Note the reason and rerun with `--skip <all rejected so far>`. After three
+   → do not implement. Note the reason and take the next issue in the urgency table. After three
    rejections, stop and report. Do **not** comment on the issue (outside consent). Put the suggested
    pushback comment in the final message instead.
-4. Announce the pick in one line: `Picked #<n> — <title> (<why>)`.
+4. Announce the pick in one line with the deciding reason against the runner-up:
+   `Picked #<n> — <title> (S1 security, core; ahead of #<m> S2 because …)`.
+5. **Title the chat** `#<n> <short description>` (≤ ~50 chars, e.g. `#723 Document listeners leak on grid`).
+   Skills can't set titles themselves. Call the host's chat-rename tool if it has one (e.g.
+   `rename_chat`, found via tool search; pass the current chat's link from `get_current_session` if the
+   tool needs it). If no such tool exists, skip this silently. It is cosmetic and never blocks the run.
 
 ## 2. Branch from an up-to-date `main`
 
@@ -134,7 +190,8 @@ pushback that changed no code: re-reviewing an unchanged commit only re-litigate
 
 ## Final message
 
-- The pick and why; any skipped issues with their reason and suggested pushback comment.
+- The pick and why: the urgency table (issue, class, decisive modifiers) and any issue whose priority
+  label looks wrong. Any skipped issues with their reason and suggested pushback comment.
 - Branch and PR URL; any follow-up issues filed.
 - One line per review round (threads fixed / pushed back, pushed SHA) and the final review's verdict.
 - The delivery self-audit (Rule 3). End with `📦 **Good commit point:** <subject>`, marked as already

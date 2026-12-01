@@ -265,6 +265,8 @@ export class ClipboardPlugin extends BaseGridPlugin<ClipboardConfig> {
    * - No selection: paste starts at row 0, col 0
    */
   #handleNativePaste(event: ClipboardEvent): void {
+    if (!this.isOwnTarget(event)) return;
+
     // If the paste target is an editable form control or contenteditable element
     // (e.g. an active cell editor injected by EditingPlugin, a filter input, a
     // header search box), let the browser deliver the paste to that control

@@ -101,6 +101,10 @@ against the excerpt.
    pushback comment in the final message instead.
 4. Announce the pick in one line with the deciding reason against the runner-up:
    `Picked #<n> — <title> (S1 security, core; ahead of #<m> S2 because …)`.
+5. **Title the chat** `#<n> <short description>` (≤ ~50 chars, e.g. `#723 Document listeners leak on grid`).
+   Skills can't set titles themselves. Call the host's chat-rename tool if it has one (e.g.
+   `rename_chat`, found via tool search; pass the current chat's link from `get_current_session` if the
+   tool needs it). If no such tool exists, skip this silently. It is cosmetic and never blocks the run.
 
 ## 2. Branch from an up-to-date `main`
 

@@ -752,6 +752,31 @@ describe('editor-injection', () => {
       expect(input.value).toBe('Alice');
     });
 
+    it.each(['template', 'HTML-string factory'] as const)(
+      'preserves string date type after an external clear in a %s editor',
+      (kind) => {
+        const row: { id: string; due: unknown } = { id: '1', due: '2026-11-30' };
+        const deps = createDeps();
+        const { cell } = createCellInRow();
+        const column =
+          kind === 'template'
+            ? templateColumn('due', '<input type="date" />')
+            : col('due', { editor: () => '<input type="date" />' });
+        column.type = 'date';
+        column.nullable = true;
+
+        injectEditor(deps, row, 0, column, 0, cell, true);
+
+        row.due = null;
+        deps.editorValueCallbacks.get('0:due')!(null);
+        const input = cell.querySelector('input') as HTMLInputElement;
+        input.value = '2026-12-01';
+        input.dispatchEvent(new Event('blur'));
+
+        expect(deps.commitCellValue).toHaveBeenCalledWith(0, expect.anything(), '2026-12-01', expect.anything());
+      },
+    );
+
     it('strips a javascript: URL interpolated into an attribute, keeping the control (security)', () => {
       const { cell } = injectTemplate(
         '<a href="{{ row.helpUrl }}">Help</a><input type="text" />',
@@ -942,7 +967,7 @@ describe('editor-injection', () => {
     it('should apply a Date to a date-input template editor, but not to a text input (#555)', () => {
       const push = (html: string) => {
         const { deps, cell } = injectTemplate(html, { id: '1', due: '2024-06-15' }, 'due');
-        deps.editorValueCallbacks.get('0:due')!(new Date(Date.UTC(2026, 9, 23)));
+        deps.editorValueCallbacks.get('0:due')!(new Date(2026, 9, 23));
         return (cell.querySelector('input') as HTMLInputElement).value;
       };
 
@@ -957,11 +982,7 @@ describe('editor-injection', () => {
     });
 
     it('should seed a date-input template from a Date value (#555 seed)', () => {
-      const { cell } = injectTemplate(
-        '<input type="date" />',
-        { id: '1', due: new Date(Date.UTC(2026, 9, 23)) },
-        'due',
-      );
+      const { cell } = injectTemplate('<input type="date" />', { id: '1', due: new Date(2026, 9, 23) }, 'due');
       expect((cell.querySelector('input') as HTMLInputElement).value).toBe('2026-10-23');
     });
 

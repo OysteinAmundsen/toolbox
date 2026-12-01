@@ -103,6 +103,95 @@ describe('getInputValue — multi-select (#551)', () => {
   });
 });
 
+describe('date editors (#753)', () => {
+  const column: ColumnConfig = { field: 'due', type: 'date' };
+
+  it('seeds and reads a Date using the local calendar day without changing an untouched value', () => {
+    const original = new Date(2026, 10, 30, 0, 30);
+    const input = document.createElement('input');
+    input.type = 'date';
+
+    setInputValue(input, original, column);
+    expect(input.value).toBe('2026-11-30');
+    expect(getInputValue(input, column, original)).toBe(original);
+  });
+
+  it('round-trips years below 1000 in the required four-digit input format', () => {
+    const original = new Date(2026, 0, 2, 12);
+    original.setFullYear(42);
+    const input = document.createElement('input');
+    input.type = 'date';
+
+    setInputValue(input, original, column);
+    expect(input.value).toBe('0042-01-02');
+    expect(getInputValue(input, column, original)).toBe(original);
+  });
+
+  it('preserves the time when changing a Date and preserves untouched ISO strings', () => {
+    const original = new Date(2026, 10, 30, 14, 25, 30, 123);
+    const input = document.createElement('input');
+    input.type = 'date';
+    input.value = '2026-12-01';
+    expect(getInputValue(input, column, original)).toEqual(new Date(2026, 11, 1, 14, 25, 30, 123));
+
+    input.value = '2026-11-30';
+    const iso = '2026-11-30T14:25:00Z';
+    expect(getInputValue(input, column, iso)).toBe(iso);
+  });
+
+  it('uses the same local date and preserves time for built-in editor changes', () => {
+    const original = new Date(2026, 10, 30, 0, 30);
+    const commit = vi.fn();
+    const ctx = {
+      row: { due: original },
+      value: original,
+      field: 'due',
+      column,
+      rowId: '',
+      commit,
+      cancel: vi.fn(),
+      updateRow: vi.fn(),
+    } satisfies ColumnEditorContext;
+    const input = defaultEditorFor(column)(ctx) as HTMLInputElement;
+
+    expect(input.value).toBe('2026-11-30');
+    input.value = '2026-12-01';
+    input.dispatchEvent(new Event('change'));
+    expect(commit).toHaveBeenCalledWith(new Date(2026, 11, 1, 0, 30));
+  });
+
+  it('preserves a string date after clearing and choosing another day', () => {
+    const row: { due: unknown } = { due: '2026-11-30' };
+    const column: ColumnConfig = { field: 'due', type: 'date', nullable: true };
+    const ctx = {
+      row,
+      value: row.due,
+      field: 'due',
+      column,
+      rowId: '',
+      commit: vi.fn((value: unknown) => {
+        row.due = value;
+      }),
+      cancel: vi.fn(),
+      updateRow: vi.fn(),
+    } satisfies ColumnEditorContext;
+    const input = defaultEditorFor(column)(ctx) as HTMLInputElement;
+
+    input.value = '';
+    input.dispatchEvent(new Event('change'));
+    expect(row.due).toBeNull();
+
+    input.value = '2026-12-01';
+    input.dispatchEvent(new Event('change'));
+    expect(row.due).toBe('2026-12-01');
+  });
+
+  it('compares Date values by their timestamps', () => {
+    expect(isSameEditorValue(new Date(2026, 10, 30), new Date(2026, 10, 30))).toBe(true);
+    expect(isSameEditorValue(new Date(2026, 10, 30), new Date(2026, 11, 1))).toBe(false);
+  });
+});
+
 describe('setInputValue (#555)', () => {
   const column: ColumnConfig = {
     field: 'tags',
@@ -189,7 +278,7 @@ describe('setInputValue (#555)', () => {
   it('writes Date objects and ISO strings into a date input', () => {
     const input = document.createElement('input');
     input.type = 'date';
-    setInputValue(input, new Date(Date.UTC(2026, 9, 23)));
+    setInputValue(input, new Date(2026, 9, 23));
     expect(input.value).toBe('2026-10-23');
     setInputValue(input, '2026-01-02T10:00:00Z');
     expect(input.value).toBe('2026-01-02');

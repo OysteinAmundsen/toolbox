@@ -433,6 +433,10 @@ Configure built-in editors using the `editorParams` property. This allows you to
 
 ### Date Editor
 
+`Date` values use the local calendar day. Changing the day retains the original local time where possible;
+closing an unchanged editor preserves the original value. Date strings retain their full value
+when unchanged; a changed date is committed as `YYYY-MM-DD`.
+
 ```ts
 {
   field: 'startDate',

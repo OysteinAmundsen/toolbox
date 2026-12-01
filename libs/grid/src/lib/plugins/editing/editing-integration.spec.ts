@@ -4244,6 +4244,102 @@ describe('EditingPlugin', () => {
 
     // ---- Date editors ----
     describe('date editor', () => {
+      it.each([
+        ['Date', new Date(2026, 10, 30, 14, 25)],
+        ['ISO string', '2026-11-30T14:25:00Z'],
+      ])('does not commit an untouched %s on row close (#753)', async (_type, original) => {
+        const editingPlugin = new EditingPlugin({ editOn: 'dblclick', dirtyTracking: true });
+        const history = new UndoRedoPlugin();
+        grid.gridConfig = {
+          columns: [
+            { field: 'id', header: 'ID' },
+            { field: 'due', header: 'Due', type: 'date', editable: true },
+          ],
+          getRowId: (row: { id: number }) => String(row.id),
+          plugins: [editingPlugin, history],
+        };
+        grid.rows = [{ id: 1, due: original }];
+        await waitUpgrade(grid);
+
+        const commits = vi.fn();
+        grid.on('cell-commit', commits);
+        const cell = grid.querySelector('.data-grid-row .cell[data-col="1"]') as HTMLElement;
+        cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        await nextFrame(2);
+        expect(cell.querySelector('input[type="date"]')).toBeTruthy();
+
+        editingPlugin.commitActiveRowEdit();
+        await nextFrame();
+
+        expect(commits).not.toHaveBeenCalled();
+        expect(grid.rows[0].due).toBe(original);
+        expect(editingPlugin.isDirty('1')).toBe(false);
+        expect(history.canUndo()).toBe(false);
+      });
+
+      it('retains the current time after an external update and a date change (#753)', async () => {
+        const editingPlugin = new EditingPlugin({ editOn: 'dblclick' });
+        grid.gridConfig = {
+          columns: [
+            { field: 'id', header: 'ID' },
+            { field: 'due', header: 'Due', type: 'date', editable: true },
+          ],
+          getRowId: (row: { id: number }) => String(row.id),
+          plugins: [editingPlugin],
+        };
+        grid.rows = [{ id: 1, due: new Date(2026, 10, 30, 8, 15) }];
+        await waitUpgrade(grid);
+
+        const cell = grid.querySelector('.data-grid-row .cell[data-col="1"]') as HTMLElement;
+        cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        await nextFrame(2);
+        const input = cell.querySelector('input[type="date"]') as HTMLInputElement;
+        grid.rows = [{ id: 1, due: new Date(2026, 10, 30, 8, 15) }];
+        await nextFrame(2);
+        const updated = new Date(2026, 11, 2, 17, 45, 30);
+        grid.updateRow('1', { due: updated }, 'sync');
+        expect(input.value).toBe('2026-12-02');
+
+        const commits = vi.fn();
+        grid.on('cell-commit', commits);
+        input.value = '2026-12-03';
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        expect(grid.rows[0].due).toEqual(new Date(2026, 11, 3, 17, 45, 30));
+        expect(commits).toHaveBeenCalledOnce();
+
+        editingPlugin.commitActiveRowEdit();
+        expect(commits).toHaveBeenCalledOnce();
+      });
+
+      it.each([
+        ['row', 'blur'],
+        ['grid', 'Enter'],
+      ] as const)('uses the externally updated date in a factory editor on %s-mode %s', async (mode, action) => {
+        const editingPlugin = new EditingPlugin({ mode, editOn: 'dblclick' });
+        grid.gridConfig = {
+          columns: [{ field: 'due', type: 'date', editable: true, editor: () => '<input type="date">' }],
+          getRowId: (row: { id: number }) => String(row.id),
+          plugins: [editingPlugin],
+        };
+        grid.rows = [{ id: 1, due: new Date(2026, 10, 30, 8, 15) }];
+        await waitUpgrade(grid);
+
+        const cell = grid.querySelector('.data-grid-row .cell') as HTMLElement;
+        if (mode === 'row') {
+          cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+          await nextFrame(2);
+        }
+        const input = cell.querySelector('input[type="date"]') as HTMLInputElement;
+        const updated = new Date(2026, 11, 2, 17, 45);
+        grid.updateRow('1', { due: updated }, 'sync');
+        expect(input.value).toBe('2026-12-02');
+        input.value = '2026-12-03';
+        input.dispatchEvent(
+          action === 'blur' ? new Event('blur') : new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+        );
+        expect(grid.rows[0].due).toEqual(new Date(2026, 11, 3, 17, 45));
+      });
+
       // #555: `String(date)` is not a valid date-input value — the push used to blank the
       // editor, and row close then committed null over the externally-set date.
       it('nullable: true — an external updateRow with a Date updates the open editor and survives row close', async () => {
@@ -4265,7 +4361,7 @@ describe('EditingPlugin', () => {
         await nextFrame();
         const input = dateCell.querySelector('input') as HTMLInputElement;
 
-        const next = new Date(Date.UTC(2026, 9, 23));
+        const next = new Date(2026, 9, 23);
         grid.updateRow('1', { startDate: next });
         await nextFrame();
         expect(input.value).toBe('2026-10-23');

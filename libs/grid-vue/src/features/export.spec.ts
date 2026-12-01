@@ -73,6 +73,10 @@ describe('@toolbox-web/grid-vue/features/export', () => {
     document.body.innerHTML = '';
   });
 
+  it('does not register the grid element when importing the export feature', () => {
+    expect(customElements.get('tbw-grid')).toBeUndefined();
+  });
+
   it('delegates each export format with a default filename', () => {
     const plugin = makeStubPlugin();
     const { api, cleanup } = mountComposable(undefined, makeGridEl(plugin));

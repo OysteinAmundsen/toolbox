@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GridType } from './grid-type';
-import { getTypeEditor, getTypeRenderer } from './react-grid-adapter';
+import { getTypeEditor, getTypeRenderer, registerTypeRenderer } from './react-grid-adapter';
 
 describe('GridType', () => {
   let React: typeof import('react');
@@ -89,5 +89,62 @@ describe('GridType', () => {
     expect(getTypeEditor(typeEl)).toBe(editor);
 
     root.unmount();
+  });
+
+  it('keeps type callbacks scoped when a keyed GridType replaces the original view marker', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+    const firstRenderer = vi.fn(() => React.createElement('span', null, 'first'));
+    const replacementRenderer = vi.fn(() => React.createElement('span', null, 'replacement'));
+
+    root.render(
+      React.createElement(
+        'tbw-grid',
+        null,
+        React.createElement(GridType, { key: 'first', name: 'money', children: firstRenderer }),
+      ),
+    );
+    const first = await waitForTypeEl(container);
+    expect(getTypeRenderer(first)).toBe(firstRenderer);
+
+    root.render(
+      React.createElement(
+        'tbw-grid',
+        null,
+        React.createElement(GridType, { key: 'replacement', name: 'money', children: replacementRenderer }),
+      ),
+    );
+    const replacement = await vi.waitFor(() => {
+      const el = container.querySelector('tbw-grid-type') as HTMLElement | null;
+      expect(el).toBeTruthy();
+      expect(el).not.toBe(first);
+      expect(getTypeRenderer(el!)).toBe(replacementRenderer);
+      return el!;
+    });
+
+    expect(getTypeRenderer(replacement)).toBe(replacementRenderer);
+    root.unmount();
+  });
+
+  it('resolves a detached replacement type marker through its cached owning grid', () => {
+    const grid = document.createElement('tbw-grid');
+    const original = document.createElement('tbw-grid-type');
+    original.setAttribute('name', 'money');
+    grid.appendChild(original);
+    document.body.appendChild(grid);
+
+    const originalRenderer = vi.fn(() => React.createElement('span', null, 'old'));
+    const replacementRenderer = vi.fn(() => React.createElement('span', null, 'new'));
+    registerTypeRenderer(original, originalRenderer);
+    original.remove();
+
+    const replacement = document.createElement('tbw-grid-type');
+    replacement.setAttribute('name', 'money');
+    grid.appendChild(replacement);
+    registerTypeRenderer(replacement, replacementRenderer);
+    replacement.remove();
+
+    expect(getTypeRenderer(replacement)).toBe(replacementRenderer);
   });
 });

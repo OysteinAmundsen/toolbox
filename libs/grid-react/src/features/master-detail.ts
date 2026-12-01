@@ -47,10 +47,11 @@ import { registerDetailRendererBridge } from '../lib/react-grid-adapter';
 // via `registerPlugin`) so master-detail-specific bridging lives with the
 // master-detail feature, not in the central adapter file.
 registerDetailRendererBridge((gridElement, { trackPortal }) => {
-  const renderFn = getDetailRenderer(gridElement);
-  if (!renderFn) return undefined;
+  if (!getDetailRenderer(gridElement)) return undefined;
 
   return (row, rowIndex) => {
+    const renderFn = getDetailRenderer(gridElement);
+    if (!renderFn) return document.createElement('div');
     const container = document.createElement('div');
     container.className = 'react-detail-panel';
 

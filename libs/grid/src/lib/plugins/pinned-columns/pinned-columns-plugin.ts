@@ -693,35 +693,41 @@ export class PinnedColumnsPlugin extends BaseGridPlugin<PinnedColumnsConfig> {
         if (column.lockPinning || column.meta?.lockPinning) return undefined;
 
         const pinned = getColumnPinned(column);
-        const isPinned = pinned != null;
-        const items: HeaderContextMenuItem[] = [];
+        const host = this.gridElement;
+        const side = pinned ? resolveInlinePosition(pinned, host ? getDirection(host) : 'ltr') : undefined;
 
-        if (isPinned) {
-          items.push({
-            id: 'pinned/unpin',
-            label: this.t('pinnedColumns.unpin', 'Unpin Column'),
+        // One slot (#922): a stable Left / Right / Unpin flyout with the current state disabled.
+        return [
+          {
+            id: 'pinned/pin',
+            label: this.t('pinnedColumns.pinColumn', 'Pin Column'),
             icon: '📌',
             order: 40,
-            action: () => this.setPinPosition(column.field, undefined),
-          });
-        } else {
-          items.push({
-            id: 'pinned/pin-left',
-            label: this.t('pinnedColumns.pinLeft', 'Pin Left'),
-            icon: '⬅',
-            order: 40,
-            action: () => this.setPinPosition(column.field, 'left'),
-          });
-          items.push({
-            id: 'pinned/pin-right',
-            label: this.t('pinnedColumns.pinRight', 'Pin Right'),
-            icon: '➡',
-            order: 41,
-            action: () => this.setPinPosition(column.field, 'right'),
-          });
-        }
-
-        return items;
+            action: () => undefined,
+            subMenu: [
+              {
+                id: 'pinned/pin-left',
+                label: this.t('pinnedColumns.pinLeft', 'Pin Left'),
+                icon: '⬅',
+                disabled: side === 'left',
+                action: () => this.setPinPosition(column.field, 'left'),
+              },
+              {
+                id: 'pinned/pin-right',
+                label: this.t('pinnedColumns.pinRight', 'Pin Right'),
+                icon: '➡',
+                disabled: side === 'right',
+                action: () => this.setPinPosition(column.field, 'right'),
+              },
+              {
+                id: 'pinned/unpin',
+                label: this.t('pinnedColumns.unpin', 'Unpin Column'),
+                disabled: !side,
+                action: () => this.setPinPosition(column.field, undefined),
+              },
+            ],
+          },
+        ] satisfies HeaderContextMenuItem[];
       }
       default:
         return undefined;

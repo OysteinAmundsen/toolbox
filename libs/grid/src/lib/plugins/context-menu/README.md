@@ -28,9 +28,10 @@ grid.gridConfig = {
 
 ## Configuration
 
-| Option  | Type                                                                      | Description                                   |
-| ------- | ------------------------------------------------------------------------- | --------------------------------------------- |
-| `items` | `ContextMenuItem[] \| ((params: ContextMenuParams) => ContextMenuItem[])` | Menu items — static array or dynamic function |
+| Option             | Type                                                                      | Description                                                                       |
+| ------------------ | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `items`            | `ContextMenuItem[] \| ((params: ContextMenuParams) => ContextMenuItem[])` | Menu items — static array or dynamic function                                     |
+| `pluginItemLayout` | `'nested' \| 'flat'`                                                      | `'nested'` (default): one slot per plugin, flyouts. `'flat'`: every action inline |
 
 ## Menu Item Options
 
@@ -44,9 +45,37 @@ grid.gridConfig = {
 | `hidden`    | `boolean \| (params) => boolean` | Hide item                                                                 |
 | `separator` | `boolean`                        | Render as separator line                                                  |
 | `label`     | `string`                         | With `separator: true`, render a group header (divider with inline label) |
-| `subMenu`   | `ContextMenuItem[]`              | Nested submenu                                                            |
-| `action`    | `(params) => void`               | Click handler                                                             |
+| `subMenu`   | `ContextMenuItem[]`              | Nested submenu (list flyout)                                              |
+| `subPanel`  | `(container, ctx) => cleanup?`   | Rich flyout content, e.g. a small form (see below)                        |
+| `action`    | `(params) => void`               | Click handler (not called for items with `subMenu`/`subPanel`)            |
 | `cssClass`  | `string`                         | Optional CSS class                                                        |
+
+## Rich Flyouts (`subPanel`)
+
+```typescript
+{
+  id: 'rename',
+  name: 'Rename column',
+  subPanel: (container, ctx) => {
+    const input = document.createElement('input');
+    input.addEventListener('change', () => { rename(input.value); ctx.close(); });
+    container.appendChild(input);
+    return () => input.remove(); // runs once when the flyout closes
+  },
+}
+```
+
+`ctx.close()` closes the whole menu, `ctx.back()` only the flyout. Clicks and scrolls inside the flyout never close
+the menu, and it stays open while focus is inside it.
+
+## Plugin Contributions
+
+Other plugins (Filtering, Visibility, Pinned Columns, Reorder Columns, Selection) add items through the
+`getContextMenuItems` query. **Each plugin gets one top-level slot per menu**; further actions are nested in that
+item's `subMenu` or `subPanel` (e.g. `Pin Column ▸ Pin Left · Pin Right · Unpin Column`). Plugin items are ordered by
+their `order` band and render as one block after your own `items`. A plugin returning more than one top-level item
+logs a development warning (`TBW026`). Set `pluginItemLayout: 'flat'` to list every plugin action directly in the
+menu instead, with a divider between plugin groups (`subPanel` items still open as a flyout).
 
 ## Context Parameters
 
@@ -87,11 +116,13 @@ synthesised `contextmenu`:
 - [SC 2.1.1 Keyboard](https://www.w3.org/WAI/WCAG22/Understanding/keyboard.html) — `Shift+F10` and the
   dedicated ContextMenu key open the menu at the focused cell with focus on the first item, and sync the
   selection exactly as a right-click on that cell does (see [Selection Sync Behavior](#selection-sync-behavior)).
-  Arrow keys navigate, `Enter`/`Space` activate, `Escape` closes. Automatic — no configuration.
+  Arrow keys navigate, `Enter`/`Space` activate, `→` opens a submenu or flyout and `←` closes it, `Escape` closes
+  the innermost flyout and then the menu. Automatic — no configuration.
 - [WAI-ARIA Menu pattern](https://www.w3.org/WAI/ARIA/apg/patterns/menubar/) — the popup is `role="menu"`; items are
   `role="menuitem"` (`tabindex="-1"`), dividers `role="separator"`, group headers `role="separator"` with
   `aria-label` set to their label, disabled items `aria-disabled="true"` (skipped by
-  the arrow keys). Clicking outside or scrolling also closes the menu.
+  the arrow keys). Items that open a flyout carry `aria-haspopup` (`menu` or `dialog`) and `aria-expanded`; a
+  `subPanel` flyout is a `role="dialog"` named by its item. Clicking outside or scrolling the page closes the menu.
 
 ## Group Headers
 

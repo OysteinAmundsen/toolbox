@@ -1280,6 +1280,56 @@ describe('FilteringPlugin class', () => {
     grid._cleanup();
   });
 
+  describe('context-menu slot (#922)', () => {
+    type Item = { id: string; label: string; subMenu?: Item[]; action: () => void };
+    const columns = [{ field: 'name' }, { field: 'age' }];
+    const menuFor = (plugin: FilteringPlugin, field: string) =>
+      plugin.handleQuery({
+        type: 'getContextMenuItems',
+        context: { isHeader: true, column: { field }, field },
+      }) as Item[] | undefined;
+
+    it('contributes nothing while no filter is active', () => {
+      const plugin = new FilteringPlugin();
+      const grid = createGridMock([], columns);
+      plugin.attach(grid as any);
+
+      expect(menuFor(plugin, 'name')).toBeUndefined();
+      grid._cleanup();
+    });
+
+    it('renders a lone applicable clear action inline', () => {
+      const plugin = new FilteringPlugin();
+      const grid = createGridMock([], columns);
+      plugin.attach(grid as any);
+      plugin.setFilter('name', { type: 'text', operator: 'contains', value: 'A' });
+
+      // This column holds the only filter → "clear all" would be identical, so only "Clear Filter".
+      expect(menuFor(plugin, 'name')?.map((i) => i.id)).toEqual(['filtering/clear-column-filter']);
+      // Another column is filtered → only "Clear All Filters" applies here.
+      expect(menuFor(plugin, 'age')?.map((i) => i.id)).toEqual(['filtering/clear-all-filters']);
+      grid._cleanup();
+    });
+
+    it('nests both clear actions under one Clear Filters slot when both apply', () => {
+      const plugin = new FilteringPlugin();
+      const grid = createGridMock([], columns);
+      plugin.attach(grid as any);
+      plugin.setFilter('name', { type: 'text', operator: 'contains', value: 'A' });
+      plugin.setFilter('age', { type: 'number', operator: 'greaterThan', value: 30 });
+
+      const items = menuFor(plugin, 'name') as Item[];
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ id: 'filtering/clear-filters', label: 'Clear Filters' });
+      expect(items[0].subMenu?.map((i) => i.id)).toEqual(['filtering/clear-column-filter', 'filtering/clear-all-filters']);
+
+      items[0].subMenu?.[0].action();
+      expect(plugin.isFieldFiltered('name')).toBe(false);
+      expect(plugin.isFieldFiltered('age')).toBe(true);
+      grid._cleanup();
+    });
+  });
+
   it('should remove a filter when passing null', () => {
     const plugin = new FilteringPlugin();
     const grid = createGridMock();

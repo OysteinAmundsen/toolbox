@@ -32,8 +32,19 @@
     gap: var(--tbw-context-menu-item-gap, var(--tbw-menu-item-gap));
   }
 
-  .tbw-context-menu-item:hover:not(.disabled) {
+  .tbw-context-menu-item:hover:not(.disabled),
+  .tbw-context-menu-item[aria-expanded='true']:not(.disabled) {
     background: var(--tbw-context-menu-hover, var(--tbw-color-row-hover));
+  }
+
+  /*
+   * Rich-content flyout (`subPanel`). Deliberately chrome-less — the contributed
+   * content brings its own background, border and padding — and it resets the
+   * pointer cursor it would otherwise inherit from its parent item.
+   */
+  .tbw-context-menu-subpanel {
+    z-index: 1;
+    cursor: auto;
   }
 
   .tbw-context-menu-item.disabled {

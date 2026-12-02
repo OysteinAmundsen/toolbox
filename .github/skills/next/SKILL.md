@@ -1,6 +1,6 @@
 ---
 name: next
-description: Autonomous issue-to-PR loop. Picks the most urgent open GitHub issue (security → data integrity → broken path → leaks → degraded, weighed by blast radius and evidence) or the one given, switches to an up-to-date `main`, creates a topic branch, implements the change through the full delivery workflow, runs `/qa branch`, commits, pushes, opens a PR, then runs the `/qa-pr` Copilot-review loop (request review → wait → fix/reply/resolve → amend → force-with-lease push → repeat) until Copilot has nothing left to comment on. Use when asked to "take the next issue" or `/next`. Never merges, closes or approves the PR.
+description: Autonomous issue-to-PR loop. Picks the most urgent open GitHub issue (security → data integrity → broken path → leaks → degraded, weighed by blast radius and evidence) or the one given, creates a topic branch from up-to-date main, implements the change through the full delivery workflow, runs `/qa branch`, commits, pushes, opens a PR, then runs the `/qa-pr` Copilot-review loop (request review → wait → fix/reply/resolve → amend → force-with-lease push → repeat) until Copilot has nothing left to comment on. Use when asked to "take the next issue" or `/next`. Never merges, closes or approves the PR.
 argument-hint: '[issue number]'
 disable-model-invocation: true
 ---
@@ -148,8 +148,16 @@ git pull --ff-only
 git switch -c <branch>      # from the picker, e.g. fix/723-document-listeners-leak-on-grid
 ```
 
-`--ff-only` keeps local `main` from ever gaining a merge commit. If it refuses, or `<branch>` already
-exists locally, stop and ask. The branch shape `<type>/<issue>-<slug>` matches repo history (e.g.
+`--ff-only` keeps local `main` from ever gaining a merge commit. If `git switch main` refuses because
+`main` is checked out in another worktree, leave that worktree untouched and instead run:
+
+```bash
+git fetch origin main
+git switch -c <branch> origin/main
+```
+
+Stop and ask on any other switch failure, a failed fetch, pull, or branch creation, or an existing
+local `<branch>`. The branch shape `<type>/<issue>-<slug>` matches repo history (e.g.
 `fix/686-vue-feature-props`).
 
 ## 3. Implement (full delivery workflow)

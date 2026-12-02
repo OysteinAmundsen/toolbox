@@ -449,11 +449,9 @@ export function measureRenderedRowHeights<T>(
 
   updateRowHeights(positionCache, heightChanges);
 
-  // Recompute stats
-  const measuredCount = hasChanges ? countMeasuredRows(positionCache) : 0;
-  const averageHeight = hasChanges ? calculateAverageHeight(positionCache, context.defaultHeight) : 0;
-
-  return { hasChanges, measuredCount, averageHeight };
+  const result = { hasChanges, measuredCount: 0, averageHeight: 0 };
+  if (hasChanges) computeAverageExcludingPluginRows(positionCache, rows, context.defaultHeight, undefined, result);
+  return result;
 }
 
 /**
@@ -464,6 +462,7 @@ export function measureRenderedRowHeights<T>(
  * @param rows - Row data array
  * @param defaultHeight - Default height if no measurements
  * @param getPluginHeight - Function to check if plugin manages row height
+ * @param result - Optional object to receive the statistics
  * @returns Object with measured count and average height
  */
 export function computeAverageExcludingPluginRows<T>(
@@ -471,6 +470,7 @@ export function computeAverageExcludingPluginRows<T>(
   rows: T[],
   defaultHeight: number,
   getPluginHeight?: (row: T, index: number) => number | undefined,
+  result?: { measuredCount: number; averageHeight: number },
 ): { measuredCount: number; averageHeight: number } {
   let measuredCount = 0;
   let totalMeasured = 0;
@@ -487,10 +487,10 @@ export function computeAverageExcludingPluginRows<T>(
     }
   }
 
-  return {
-    measuredCount,
-    averageHeight: measuredCount > 0 ? totalMeasured / measuredCount : defaultHeight,
-  };
+  const stats = result ?? { measuredCount: 0, averageHeight: 0 };
+  stats.measuredCount = measuredCount;
+  stats.averageHeight = measuredCount > 0 ? totalMeasured / measuredCount : defaultHeight;
+  return stats;
 }
 
 // #endregion

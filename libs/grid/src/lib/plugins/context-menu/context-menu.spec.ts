@@ -4,12 +4,13 @@ import {
   buildMenuItems,
   collapseSeparators,
   createMenuElement,
+  disposeMenu,
   focusFirstMenuItem,
   isItemDisabled,
   positionMenu,
   setupMenuKeyboard,
 } from './menu';
-import type { ContextMenuItem, ContextMenuParams } from './types';
+import type { ContextMenuConfig, ContextMenuItem, ContextMenuParams, ContextMenuSubPanelContext } from './types';
 
 /**
  * Creates mock context menu params for testing.
@@ -707,6 +708,484 @@ describe('contextMenu', () => {
         expect(subMenu?.lastElementChild?.getAttribute('data-id')).toBe('visible');
       });
     });
+
+    describe('flyouts (#922)', () => {
+      let menu: HTMLElement;
+      const key = (target: HTMLElement, k: string) =>
+        target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+      const flyoutOf = (item: HTMLElement) =>
+        item.querySelector<HTMLElement>(':scope > .tbw-context-submenu, :scope > .tbw-context-menu-subpanel');
+
+      function render(items: ContextMenuItem[], onClose = vi.fn()) {
+        menu = createMenuElement(items, params, onAction, undefined, onClose);
+        document.body.appendChild(menu);
+        setupMenuKeyboard(menu, onClose);
+        const item = (id: string) => menu.querySelector<HTMLElement>(`[data-id="${id}"]`) as HTMLElement;
+        return { item, onClose };
+      }
+
+      afterEach(() => {
+        menu?.remove();
+      });
+
+      it('marks flyout parents with aria-haspopup and toggles aria-expanded', () => {
+        const { item } = render([
+          { id: 'list', name: 'List', subMenu: [{ id: 'c', name: 'C' }] },
+          { id: 'panel', name: 'Panel', subPanel: vi.fn() },
+        ]);
+        expect(item('list').getAttribute('aria-haspopup')).toBe('menu');
+        expect(item('panel').getAttribute('aria-haspopup')).toBe('dialog');
+        expect(item('list').getAttribute('aria-expanded')).toBe('false');
+
+        item('list').dispatchEvent(new MouseEvent('mouseenter'));
+        expect(item('list').getAttribute('aria-expanded')).toBe('true');
+      });
+
+      it('opens a list flyout with ArrowRight, focuses its first item, and ArrowLeft returns focus', () => {
+        const { item } = render([{ id: 'p', name: 'P', subMenu: [{ id: 'c1', name: 'C1' }, { id: 'c2', name: 'C2' }] }]);
+        item('p').focus();
+
+        key(item('p'), 'ArrowRight');
+        const child = menu.querySelector<HTMLElement>('[data-id="c1"]');
+        expect(document.activeElement).toBe(child);
+
+        key(child as HTMLElement, 'ArrowDown');
+        expect(document.activeElement).toBe(menu.querySelector('[data-id="c2"]'));
+
+        key(document.activeElement as HTMLElement, 'ArrowLeft');
+        expect(flyoutOf(item('p'))).toBeNull();
+        expect(document.activeElement).toBe(item('p'));
+      });
+
+      it('opens a nested flyout two levels deep by keyboard and by click', () => {
+        const { item } = render([
+          { id: 'p', name: 'P', subMenu: [{ id: 'q', name: 'Q', subMenu: [{ id: 'c', name: 'C', action: vi.fn() }] }] },
+        ]);
+        item('p').focus();
+        key(item('p'), 'ArrowRight');
+        expect(document.activeElement).toBe(item('q'));
+
+        key(item('q'), 'ArrowRight');
+        expect(flyoutOf(item('q'))).not.toBeNull();
+        expect(document.activeElement).toBe(item('c'));
+
+        key(item('c'), 'ArrowLeft');
+        expect(flyoutOf(item('q'))).toBeNull();
+        item('q').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        expect(flyoutOf(item('q'))).not.toBeNull();
+      });
+
+      it('navigates only the items of the menu that owns focus', () => {
+        const { item } = render([
+          { id: 'p', name: 'P', subMenu: [{ id: 'c1', name: 'C1' }] },
+          { id: 'q', name: 'Q', action: vi.fn() },
+        ]);
+        item('p').focus();
+        key(item('p'), 'ArrowRight');
+
+        // One child only → ArrowDown wraps onto itself instead of leaking into the root menu.
+        key(document.activeElement as HTMLElement, 'ArrowDown');
+        expect(document.activeElement).toBe(menu.querySelector('[data-id="c1"]'));
+      });
+
+      it('Escape closes the innermost flyout first, then the menu', () => {
+        const { item, onClose } = render([{ id: 'p', name: 'P', subMenu: [{ id: 'c', name: 'C' }] }]);
+        item('p').focus();
+        key(item('p'), 'Enter');
+        expect(flyoutOf(item('p'))).not.toBeNull();
+
+        key(document.activeElement as HTMLElement, 'Escape');
+        expect(flyoutOf(item('p'))).toBeNull();
+        expect(onClose).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(item('p'));
+
+        key(item('p'), 'Escape');
+        expect(onClose).toHaveBeenCalledTimes(1);
+      });
+
+      it('clicking a flyout parent opens it without triggering an action or bubbling to the document', () => {
+        const { item } = render([{ id: 'p', name: 'P', action: vi.fn(), subMenu: [{ id: 'c', name: 'C' }] }]);
+        const docClick = vi.fn();
+        document.addEventListener('click', docClick);
+
+        item('p').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+        expect(flyoutOf(item('p'))).not.toBeNull();
+        expect(onAction).not.toHaveBeenCalled();
+        expect(docClick).not.toHaveBeenCalled();
+        document.removeEventListener('click', docClick);
+      });
+
+      it('does not open the flyout of a disabled parent', () => {
+        const { item } = render([{ id: 'p', name: 'P', disabled: true, subMenu: [{ id: 'c', name: 'C' }] }]);
+        item('p').dispatchEvent(new MouseEvent('mouseenter'));
+        expect(flyoutOf(item('p'))).toBeNull();
+      });
+
+      it('keeps a flyout open on mouseleave while focus is inside it, and closes it when a sibling is hovered', () => {
+        const { item } = render([
+          {
+            id: 'p',
+            name: 'P',
+            subPanel: (container) => {
+              container.appendChild(document.createElement('input'));
+            },
+          },
+          { id: 'q', name: 'Q', action: vi.fn() },
+        ]);
+        item('p').dispatchEvent(new MouseEvent('mouseenter'));
+        flyoutOf(item('p'))?.querySelector('input')?.focus();
+
+        item('p').dispatchEvent(new MouseEvent('mouseleave'));
+        expect(flyoutOf(item('p'))).not.toBeNull();
+
+        item('q').dispatchEvent(new MouseEvent('mouseenter'));
+        expect(flyoutOf(item('p'))).toBeNull();
+      });
+
+      it('opening a flyout by keyboard closes the flyout a sibling left open', () => {
+        const { item } = render([
+          { id: 'a', name: 'A', subMenu: [{ id: 'a1', name: 'A1', disabled: true }] },
+          { id: 'b', name: 'B', subMenu: [{ id: 'b1', name: 'B1' }] },
+        ]);
+        item('a').focus();
+        key(item('a'), 'Enter'); // nothing enabled inside → focus stays on A
+        key(item('a'), 'ArrowDown');
+        key(item('b'), 'ArrowRight');
+
+        expect(flyoutOf(item('a'))).toBeNull();
+        expect(flyoutOf(item('b'))).not.toBeNull();
+      });
+
+      it('ArrowLeft closes the focused item’s own open flyout when it has no enabled items', () => {
+        const { item } = render([{ id: 'p', name: 'P', subMenu: [{ id: 'c', name: 'C', disabled: true }] }]);
+        item('p').focus();
+        key(item('p'), 'Enter');
+        expect(flyoutOf(item('p'))).not.toBeNull();
+
+        key(item('p'), 'ArrowLeft');
+
+        expect(flyoutOf(item('p'))).toBeNull();
+        expect(document.activeElement).toBe(item('p'));
+      });
+
+      it('skips unfocusable controls when moving focus into a subPanel', () => {
+        const { item } = render([
+          {
+            id: 'p',
+            name: 'P',
+            subPanel: (container) => {
+              const unfocusable = document.createElement('input');
+              unfocusable.focus = () => undefined; // e.g. inside a hidden section
+              container.append(unfocusable, document.createElement('input'));
+            },
+          },
+        ]);
+        item('p').focus();
+
+        key(item('p'), 'ArrowRight');
+
+        expect(document.activeElement).toBe(flyoutOf(item('p'))?.querySelectorAll('input')[1]);
+      });
+
+      it('a panel control that handles Enter with ctx.back() does not reopen the flyout', () => {
+        const { item } = render([
+          {
+            id: 'p',
+            name: 'P',
+            subPanel: (container, ctx) => {
+              const back = document.createElement('button');
+              back.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') ctx.back();
+              });
+              container.appendChild(back);
+            },
+          },
+        ]);
+        item('p').focus();
+        key(item('p'), 'Enter');
+        const back = flyoutOf(item('p'))?.querySelector('button') as HTMLElement;
+        expect(document.activeElement).toBe(back);
+
+        key(back, 'Enter');
+
+        expect(flyoutOf(item('p'))).toBeNull();
+        expect(document.activeElement).toBe(item('p'));
+      });
+
+      it('Escape closes a hover-opened flyout while focus stays on its parent, before the menu', () => {
+        const { item, onClose } = render([{ id: 'p', name: 'P', subMenu: [{ id: 'c', name: 'C' }] }]);
+        item('p').focus();
+        item('p').dispatchEvent(new MouseEvent('mouseenter'));
+
+        key(item('p'), 'Escape');
+        expect(flyoutOf(item('p'))).toBeNull();
+        expect(onClose).not.toHaveBeenCalled();
+
+        key(item('p'), 'Escape');
+        expect(onClose).toHaveBeenCalledTimes(1);
+      });
+
+      it('Escape closes a submenu without enabled items first', () => {
+        const { item, onClose } = render([
+          { id: 'p', name: 'P', subMenu: [{ id: 'c', name: 'C', disabled: true }] },
+        ]);
+        item('p').focus();
+        key(item('p'), 'Enter');
+        expect(flyoutOf(item('p'))).not.toBeNull();
+        expect(document.activeElement).toBe(item('p'));
+
+        key(item('p'), 'Escape');
+
+        expect(flyoutOf(item('p'))).toBeNull();
+        expect(onClose).not.toHaveBeenCalled();
+      });
+
+      it('renders a subPanel into a labelled dialog and focuses its first control when opened by keyboard', () => {
+        const subPanel = vi.fn((container: HTMLElement) => {
+          container.appendChild(document.createElement('input'));
+        });
+        const { item } = render([{ id: 'p', name: 'Filter', subPanel }]);
+        item('p').focus();
+
+        key(item('p'), 'ArrowRight');
+
+        const panel = flyoutOf(item('p')) as HTMLElement;
+        expect(panel.classList.contains('tbw-context-menu-subpanel')).toBe(true);
+        expect(panel.getAttribute('role')).toBe('dialog');
+        expect(panel.getAttribute('aria-label')).toBe('Filter');
+        expect(subPanel).toHaveBeenCalledTimes(1);
+        expect(document.activeElement).toBe(panel.querySelector('input'));
+      });
+
+      it('subPanel keys stay with the content; Escape steps back to the parent item', () => {
+        const { item, onClose } = render([
+          {
+            id: 'p',
+            name: 'P',
+            subPanel: (container) => {
+              container.appendChild(document.createElement('input'));
+            },
+          },
+        ]);
+        item('p').focus();
+        key(item('p'), 'Enter');
+        const input = flyoutOf(item('p'))?.querySelector('input') as HTMLInputElement;
+
+        const arrow = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+        input.dispatchEvent(arrow);
+        expect(arrow.defaultPrevented).toBe(false);
+
+        key(input, 'Escape');
+        expect(flyoutOf(item('p'))).toBeNull();
+        expect(onClose).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(item('p'));
+      });
+
+      it('runs the subPanel cleanup once when the flyout closes, and on disposeMenu', () => {
+        const cleanupA = vi.fn();
+        const cleanupB = vi.fn();
+        const { item } = render([
+          { id: 'a', name: 'A', subPanel: () => cleanupA },
+          { id: 'b', name: 'B', subPanel: () => cleanupB },
+        ]);
+
+        item('a').dispatchEvent(new MouseEvent('mouseenter'));
+        item('a').dispatchEvent(new MouseEvent('mouseleave'));
+        expect(cleanupA).toHaveBeenCalledTimes(1);
+
+        item('b').dispatchEvent(new MouseEvent('mouseenter'));
+        disposeMenu(menu);
+        expect(cleanupB).toHaveBeenCalledTimes(1);
+        expect(menu.isConnected).toBe(false);
+        disposeMenu(menu);
+        expect(cleanupB).toHaveBeenCalledTimes(1);
+      });
+
+      it('hands subPanel renderers close() for the whole menu and back() for the flyout', () => {
+        let ctx: ContextMenuSubPanelContext | undefined;
+        const { item, onClose } = render([{ id: 'p', name: 'P', subPanel: (_c, c) => void (ctx = c) }]);
+        item('p').dispatchEvent(new MouseEvent('mouseenter'));
+
+        ctx?.back();
+        expect(flyoutOf(item('p'))).toBeNull();
+        expect(document.activeElement).toBe(item('p'));
+
+        item('p').dispatchEvent(new MouseEvent('mouseenter'));
+        ctx?.close();
+        expect(onClose).toHaveBeenCalledTimes(1);
+      });
+
+      it('makes a closed panel’s ctx a no-op, so a late async call cannot close what opened since', () => {
+        const contexts: ContextMenuSubPanelContext[] = [];
+        const { item, onClose } = render([{ id: 'p', name: 'P', subPanel: (_c, c) => void contexts.push(c) }]);
+        item('p').dispatchEvent(new MouseEvent('mouseenter'));
+        item('p').dispatchEvent(new MouseEvent('mouseleave'));
+        item('p').dispatchEvent(new MouseEvent('mouseenter'));
+        const [stale] = contexts;
+
+        stale.back();
+        stale.close();
+
+        expect(flyoutOf(item('p'))).not.toBeNull();
+        expect(onClose).not.toHaveBeenCalled();
+      });
+
+      it('re-positions a subPanel when its content resizes after rendering', () => {
+        let notify: () => void = () => undefined;
+        const disconnect = vi.fn();
+        const observe = vi.fn();
+        vi.stubGlobal(
+          'ResizeObserver',
+          class {
+            constructor(cb: () => void) {
+              notify = cb;
+            }
+            observe = observe;
+            disconnect = disconnect;
+          },
+        );
+        const { item } = render([{ id: 'p', name: 'P', subPanel: vi.fn() }]);
+        item('p').dispatchEvent(new MouseEvent('mouseenter'));
+        const panel = flyoutOf(item('p')) as HTMLElement;
+        expect(observe).toHaveBeenCalledWith(panel);
+        expect(panel.style.left).toBe('100%');
+
+        // Content arrives later and now overflows the right edge → flips.
+        const vw = window.innerWidth;
+        vi.spyOn(item('p'), 'getBoundingClientRect').mockReturnValue({ top: 0, left: vw - 300, right: vw - 100 } as DOMRect);
+        const rect = vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue({ width: 200, height: 100 } as DOMRect);
+        notify();
+        expect(panel.style.left).toBe('auto');
+        expect(panel.style.right).toBe('100%');
+
+        // Shrinks back → the flip is undone, not stacked onto `right`.
+        rect.mockReturnValue({ width: 50, height: 100 } as DOMRect);
+        notify();
+        expect(panel.style.left).toBe('100%');
+        expect(panel.style.right).toBe('');
+
+        item('p').dispatchEvent(new MouseEvent('mouseleave'));
+        expect(disconnect).toHaveBeenCalledTimes(1);
+        vi.unstubAllGlobals();
+      });
+
+      it('still runs the cleanup of a subPanel that closes the menu while rendering', () => {
+        const cleanup = vi.fn();
+        const { item } = render(
+          [
+            {
+              id: 'p',
+              name: 'P',
+              subPanel: (_c, ctx) => {
+                ctx.close();
+                return cleanup;
+              },
+            },
+          ],
+          vi.fn(() => disposeMenu(menu)),
+        );
+
+        item('p').dispatchEvent(new MouseEvent('mouseenter'));
+
+        expect(cleanup).toHaveBeenCalledTimes(1);
+      });
+
+      it('flips a flyout to the left and shifts it up when it would overflow the viewport', () => {
+        const { item } = render([{ id: 'p', name: 'P', subMenu: [{ id: 'c', name: 'C' }] }]);
+        const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+          top: window.innerHeight - 50,
+          bottom: window.innerHeight + 150,
+          left: window.innerWidth - 20,
+          right: window.innerWidth + 180,
+          width: 200,
+          height: 200,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect);
+
+        item('p').dispatchEvent(new MouseEvent('mouseenter'));
+        rect.mockRestore();
+
+        const flyout = flyoutOf(item('p')) as HTMLElement;
+        expect(flyout.style.left).toBe('auto');
+        expect(flyout.style.right).toBe('100%');
+        expect(flyout.style.top).toBe('-150px');
+      });
+
+      it('caps a flyout taller than the viewport at its height and scrolls inside', () => {
+        let notify: () => void = () => undefined;
+        vi.stubGlobal(
+          'ResizeObserver',
+          class {
+            constructor(cb: () => void) {
+              notify = cb;
+            }
+            observe = vi.fn();
+            disconnect = vi.fn();
+          },
+        );
+        const { item } = render([{ id: 'p', name: 'P', subPanel: vi.fn() }]);
+        const vh = window.innerHeight;
+        vi.spyOn(item('p'), 'getBoundingClientRect').mockReturnValue({ top: 120, left: 0, right: 100 } as DOMRect);
+        item('p').dispatchEvent(new MouseEvent('mouseenter'));
+        const panel = flyoutOf(item('p')) as HTMLElement;
+        const rect = vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue({ width: 100, height: vh + 200 } as DOMRect);
+
+        notify();
+        expect(panel.style.maxHeight).toBe(`${vh}px`);
+        expect(panel.style.overflowY).toBe('auto');
+        expect(panel.style.top).toBe('-120px');
+
+        // Content shrinks to fit → the cap is lifted again.
+        rect.mockReturnValue({ width: 100, height: 50 } as DOMRect);
+        notify();
+        expect(panel.style.maxHeight).toBe('');
+        expect(panel.style.overflowY).toBe('');
+        vi.unstubAllGlobals();
+      });
+
+      it('clamps a flyout inside the viewport, overlapping its parent, when neither side has room', () => {
+        const { item } = render([{ id: 'p', name: 'P', subMenu: [{ id: 'c', name: 'C' }] }]);
+        const vw = window.innerWidth;
+        const width = vw - 100; // fits the viewport, but neither beside x=100–260
+        vi.spyOn(item('p'), 'getBoundingClientRect').mockReturnValue({ top: 0, left: 100, right: 260 } as DOMRect);
+        const proto = vi
+          .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+          .mockReturnValue({ width, height: 50 } as DOMRect);
+
+        item('p').dispatchEvent(new MouseEvent('mouseenter'));
+        proto.mockRestore();
+
+        const flyout = flyoutOf(item('p')) as HTMLElement;
+        // Viewport x = max(0, vw - width) = 100 → relative to the parent's left (100) = 0px.
+        expect(flyout.style.left).toBe(`${Math.max(0, vw - width) - 100}px`);
+        expect(flyout.style.right).toBe('');
+      });
+
+      it('a panel control calling ctx.back() closes the flyout without it reopening', () => {
+        const { item } = render([
+          {
+            id: 'p',
+            name: 'P',
+            subPanel: (container, ctx) => {
+              const back = document.createElement('button');
+              back.textContent = 'Back';
+              back.addEventListener('click', () => ctx.back());
+              container.appendChild(back);
+            },
+          },
+        ]);
+        item('p').dispatchEvent(new MouseEvent('mouseenter'));
+
+        flyoutOf(item('p'))?.querySelector('button')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+        expect(flyoutOf(item('p'))).toBeNull();
+        expect(item('p').getAttribute('aria-expanded')).toBe('false');
+        expect(document.activeElement).toBe(item('p'));
+      });
+    });
   });
 
   describe('positionMenu', () => {
@@ -1019,96 +1498,159 @@ describe('contextMenu', () => {
     });
   });
 
-  describe('insertGroupSeparators', () => {
-    it('should insert separators between different order groups', () => {
-      const plugin = new ContextMenuPlugin();
-      const items = [
-        {
-          id: 'a',
-          label: 'A',
-          order: 20,
-          action: () => {
-            /* noop */
-          },
-        },
-        {
-          id: 'b',
-          label: 'B',
-          order: 21,
-          action: () => {
-            /* noop */
-          },
-        },
-        {
-          id: 'c',
-          label: 'C',
-          order: 30,
-          action: () => {
-            /* noop */
-          },
-        },
-      ];
+  describe('plugin item composition (#922)', () => {
+    const noop = () => undefined;
 
-      const result = plugin['insertGroupSeparators'](items);
+    function attachWith(responses: unknown[], config: ContextMenuConfig = {}) {
+      const plugin = new ContextMenuPlugin(config);
+      const grid = document.createElement('div');
+      Object.assign(grid, {
+        rows: [],
+        columns: [],
+        gridConfig: {},
+        effectiveConfig: {},
+        disconnectSignal: new AbortController().signal,
+        requestRender: vi.fn(),
+        requestAfterRender: vi.fn(),
+        getPluginByName: vi.fn(),
+        query: vi.fn((type: unknown) => (type === 'getContextMenuItems' ? responses : [])),
+        _hostElement: grid,
+      });
+      plugin.attach(grid as never);
+      return plugin;
+    }
 
-      // group 2 (20, 21) and group 3 (30) → separator between them
-      expect(result).toHaveLength(4);
-      expect(result[0].id).toBe('a');
-      expect(result[1].id).toBe('b');
-      expect(result[2].separator).toBe(true);
-      expect(result[3].id).toBe('c');
+    afterEach(() => {
+      vi.restoreAllMocks();
     });
 
-    it('should not insert separators within the same group', () => {
-      const plugin = new ContextMenuPlugin();
-      const items = [
-        {
-          id: 'a',
-          label: 'A',
-          order: 20,
-          action: () => {
-            /* noop */
-          },
-        },
-        {
-          id: 'b',
-          label: 'B',
-          order: 21,
-          action: () => {
-            /* noop */
-          },
-        },
-      ];
+    it('renders plugin items as one ordered block with no per-band separators', () => {
+      const plugin = attachWith([
+        [{ id: 'move', label: 'Move', order: 50, action: noop }],
+        [{ id: 'hide', label: 'Hide', order: 30, action: noop }],
+        [{ id: 'pin', label: 'Pin', order: 40, action: noop }],
+      ]);
+      vi.spyOn(console, 'warn').mockImplementation(noop);
 
-      const result = plugin['insertGroupSeparators'](items);
+      const result = plugin['collectPluginItems'](createMockParams({ isHeader: true }));
 
-      expect(result).toHaveLength(2);
-      expect(result.every((i) => !i.separator)).toBe(true);
+      expect(result.map((i) => i.id)).toEqual(['hide', 'pin', 'move']);
+      plugin.detach();
     });
 
-    it('should return empty array for empty input', () => {
-      const plugin = new ContextMenuPlugin();
-      const result = plugin['insertGroupSeparators']([]);
+    it('warns once (TBW026) when one plugin contributes several top-level items, without dropping any', () => {
+      const plugin = attachWith([
+        [
+          { id: 'x/a', label: 'A', action: noop },
+          { id: 'x/sep', label: '', separator: true, action: noop },
+          { id: 'x/b', label: 'B', action: noop },
+        ],
+        [{ id: 'y/only', label: 'Only', action: noop }],
+      ]);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(noop);
+      const params = createMockParams({ isHeader: true });
 
-      expect(result).toEqual([]);
+      const result = plugin['collectPluginItems'](params);
+      plugin['collectPluginItems'](params);
+
+      expect(result.filter((i) => !i.separator)).toHaveLength(3);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain('TBW026');
+      expect(warn.mock.calls[0][0]).toContain('x/a, x/b');
+      plugin.detach();
     });
 
-    it('should return single item unchanged', () => {
+    it('does not warn for a single item that nests its actions', () => {
+      const plugin = attachWith([
+        [{ id: 'p', label: 'P', action: noop, subMenu: [{ id: 'c1', label: 'C1', action: noop }, { id: 'c2', label: 'C2', action: noop }] }],
+      ]);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(noop);
+
+      plugin['collectPluginItems'](createMockParams({ isHeader: true }));
+
+      expect(warn).not.toHaveBeenCalled();
+      plugin.detach();
+    });
+
+    it("pluginItemLayout: 'flat' expands subMenus inline in their band, with dividers between bands", () => {
+      const subPanel = vi.fn();
+      const plugin = attachWith(
+        [
+          [
+            {
+              id: 'pin',
+              label: 'Pin',
+              order: 40,
+              action: noop,
+              subMenu: [
+                { id: 'pin-left', label: 'Left', action: noop },
+                { id: 'pin-right', label: 'Right', action: noop },
+              ],
+            },
+          ],
+          [{ id: 'hide', label: 'Hide', order: 30, action: noop }],
+          [{ id: 'panel', label: 'Panel', order: 31, action: noop, subPanel }],
+        ],
+        { pluginItemLayout: 'flat' },
+      );
+
+      const result = plugin['collectPluginItems'](createMockParams({ isHeader: true }));
+
+      expect(result.map((i) => (i.separator ? '|' : i.id))).toEqual(['hide', 'panel', '|', 'pin-left', 'pin-right']);
+      // A subPanel cannot be listed, so it stays a flyout item.
+      expect(result[1].subPanel).toBe(subPanel);
+      plugin.detach();
+    });
+
+    it("pluginItemLayout: 'flat' keeps the children of a disabled parent disabled", () => {
+      const plugin = attachWith(
+        [
+          [
+            {
+              id: 'move',
+              label: 'Move',
+              order: 50,
+              disabled: true,
+              action: noop,
+              subMenu: [{ id: 'left', label: 'Left', action: noop }],
+            },
+          ],
+        ],
+        { pluginItemLayout: 'flat' },
+      );
+
+      const [left] = plugin['collectPluginItems'](createMockParams({ isHeader: true }));
+
+      expect(left).toMatchObject({ id: 'left', disabled: true });
+      plugin.detach();
+    });
+
+    it("pluginItemLayout: 'nested' (default) keeps subMenu items as one slot", () => {
+      const plugin = attachWith([
+        [{ id: 'pin', label: 'Pin', order: 40, action: noop, subMenu: [{ id: 'l', label: 'L', action: noop }] }],
+        [{ id: 'hide', label: 'Hide', order: 30, action: noop }],
+      ]);
+
+      const result = plugin['collectPluginItems'](createMockParams({ isHeader: true }));
+
+      expect(result.map((i) => i.id)).toEqual(['hide', 'pin']);
+      plugin.detach();
+    });
+
+    it('converts nested subMenu items recursively and passes subPanel through', () => {
       const plugin = new ContextMenuPlugin();
-      const items = [
-        {
-          id: 'a',
-          label: 'A',
-          order: 10,
-          action: () => {
-            /* noop */
-          },
-        },
-      ];
+      const childAction = vi.fn();
+      const subPanel = vi.fn();
+      const [list, panel] = plugin['convertPluginItems']([
+        { id: 'p', label: 'P', action: noop, subMenu: [{ id: 'c', label: 'Child', disabled: true, action: childAction }] },
+        { id: 'q', label: 'Q', action: noop, subPanel },
+      ]);
 
-      const result = plugin['insertGroupSeparators'](items);
-
-      expect(result).toHaveLength(1);
+      expect(list.subMenu?.[0]).toMatchObject({ id: 'c', name: 'Child', disabled: true });
+      list.subMenu?.[0].action?.(createMockParams());
+      expect(childAction).toHaveBeenCalled();
+      expect(panel.subPanel).toBe(subPanel);
+      expect(panel.subMenu).toBeUndefined();
     });
   });
 
@@ -1279,6 +1821,98 @@ describe('contextMenu', () => {
       expect(document.querySelectorAll('.tbw-context-menu')).toHaveLength(0);
 
       plugin.detach();
+    });
+  });
+
+  describe('dismissal with flyouts (#922)', () => {
+    let plugin: ContextMenuPlugin;
+    const cleanup = vi.fn();
+
+    beforeEach(() => {
+      cleanup.mockClear();
+      plugin = new ContextMenuPlugin({
+        items: [
+          { id: 'off', name: 'Off', disabled: true, action: vi.fn() },
+          {
+            id: 'panel',
+            name: 'Panel',
+            subPanel: (container) => {
+              const list = document.createElement('div');
+              list.className = 'scroller';
+              container.appendChild(list);
+              return cleanup;
+            },
+          },
+        ],
+      });
+      const grid = document.createElement('div');
+      Object.assign(grid, {
+        rows: [{ id: 1 }],
+        columns: [{ field: 'id' }],
+        gridConfig: {},
+        effectiveConfig: {},
+        disconnectSignal: new AbortController().signal,
+        requestRender: vi.fn(),
+        requestAfterRender: vi.fn(),
+        getPluginByName: vi.fn(),
+        query: vi.fn(() => []),
+        _hostElement: grid,
+      });
+      grid.dispatchEvent = vi.fn();
+      document.body.appendChild(grid);
+      plugin.attach(grid as never);
+      plugin.showMenu(10, 10, { rowIndex: 0, field: 'id' });
+      document.querySelector<HTMLElement>('[data-id="panel"]')?.dispatchEvent(new MouseEvent('mouseenter'));
+    });
+
+    afterEach(() => {
+      plugin.detach();
+      document.body.innerHTML = '';
+    });
+
+    it('stays open when clicking or scrolling inside the menu', () => {
+      const scroller = document.querySelector('.tbw-context-menu-subpanel .scroller') as HTMLElement;
+      scroller.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      scroller.dispatchEvent(new Event('scroll'));
+      document.querySelector('[data-id="off"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+      expect(plugin.isMenuOpen()).toBe(true);
+      expect(document.querySelector('.tbw-context-menu-subpanel')).not.toBeNull();
+    });
+
+    it('still closes on an outside click, running the open subPanel cleanup', () => {
+      document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+      expect(plugin.isMenuOpen()).toBe(false);
+      expect(document.querySelector('.tbw-context-menu')).toBeNull();
+      expect(cleanup).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs the subPanel cleanup on hideMenu', () => {
+      plugin.hideMenu();
+      expect(cleanup).toHaveBeenCalledTimes(1);
+    });
+
+    it('document Escape closes a hover-opened flyout first, then the menu', () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(document.querySelector('.tbw-context-menu-subpanel')).toBeNull();
+      expect(cleanup).toHaveBeenCalledTimes(1);
+      expect(plugin.isMenuOpen()).toBe(true);
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(plugin.isMenuOpen()).toBe(false);
+    });
+
+    it('keeps the menu open when a panel control removes its own flyout mid-click', () => {
+      const parent = document.querySelector<HTMLElement>('[data-id="panel"]') as HTMLElement;
+      const scroller = parent.querySelector('.scroller') as HTMLElement;
+      // Same effect as a control calling ctx.back(): the flyout is gone before the click bubbles.
+      scroller.addEventListener('click', () => parent.dispatchEvent(new MouseEvent('mouseleave')));
+
+      scroller.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+      expect(parent.querySelector('.tbw-context-menu-subpanel')).toBeNull();
+      expect(plugin.isMenuOpen()).toBe(true);
     });
   });
 

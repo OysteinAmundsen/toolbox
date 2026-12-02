@@ -420,7 +420,10 @@ test.describe('Promo — capability reel', () => {
       await expect.poll(() => items.count()).toBeGreaterThan(1);
     });
 
-    await say(page, 'Escape closes it.');
+    await say(page, 'Escape backs out one level at a time.');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tbw-context-submenu')).toHaveCount(0);
+    await expect(menu).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
 

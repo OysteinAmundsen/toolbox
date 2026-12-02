@@ -87,6 +87,8 @@ export const PLUGIN_ALIAS_COLLAPSE = 'TBW023' as const;
 export const PLUGIN_EVENT_ERROR = 'TBW024' as const;
 /** Conflicting config values found while merging alias-collapsed plugin instances. */
 export const PLUGIN_ALIAS_CONFIG_CONFLICT = 'TBW025' as const;
+/** A plugin contributed more than one top-level context-menu item (one slot per plugin). */
+export const CONTEXT_MENU_SLOT_OVERFLOW = 'TBW026' as const;
 
 // --- Feature registry (030–039) ---
 /** Feature was re-registered (overwritten). */
@@ -193,6 +195,7 @@ export type DiagnosticCode =
   | typeof PLUGIN_ALIAS_COLLAPSE
   | typeof PLUGIN_EVENT_ERROR
   | typeof PLUGIN_ALIAS_CONFIG_CONFLICT
+  | typeof CONTEXT_MENU_SLOT_OVERFLOW
   | typeof FEATURE_REREGISTERED
   | typeof FEATURE_NOT_IMPORTED
   | typeof FEATURE_MISSING_DEP

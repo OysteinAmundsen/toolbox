@@ -103,7 +103,7 @@ Keyboard shortcuts that depend on a plugin being installed are documented on eac
 - [**Clipboard**](/grid/plugins/clipboard/#keyboard-shortcuts) — <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>C</kbd> / <kbd>V</kbd>
 - [**Row Drag & Drop**](/grid/plugins/row-drag-drop/#keyboard-shortcuts) — <kbd>Alt</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd> moves the focused row (requires `enableKeyboard`)
 - [**Reorder Columns**](/grid/plugins/reorder-columns/#keyboard-shortcuts) — <kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>→</kbd> moves the focused column
-- [**Context Menu**](/grid/plugins/context-menu/) — <kbd>Shift</kbd> + <kbd>F10</kbd> or the dedicated <kbd>☰ Menu</kbd> key opens the menu at the focused cell (syncing the selection exactly as a right-click does); <kbd>↑</kbd>/<kbd>↓</kbd> navigates, <kbd>Enter</kbd>/<kbd>Space</kbd> activates, <kbd>Esc</kbd> closes
+- [**Context Menu**](/grid/plugins/context-menu/) — <kbd>Shift</kbd> + <kbd>F10</kbd> or the dedicated <kbd>☰ Menu</kbd> key opens the menu at the focused cell (syncing the selection exactly as a right-click does); <kbd>↑</kbd>/<kbd>↓</kbd> navigates, <kbd>Enter</kbd>/<kbd>Space</kbd> activates, <kbd>→</kbd> opens a submenu or flyout and <kbd>←</kbd> closes it, <kbd>Esc</kbd> closes the innermost flyout and then the menu
 - [**Row Grouping**](/grid/plugins/grouping-rows/) — <kbd>Space</kbd> toggles expand/collapse on a group or tree node (Tree, Master-Detail expander and Pivot rows too); a Space typed into an editor or other input stays with that input
 
 ## Focus Management
@@ -292,7 +292,7 @@ therefore ships a pointer path for every drag:
 | Drag operation      | Pointer alternative                                                            |
 | ------------------- | ------------------------------------------------------------------------------ |
 | Resize a column     | **Tap** (don't drag) the resize handle → a popover with − / width / + / Reset  |
-| [Reorder a column](/grid/plugins/reorder-columns/#accessibility) | Right-click, long-press or <kbd>Shift</kbd> + <kbd>F10</kbd> the header → Move left / right / to start / to end |
+| [Reorder a column](/grid/plugins/reorder-columns/#accessibility) | Right-click, long-press or <kbd>Shift</kbd> + <kbd>F10</kbd> the header → Move left / right / to start / to end (under **Move Column** when the Context Menu plugin is installed) |
 | [Reorder a column group](/grid/plugins/reorder-columns/#accessibility) | Same menu on the group header cell → moves the whole fragment past its whole neighbour |
 | [Reorder a row](/grid/plugins/row-drag-drop/#accessibility) | **Tap** the row drag handle → Move up / down / to top / to bottom              |
 | [Move a row to another grid](/grid/plugins/row-drag-drop/#accessibility) | Same menu → Copy to / Send to, one entry per connected grid             |

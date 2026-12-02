@@ -458,9 +458,16 @@ describe('ReorderPlugin (class)', () => {
       const contributed = plugin.handleQuery({
         type: 'getContextMenuItems',
         context: { isHeader: true, field: 'name' },
-      } as any) as Array<{ label: string; disabled?: boolean }>;
+      } as any) as Array<{ label: string; subMenu: Array<{ label: string; disabled?: boolean }> }>;
 
-      expect(contributed.map((i) => i.label)).toEqual(['Move left', 'Move right', 'Move to start', 'Move to end']);
+      // One slot (#922): the moves are nested under a single "Move Column" item.
+      expect(contributed.map((i) => i.label)).toEqual(['Move Column']);
+      expect(contributed[0].subMenu.map((i) => i.label)).toEqual([
+        'Move left',
+        'Move right',
+        'Move to start',
+        'Move to end',
+      ]);
       // A cell right-click is not a column operation.
       expect(plugin.handleQuery({ type: 'getContextMenuItems', context: { isHeader: false } } as any)).toBeUndefined();
     });

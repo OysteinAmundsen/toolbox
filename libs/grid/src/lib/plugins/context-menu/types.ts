@@ -27,6 +27,30 @@ export interface ContextMenuItem {
   action?: (params: ContextMenuParams) => void;
   /** Nested submenu items */
   subMenu?: ContextMenuItem[];
+  /**
+   * Render arbitrary content into a flyout instead of a list of sub-items — for
+   * example a small form. Called when the item is hovered, clicked, or opened with
+   * <kbd>→</kbd>/<kbd>Enter</kbd>/<kbd>Space</kbd>. `action` is not invoked for
+   * such an item.
+   *
+   * Return a cleanup function to release resources; it runs whenever the flyout
+   * closes (pointer leaves it, <kbd>Escape</kbd>, or the whole menu closes).
+   *
+   * @example
+   * ```ts
+   * {
+   *   id: 'rename',
+   *   name: 'Rename',
+   *   subPanel: (container, ctx) => {
+   *     const input = document.createElement('input');
+   *     input.addEventListener('change', () => { rename(input.value); ctx.close(); });
+   *     container.appendChild(input);
+   *   },
+   * }
+   * ```
+   * @since 3.13.0
+   */
+  subPanel?: ContextMenuSubPanelRenderer;
   /** Whether this is a separator (id and name required but ignored) */
   separator?: boolean;
   /**
@@ -48,6 +72,27 @@ export interface ContextMenuItem {
   /** Optional CSS class to add to the menu item */
   cssClass?: string;
 }
+
+/**
+ * Controls handed to a {@link ContextMenuSubPanelRenderer}.
+ * @since 3.13.0
+ */
+export interface ContextMenuSubPanelContext {
+  /** Close the whole context menu (e.g. after the panel applied its change). */
+  close(): void;
+  /** Close only this flyout and return focus to the menu item that opened it. */
+  back(): void;
+}
+
+/**
+ * Renders rich content into a context-menu flyout. Return a cleanup function to
+ * release resources when the flyout closes.
+ * @since 3.13.0
+ */
+export type ContextMenuSubPanelRenderer = (
+  container: HTMLElement,
+  ctx: ContextMenuSubPanelContext,
+) => void | (() => void);
 
 /**
  * Parameters passed to context menu callbacks.
@@ -91,6 +136,22 @@ export interface ContextMenuParams {
 export interface ContextMenuConfig {
   /** Menu items - static array or function returning items */
   items?: ContextMenuItem[] | ((params: ContextMenuParams) => ContextMenuItem[]);
+  /**
+   * How items contributed by other plugins (Filtering, Visibility, Pinned Columns,
+   * Reorder Columns, Selection, …) are laid out.
+   *
+   * - `'nested'` (default): each plugin takes one slot. A plugin with several actions
+   *   shows a single item that opens them in a flyout (e.g. `Pin Column ▸`).
+   * - `'flat'`: every plugin action is listed directly in the menu, with a divider
+   *   between plugin groups. Items that render rich content (`subPanel`) still open
+   *   as a flyout, since they cannot be shown as a list.
+   *
+   * Your own `items` are never rearranged.
+   *
+   * @default 'nested'
+   * @since 3.13.0
+   */
+  pluginItemLayout?: 'nested' | 'flat';
 }
 
 /**
@@ -100,6 +161,12 @@ export interface ContextMenuConfig {
  * items to the right-click context menu. Unlike user-configured `ContextMenuItem`,
  * these are lightweight and statically typed — no dynamic `disabled`/`hidden` callbacks
  * (the plugin decides at query time what to include).
+ *
+ * **One slot per plugin:** return at most **one** top-level item per menu. Put any
+ * further actions in that item's {@link HeaderContextMenuItem.subMenu | subMenu}
+ * (a list flyout) or {@link HeaderContextMenuItem.subPanel | subPanel} (rich
+ * content). This keeps the menu short no matter how many plugins contribute; a
+ * development warning (`TBW026`) names any plugin that returns more.
  *
  * @example
  * ```typescript
@@ -127,7 +194,7 @@ export interface HeaderContextMenuItem {
   shortcut?: string | string[];
   /** Whether the item is disabled */
   disabled?: boolean;
-  /** Action handler when the item is clicked */
+  /** Action handler when the item is clicked. Not invoked when `subMenu` or `subPanel` is set. */
   action: () => void;
   /** Whether this is a separator (only `id` is required) */
   separator?: boolean;
@@ -138,8 +205,20 @@ export interface HeaderContextMenuItem {
    * Lower values appear first. Default is `100`.
    * Built-in ranges: sort (10-19), filter (20-29), visibility (30-39),
    * pinning (40-49), column move (50-59), selection (60-69).
+   * Ignored on items inside a `subMenu` (array order is used).
    */
   order?: number;
+  /**
+   * Nested items shown in a list flyout when this item is hovered or opened
+   * with the keyboard. Use it to keep a plugin to one top-level slot.
+   * @since 3.13.0
+   */
+  subMenu?: HeaderContextMenuItem[];
+  /**
+   * Rich content shown in a flyout instead of a list. See {@link ContextMenuItem.subPanel}.
+   * @since 3.13.0
+   */
+  subPanel?: ContextMenuSubPanelRenderer;
 }
 
 /**

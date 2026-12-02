@@ -18,7 +18,7 @@ import { resolveFeatures } from './internal/feature-hook';
 import { FocusManager, setupFocusTracking } from './internal/focus-manager';
 import { renderHeader } from './internal/header';
 import { cancelIdle, scheduleIdle } from './internal/idle-scheduler';
-import { ensureCellVisible } from './internal/keyboard';
+import { dispatchCellActivate, ensureCellVisible } from './internal/keyboard';
 import {
   createLoadingOverlay,
   hideLoadingOverlay,
@@ -47,12 +47,12 @@ import {
   validatePluginIncompatibilities,
   validatePluginProperties,
 } from './internal/validate-config';
-import { accessorCacheRevision, readCellField } from './internal/value-accessor';
+import { accessorCacheRevision } from './internal/value-accessor';
 import { indexOfColumn } from './internal/utils';
 import { computeRowsTranslateY } from './internal/virtualization';
 import { VirtualizationManager } from './internal/virtualization-manager';
-import type { AfterCellRenderContext, AfterRowRenderContext, CellMouseEvent, ScrollEvent } from './plugin';
-import type { BaseGridPlugin, CellClickEvent, HeaderClickEvent, RowClickEvent } from './plugin/base-plugin';
+import type { ScrollEvent } from './plugin';
+import type { BaseGridPlugin, HeaderClickEvent, RowClickEvent } from './plugin/base-plugin';
 import { PluginManager } from './plugin/plugin-manager';
 import { gridStyles as styles } from './styles';
 import type {
@@ -2278,16 +2278,6 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     this.#scheduler.requestPhase(phase, source);
   }
 
-  /** @internal Plugin-specific row height override. */
-  _getPluginRowHeight(row: T, index: number): number | undefined {
-    return this.#pluginManager?.getRowHeight?.(row, index);
-  }
-
-  /** @internal Let plugins adjust the virtual start index backwards. */
-  _adjustPluginVirtualStart(start: number, scrollTop: number, rowHeight: number): number | undefined {
-    return this.#pluginManager?.adjustVirtualStart(start, scrollTop, rowHeight);
-  }
-
   /** @internal Run plugin afterRender hooks. */
   _afterPluginRender(): void {
     this.#pluginManager?.afterRender();
@@ -2297,11 +2287,6 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     // it is a no-op unless the header count actually moved.
     syncHeaderRowCount(this);
     this._updateAriaCounts(this._rows.length);
-  }
-
-  /** @internal Emit a plugin event through the plugin manager. */
-  _emitPluginEvent(event: string, detail: unknown): void {
-    this.#pluginManager?.emitPluginEvent(event, detail);
   }
 
   // --- Scheduler pipeline methods ---
@@ -2713,37 +2698,14 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
    * @fires cell-click - Emitted after plugins process the click, with full cell context
    */
   _dispatchCellClick(event: MouseEvent, rowIndex: number, colIndex: number, cellEl: HTMLElement): boolean {
-    const row = this._rows[rowIndex];
     // colIndex from data-col is a visible-column index (rendering uses _visibleColumns).
     // Use _visibleColumns so the resolved column matches the clicked cell.
-    const col = this._visibleColumns[colIndex];
-    if (!row || !col) return false;
+    if (!this._rows[rowIndex] || !this._visibleColumns[colIndex]) return false;
 
-    const field = col.field;
-    const cellClickEvent: CellClickEvent = {
-      row,
-      rowIndex,
-      colIndex,
-      column: col,
-      field,
-      value: readCellField(row, field),
-      cellEl,
-      originalEvent: event,
-    };
-
-    // Emit cell-activate FIRST (cancelable) - consumers can prevent plugin behavior
-    const activateEvent = new CustomEvent('cell-activate', {
-      cancelable: true,
-      bubbles: true,
-      composed: true,
-      detail: { ...cellClickEvent, trigger: 'pointer' as const },
-    });
-    this.dispatchEvent(activateEvent);
-
-    // If consumer canceled, don't let plugins handle it
-    if (activateEvent.defaultPrevented) {
-      return true; // Treated as "handled"
-    }
+    // Emit cell-activate FIRST (cancelable) - consumers can prevent plugin behavior.
+    // A cancelled activation is treated as "handled".
+    const cellClickEvent = dispatchCellActivate(this, rowIndex, colIndex, cellEl, 'pointer', event);
+    if (!cellClickEvent) return true;
 
     // Let plugins handle (editing, selection, etc.)
     const handled = this.#pluginManager?.onCellClick(cellClickEvent) ?? false;
@@ -2800,35 +2762,6 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
   }
 
   /**
-   * Dispatch a keyboard event to the plugin system.
-   * Returns true if any plugin handled the event.
-   */
-  _dispatchKeyDown(event: KeyboardEvent): boolean {
-    return this.#pluginManager?.onKeyDown(event) ?? false;
-  }
-
-  /**
-   * Get horizontal scroll boundary offsets from plugins.
-   * Used by keyboard navigation to ensure focused cells are fully visible
-   * when plugins like pinned columns obscure part of the scroll area.
-   */
-  _getHorizontalScrollOffsets(
-    rowEl?: HTMLElement,
-    focusedCell?: HTMLElement,
-  ): { left: number; right: number; skipScroll?: boolean } {
-    return this.#pluginManager?.getHorizontalScrollOffsets(rowEl, focusedCell) ?? { left: 0, right: 0 };
-  }
-
-  /**
-   * Get vertical scroll boundary offsets from plugins.
-   * Used by keyboard navigation so a focused row is not left hidden beneath an
-   * overlay such as the sticky-rows clones (WCAG 2.2 SC 2.4.11).
-   */
-  _getVerticalScrollOffsets(focusedRowIndex?: number): { top: number; bottom: number; skipScroll?: boolean } {
-    return this.#pluginManager?.getVerticalScrollOffsets(focusedRowIndex) ?? { top: 0, bottom: 0 };
-  }
-
-  /**
    * Query plugins with a simplified API.
    * This is a convenience wrapper around `queryPlugins` that uses a flat signature.
    *
@@ -2848,84 +2781,6 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
    */
   query<T>(type: string, context: unknown): T[] {
     return this.#pluginManager?.queryPlugins<T>({ type, context }) ?? [];
-  }
-
-  /**
-   * Dispatch cell mouse events for drag operations.
-   * Returns true if any plugin started a drag.
-   * @group Event Dispatching
-   * @internal Plugin API - called by event-delegation.ts
-   */
-  _dispatchCellMouseDown(event: CellMouseEvent): boolean {
-    return this.#pluginManager?.onCellMouseDown(event) ?? false;
-  }
-
-  /**
-   * Dispatch cell mouse move during drag.
-   * @group Event Dispatching
-   * @internal Plugin API - called by event-delegation.ts
-   */
-  _dispatchCellMouseMove(event: CellMouseEvent): void {
-    this.#pluginManager?.onCellMouseMove(event);
-  }
-
-  /**
-   * Dispatch cell mouse up to end drag.
-   * @group Event Dispatching
-   * @internal Plugin API - called by event-delegation.ts
-   */
-  _dispatchCellMouseUp(event: CellMouseEvent): void {
-    this.#pluginManager?.onCellMouseUp(event);
-  }
-
-  /**
-   * Call afterCellRender hook on all plugins.
-   * This is called by rows.ts for each cell after it's rendered,
-   * allowing plugins to modify cells during render rather than
-   * requiring expensive post-render DOM queries.
-   *
-   * @group Plugin Hooks
-   * @internal Plugin API - called by rows.ts
-   */
-  _afterCellRender(context: AfterCellRenderContext<T>): void {
-    // Cast needed because PluginManager uses unknown for row type
-    this.#pluginManager?.afterCellRender(context as AfterCellRenderContext);
-  }
-
-  /**
-   * Check if any plugin has registered an afterCellRender hook.
-   * Used to skip the hook call entirely for performance when no plugins need it.
-   *
-   * @group Plugin Hooks
-   * @internal Plugin API - called by rows.ts
-   */
-  _hasAfterCellRenderHook(): boolean {
-    return this.#pluginManager?.hasAfterCellRenderHook() ?? false;
-  }
-
-  /**
-   * Call afterRowRender hook on all plugins that have registered for it.
-   * Called by rows.ts after each row is completely rendered.
-   *
-   * @param context - Context containing row data, index, and DOM element
-   *
-   * @group Plugin Hooks
-   * @internal Plugin API - called by rows.ts
-   */
-  _afterRowRender(context: AfterRowRenderContext<T>): void {
-    // Cast needed because PluginManager uses unknown for row type
-    this.#pluginManager?.afterRowRender(context as AfterRowRenderContext);
-  }
-
-  /**
-   * Check if any plugin has registered an afterRowRender hook.
-   * Used to skip the hook call entirely for performance when no plugins need it.
-   *
-   * @group Plugin Hooks
-   * @internal Plugin API - called by rows.ts
-   */
-  _hasAfterRowRenderHook(): boolean {
-    return this.#pluginManager?.hasAfterRowRenderHook() ?? false;
   }
 
   /**

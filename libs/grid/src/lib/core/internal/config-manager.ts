@@ -977,36 +977,13 @@ export class ConfigManager<T = unknown> {
 
     this.#lightDomObserver = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
-        // Check added nodes
-        for (const node of mutation.addedNodes) {
-          if (node.nodeType !== Node.ELEMENT_NODE) continue;
-          const el = node as Element;
-          const tagName = el.tagName.toLowerCase();
-
-          // Check if any handler is interested in this element
-          if (this.#lightDomHandlers.has(tagName)) {
-            pendingCallbacks.add(tagName);
-          }
-        }
-
-        // Check removed nodes
-        for (const node of mutation.removedNodes) {
-          if (node.nodeType !== Node.ELEMENT_NODE) continue;
-          const el = node as Element;
-          const tagName = el.tagName.toLowerCase();
-
-          if (this.#lightDomHandlers.has(tagName)) {
-            pendingCallbacks.add(tagName);
-          }
-        }
-
-        // Check for attribute changes
-        if (mutation.type === 'attributes' && mutation.target.nodeType === Node.ELEMENT_NODE) {
-          const el = mutation.target as Element;
-          const tagName = el.tagName.toLowerCase();
-          if (this.#lightDomHandlers.has(tagName)) {
-            pendingCallbacks.add(tagName);
-          }
+        // Attribute changes concern the target; child-list changes the added/removed nodes.
+        const nodes =
+          mutation.type === 'attributes' ? [mutation.target] : [...mutation.addedNodes, ...mutation.removedNodes];
+        for (const node of nodes) {
+          // Only elements carry a tag name (text/comment nodes do not).
+          const tagName = (node as Element).tagName?.toLowerCase();
+          if (tagName && this.#lightDomHandlers.has(tagName)) pendingCallbacks.add(tagName);
         }
       }
 

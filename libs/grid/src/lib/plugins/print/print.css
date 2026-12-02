@@ -141,3 +141,16 @@
     margin: 1cm;
   }
 }
+
+/* Print icon (moved from core — only rendered by this plugin's toolbar button). */
+@layer tbw-plugins {
+  tbw-grid {
+    --tbw-icon-print: '🖨️';
+    --tbw-icon-print-mask: none;
+
+    [data-icon='print']:empty::before {
+      content: var(--tbw-icon-print);
+      mask-image: var(--tbw-icon-print-mask);
+    }
+  }
+}

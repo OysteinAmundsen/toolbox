@@ -96,10 +96,10 @@ Loaded on demand from `.github/knowledge/` — read relevant files before starti
 | `adapters-angular`           | Angular adapter             | `mountComponentRenderer`, per-feature directives, ng-packagr secondary entries                                              |
 | `build-and-deploy`           | Build, CI, tooling          | Vite config, bundle budgets, Nx/tsconfig, dependency clusters, CI pipeline, workspace tooling                               |
 | `bench-regression`           | Benchmark regression        | Vitest measurements, CI comparison, uncertainty bounds                                                                      |
-| `demos-layout`               | Demo applications           | Route shells, shared fixtures, cross-framework parity                                                                       |
+| `demos-layout`               | Demo applications           | Route shells, shared fixtures, cross-framework parity, demo CSS aliases                                                     |
 | `release-versioning`         | Release & versioning        | release-please branch model, `Release-As` recipes, peer-dep cascade, dist-tags, `@since`, v3 cleanup plan                   |
 | `docs-agent-endpoints`       | Agent doc endpoints         | llms.txt / llms-full.txt / per-framework variants, MDX→markdown transform, docs `outDir`                                    |
-| `build-css`                  | Styling & CSS               | CSS layers, custom properties, partials, themes, style injection, demo-asset aliases                                        |
+| `build-css`                  | Styling & CSS               | CSS layers, custom properties, partials, themes, style injection, icon ownership                                            |
 | `data-flow-traces`           | End-to-end operation maps   | First render, property change, sort, scroll, edit, tree expand, config merge                                                |
 
 > **Schema:** Each entry uses structured notation — OWNS, READS FROM, WRITES TO, INVARIANT, FLOW, TENSION, DECIDED — optimized for fast scanning and mental model reconstruction.

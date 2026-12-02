@@ -26,8 +26,7 @@
       --tbw-focus-outline: 2px solid Highlight;
       --tbw-range-border-color: Highlight;
 
-      .cell:focus,
-      .cell.active-cell {
+      .cell:focus {
         outline: 2px solid Highlight !important;
         outline-offset: -2px;
       }

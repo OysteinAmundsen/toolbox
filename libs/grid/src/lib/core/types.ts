@@ -446,15 +446,36 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
   __hasSpecialColumns?: boolean;
   /** Cached flag for whether any plugin has renderRow hooks. @internal */
   __hasRenderRowPlugins?: boolean;
-  /** @internal Access the plugin manager's cached state. */
+  /** @internal Access the plugin manager (hook dispatch, cached state). */
   _pluginManager?: {
     _hasRowStructurePlugins: boolean;
     /** Emit an event on the plugin event bus (does not dispatch a DOM event). */
-    emitPluginEvent?: <D>(eventType: string, detail: D) => void;
+    emitPluginEvent<D>(eventType: string, detail: D): void;
     /** Let plugins contribute to the effective config during merge (mutates in place). */
     processConfig?(config: GridConfig): void;
     /** Whether any attached plugin implements `getRowHeight()`. */
     hasRowHeightPlugin?(): boolean;
+    /** Plugin row height override for a row (first defined answer wins). */
+    getRowHeight(row: unknown, index: number): number | undefined;
+    /** Let plugins extend the virtual window start backwards. */
+    adjustVirtualStart(start: number, scrollTop: number, rowHeight: number): number;
+    /** Dispatch keydown to plugins; `true` when a plugin handled it. */
+    onKeyDown(event: KeyboardEvent): boolean;
+    /** Cell drag dispatch; `onCellMouseDown` returns `true` when a plugin started a drag. */
+    onCellMouseDown(event: CellMouseEvent): boolean;
+    onCellMouseMove(event: CellMouseEvent): boolean;
+    onCellMouseUp(event: CellMouseEvent): boolean;
+    /** Per-cell / per-row render hooks (render hot path — gate on the `hasAfter*Hook()` flags). */
+    afterCellRender(context: AfterCellRenderContext): void;
+    hasAfterCellRenderHook(): boolean;
+    afterRowRender(context: AfterRowRenderContext): void;
+    hasAfterRowRenderHook(): boolean;
+    /** Scroll-boundary offsets plugins paint over the scroll area (pinned columns, sticky rows). */
+    getHorizontalScrollOffsets(
+      rowEl?: HTMLElement,
+      focusedCell?: HTMLElement,
+    ): { left: number; right: number; skipScroll?: boolean };
+    getVerticalScrollOffsets(focusedRowIndex?: number): { top: number; bottom: number; skipScroll?: boolean };
   };
   _gridTemplate: string;
   _virtualization: VirtualState;
@@ -512,29 +533,6 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
   _dispatchRowClick?: (event: MouseEvent, rowIndex: number, row: any, rowEl: HTMLElement) => boolean;
   /** Dispatch header click to plugin system, returns true if handled */
   _dispatchHeaderClick?: (event: MouseEvent | KeyboardEvent, col: ColumnConfig, headerEl: HTMLElement) => boolean;
-  /** Dispatch keydown to plugin system, returns true if handled */
-  _dispatchKeyDown?: (event: KeyboardEvent) => boolean;
-  /** Dispatch cell mouse events for drag operations. Returns true if any plugin started a drag. */
-  _dispatchCellMouseDown?: (event: CellMouseEvent) => boolean;
-  /** Dispatch cell mouse move during drag. */
-  _dispatchCellMouseMove?: (event: CellMouseEvent) => void;
-  /** Dispatch cell mouse up to end drag. */
-  _dispatchCellMouseUp?: (event: CellMouseEvent) => void;
-  /** Call afterCellRender hook on all plugins. Called from rows.ts after each cell is rendered. @internal */
-  _afterCellRender?: (context: AfterCellRenderContext<T>) => void;
-  /** Check if any plugin has registered an afterCellRender hook. Used to skip hook call for performance. @internal */
-  _hasAfterCellRenderHook?: () => boolean;
-  /** Call afterRowRender hook on all plugins. Called from rows.ts after each row is rendered. @internal */
-  _afterRowRender?: (context: AfterRowRenderContext<T>) => void;
-  /** Check if any plugin has registered an afterRowRender hook. Used to skip hook call for performance. @internal */
-  _hasAfterRowRenderHook?: () => boolean;
-  /** Get horizontal scroll boundary offsets from plugins */
-  _getHorizontalScrollOffsets?: (
-    rowEl?: HTMLElement,
-    focusedCell?: HTMLElement,
-  ) => { left: number; right: number; skipScroll?: boolean };
-  /** Get vertical scroll boundary offsets from plugins that overlay the rows viewport */
-  _getVerticalScrollOffsets?: (focusedRowIndex?: number) => { top: number; bottom: number; skipScroll?: boolean };
   /** Request emission of column-state-change event (debounced) */
   requestStateChange?: () => void;
 
@@ -550,10 +548,7 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
   /** @internal Record `_rows` as the row model of the current inputs (#710); `sortOnly` for direct sorts. */
   _markRowModelCurrent?(sortOnly?: boolean): void;
   /** @internal */ _emitDataChange(): void;
-  /** @internal */ _getPluginRowHeight(row: T, index: number): number | undefined;
-  /** @internal */ _adjustPluginVirtualStart(start: number, scrollTop: number, rowHeight: number): number | undefined;
   /** @internal */ _afterPluginRender(): void;
-  /** @internal */ _emitPluginEvent(event: string, detail: unknown): void;
   /**
    * Dispatch a synchronous query to all plugins that declare it, collecting
    * their responses. Used by core row mutations to let data plugins (e.g.
@@ -2017,15 +2012,6 @@ export interface RowElementInternal extends HTMLElement {
   __hasCellLoading?: boolean;
   /** Last `aria-rowindex` value written, so unchanged rows skip the attribute mutation */
   __ariaRowIndex?: number;
-}
-
-/**
- * Type-safe access to element.part API (DOMTokenList-like).
- * Used for CSS ::part styling support.
- * @internal
- */
-export interface ElementWithPart {
-  part?: DOMTokenList;
 }
 
 /**
@@ -3963,17 +3949,17 @@ export interface GridIcons {
   sortDesc?: IconValue;
   /** Sort neutral/unsorted indicator. Default: '⇅' */
   sortNone?: IconValue;
-  /** Submenu arrow for context menus. Default: '▶' */
+  /** Submenu arrow for context menus. Default: '▶'. Only rendered by the ContextMenu plugin. */
   submenuArrow?: IconValue;
-  /** Drag handle icon for reordering. Default: '⋮⋮' */
+  /** Drag handle icon for reordering. Default: '⋮⋮'. Only rendered by the RowDragDrop and Visibility plugins. */
   dragHandle?: IconValue;
-  /** Tool panel toggle icon in toolbar. Default: '☰' */
+  /** Tool panel toggle icon in toolbar. Default: '☰'. Only rendered by the Shell plugin. */
   toolPanel?: IconValue;
-  /** Filter icon in column headers. Default: SVG funnel icon */
+  /** Filter icon in column headers. Default: SVG funnel icon. Only rendered by the Filtering plugin. */
   filter?: IconValue;
-  /** Filter icon when filter is active. Default: same as filter with accent color */
+  /** Filter icon when filter is active. Default: same as filter with accent color. Only rendered by the Filtering plugin. */
   filterActive?: IconValue;
-  /** Print icon for print button. Default: '🖨️' */
+  /** Print icon for print button. Default: '🖨️'. Only rendered by the Print plugin. */
   print?: IconValue;
 }
 // #endregion

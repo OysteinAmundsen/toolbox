@@ -88,6 +88,27 @@ describe('Transaction API', () => {
       expect(grid.rows[1].status).toBe('inactive');
     });
 
+    it('skips prototype-pollution keys in update changes (no write, no cell-change)', async () => {
+      const grid = await createGrid(makeRows());
+      const fields: string[] = [];
+      grid.on('cell-change', (detail: { field: string }) => fields.push(detail.field));
+
+      // JSON.parse creates an OWN `__proto__` key, exactly like untrusted wire data.
+      const changes = JSON.parse('{"__proto__": {"polluted": true}, "count": 7}');
+      const result = await grid.applyTransaction({ update: [{ id: 'r2', changes }] }, false);
+
+      expect(fields).toEqual(['count']);
+      expect(result.updated).toHaveLength(1);
+      expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+
+      const onlyUnsafe = await grid.applyTransaction(
+        { update: [{ id: 'r3', changes: JSON.parse('{"__proto__": {"polluted": true}}') }] },
+        false,
+      );
+      expect(onlyUnsafe.updated).toHaveLength(0);
+      expect(fields).toEqual(['count']);
+    });
+
     it('removes rows by id', async () => {
       const grid = await createGrid(makeRows());
       const result = await grid.applyTransaction({ remove: [{ id: 'r2' }] }, false);
@@ -443,7 +464,9 @@ describe('Transaction API', () => {
         plugins: [tree, filtering],
       });
       filtering.setFilter('status', { type: 'text', operator: 'equals', value: 'active' });
-      await vi.waitFor(() => expect(grid.rows.map((row: (typeof rows)[number]) => row.key)).toEqual(['parent', 'child']));
+      await vi.waitFor(() =>
+        expect(grid.rows.map((row: (typeof rows)[number]) => row.key)).toEqual(['parent', 'child']),
+      );
 
       const transaction = grid.applyTransaction({
         remove: [{ id: 'missing' }, { id: 'child' }],

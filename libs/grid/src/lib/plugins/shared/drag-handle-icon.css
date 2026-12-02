@@ -1,0 +1,16 @@
+/**
+ * Drag-handle icon (moved from core). Shared by the plugins that render a
+ * `data-icon="drag-handle"` element (row-drag-drop, visibility); each `@import`s
+ * it from its own stylesheet (lightningcss inlines it), so it ships only with those plugins.
+ */
+@layer tbw-plugins {
+  tbw-grid {
+    --tbw-icon-drag-handle: '⋮⋮';
+    --tbw-icon-drag-handle-mask: none;
+
+    [data-icon='drag-handle']:empty::before {
+      content: var(--tbw-icon-drag-handle);
+      mask-image: var(--tbw-icon-drag-handle-mask);
+    }
+  }
+}

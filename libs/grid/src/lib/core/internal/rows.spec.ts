@@ -1,17 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-
-// Mock the columns module to provide addPart
-vi.mock('./columns', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./columns')>();
-  return {
-    ...actual,
-    addPart: (el: Element, part: string) => {
-      const current = el.getAttribute('part') || '';
-      el.setAttribute('part', current ? `${current} ${part}` : part);
-    },
-  };
-});
-
 import { setCellLoadingState, setRowLoadingState } from './loading';
 import { handleRowClick, renderVisibleRows, syncHeaderRowCount } from './rows';
 
@@ -755,14 +742,24 @@ describe('cellClass callback', () => {
   });
 });
 
+/** The grid's plugin-manager stub, created on first use (render hooks dispatch through it). */
+function hooks(g: any) {
+  return (g._pluginManager ??= {
+    hasAfterCellRenderHook: () => false,
+    hasAfterRowRenderHook: () => false,
+    afterCellRender: () => undefined,
+    afterRowRender: () => undefined,
+  });
+}
+
 describe('afterCellRender hook', () => {
   it('calls hook for each cell when plugin has hook registered', () => {
     const g = makeGrid();
     const hookCalls: { rowIndex: number; colIndex: number; value: any }[] = [];
 
     // Mock the hook detection and call methods
-    g._hasAfterCellRenderHook = () => true;
-    g._afterCellRender = (ctx: any) => {
+    hooks(g).hasAfterCellRenderHook = () => true;
+    hooks(g).afterCellRender = (ctx: any) => {
       hookCalls.push({
         rowIndex: ctx.rowIndex,
         colIndex: ctx.colIndex,
@@ -785,8 +782,8 @@ describe('afterCellRender hook', () => {
     const g = makeGrid();
     const hookCalls: any[] = [];
 
-    g._hasAfterCellRenderHook = () => false;
-    g._afterCellRender = (ctx: any) => {
+    hooks(g).hasAfterCellRenderHook = () => false;
+    hooks(g).afterCellRender = (ctx: any) => {
       hookCalls.push(ctx);
     };
 
@@ -800,8 +797,8 @@ describe('afterCellRender hook', () => {
     const g = makeGrid();
     let capturedContext: any = null;
 
-    g._hasAfterCellRenderHook = () => true;
-    g._afterCellRender = (ctx: any) => {
+    hooks(g).hasAfterCellRenderHook = () => true;
+    hooks(g).afterCellRender = (ctx: any) => {
       if (ctx.colIndex === 1) capturedContext = ctx;
     };
 
@@ -818,8 +815,8 @@ describe('afterCellRender hook', () => {
   it('allows plugin to modify cell element during hook', () => {
     const g = makeGrid();
 
-    g._hasAfterCellRenderHook = () => true;
-    g._afterCellRender = (ctx: any) => {
+    hooks(g).hasAfterCellRenderHook = () => true;
+    hooks(g).afterCellRender = (ctx: any) => {
       if (ctx.colIndex === 0) {
         ctx.cellElement.classList.add('plugin-modified');
         ctx.cellElement.setAttribute('data-plugin-test', 'true');
@@ -840,8 +837,8 @@ describe('afterRowRender hook', () => {
     const hookCalls: { rowIndex: number; row: any }[] = [];
 
     // Mock the hook detection and call methods
-    g._hasAfterRowRenderHook = () => true;
-    g._afterRowRender = (ctx: any) => {
+    hooks(g).hasAfterRowRenderHook = () => true;
+    hooks(g).afterRowRender = (ctx: any) => {
       hookCalls.push({
         rowIndex: ctx.rowIndex,
         row: ctx.row,
@@ -862,8 +859,8 @@ describe('afterRowRender hook', () => {
     const g = makeGrid();
     const hookCalls: any[] = [];
 
-    g._hasAfterRowRenderHook = () => false;
-    g._afterRowRender = (ctx: any) => {
+    hooks(g).hasAfterRowRenderHook = () => false;
+    hooks(g).afterRowRender = (ctx: any) => {
       hookCalls.push(ctx);
     };
 
@@ -877,8 +874,8 @@ describe('afterRowRender hook', () => {
     const g = makeGrid();
     let capturedContext: any = null;
 
-    g._hasAfterRowRenderHook = () => true;
-    g._afterRowRender = (ctx: any) => {
+    hooks(g).hasAfterRowRenderHook = () => true;
+    hooks(g).afterRowRender = (ctx: any) => {
       if (ctx.rowIndex === 1) capturedContext = ctx;
     };
 
@@ -894,8 +891,8 @@ describe('afterRowRender hook', () => {
   it('allows plugin to modify row element during hook', () => {
     const g = makeGrid();
 
-    g._hasAfterRowRenderHook = () => true;
-    g._afterRowRender = (ctx: any) => {
+    hooks(g).hasAfterRowRenderHook = () => true;
+    hooks(g).afterRowRender = (ctx: any) => {
       if (ctx.rowIndex === 0) {
         ctx.rowElement.classList.add('plugin-modified-row');
         ctx.rowElement.setAttribute('data-plugin-row-test', 'true');
@@ -913,13 +910,13 @@ describe('afterRowRender hook', () => {
     const g = makeGrid();
     let cellsRenderedBeforeRowHook = 0;
 
-    g._hasAfterCellRenderHook = () => true;
-    g._afterCellRender = () => {
+    hooks(g).hasAfterCellRenderHook = () => true;
+    hooks(g).afterCellRender = () => {
       cellsRenderedBeforeRowHook++;
     };
 
-    g._hasAfterRowRenderHook = () => true;
-    g._afterRowRender = (ctx: any) => {
+    hooks(g).hasAfterRowRenderHook = () => true;
+    hooks(g).afterRowRender = (ctx: any) => {
       // At the point afterRowRender is called, all cells for this row should be rendered
       const rowEl = ctx.rowElement;
       const cellCount = rowEl.querySelectorAll('.cell').length;

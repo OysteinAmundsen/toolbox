@@ -280,6 +280,8 @@ The grid ships `mask-image`, `mask-size`, `mask-repeat`, and `mask-position` for
 
 ### Available Variables
 
+**Core icons** — always declared by the grid:
+
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `--tbw-icon-expand` | `'▶'` | Tree / group / master-detail expand |
@@ -287,12 +289,20 @@ The grid ships `mask-image`, `mask-size`, `mask-repeat`, and `mask-position` for
 | `--tbw-icon-sort-asc` | `'▲'` | Sort ascending indicator |
 | `--tbw-icon-sort-desc` | `'▼'` | Sort descending indicator |
 | `--tbw-icon-sort-none` | `'⇅'` | Unsorted indicator |
-| `--tbw-icon-filter` | `''` (mask) | Column filter icon |
-| `--tbw-icon-filter-active` | `''` (mask) | Active filter icon |
-| `--tbw-icon-submenu-arrow` | `'▶'` | Context menu submenu arrow |
-| `--tbw-icon-drag-handle` | `'⋮⋮'` | Row drag handle |
-| `--tbw-icon-tool-panel` | `'☰'` | Tool panel toggle |
-| `--tbw-icon-print` | `'🖨️'` | Print button |
+
+**Plugin icons** — the default is declared, and the icon rendered, only when the owning plugin is installed:
+
+| Variable | Default | Plugin | Description |
+|----------|---------|--------|-------------|
+| `--tbw-icon-filter` | `''` (mask) | [Filtering](/grid/plugins/filtering/) | Column filter icon |
+| `--tbw-icon-filter-active` | `''` (mask) | [Filtering](/grid/plugins/filtering/) | Active filter icon |
+| `--tbw-icon-submenu-arrow` | `'▶'` | [Context Menu](/grid/plugins/context-menu/) | Context menu submenu arrow |
+| `--tbw-icon-drag-handle` | `'⋮⋮'` | [Row Drag & Drop](/grid/plugins/row-drag-drop/), [Visibility](/grid/plugins/visibility/) | Drag handle |
+| `--tbw-icon-tool-panel` | `'☰'` | [Shell](/grid/plugins/shell/) | Tool panel toggle |
+| `--tbw-icon-print` | `'🖨️'` | [Print](/grid/plugins/print/) | Print button |
+
+A theme can set plugin icons unconditionally — a theme applies to every grid in the application,
+and the variable simply goes unused on grids without that plugin.
 
 Each icon also has a `-mask` variant (e.g., `--tbw-icon-sort-asc-mask`) for SVG mask-based rendering with `currentColor`.
 

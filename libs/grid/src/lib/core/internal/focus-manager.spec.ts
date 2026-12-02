@@ -13,6 +13,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GridHost } from '../types';
 import { FocusManager } from './focus-manager';
+import type { ScrollMapping } from './virtualization';
 
 const ROW_H = 30;
 const VIEWPORT_H = 300; // 10 rows
@@ -22,13 +23,17 @@ interface ScrollStub {
   scrollTo: (options: ScrollToOptions) => void;
 }
 
-function createManager(offsets?: { top: number; bottom: number; skipScroll?: boolean }, initialScrollTop = 0) {
+function createManager(
+  offsets?: { top: number; bottom: number; skipScroll?: boolean },
+  initialScrollTop = 0,
+  { rowCount = 100, scrollMapping }: { rowCount?: number; scrollMapping?: ScrollMapping } = {},
+) {
   const scrollEl: ScrollStub = { scrollTop: initialScrollTop, scrollTo: vi.fn() };
 
   const grid = {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
-    _rows: Array.from({ length: 100 }, (_, i) => ({ id: i })),
+    _rows: { length: rowCount },
     _columns: [{ field: 'c0' }],
     _visibleColumns: [{ field: 'c0' }],
     _virtualization: {
@@ -40,14 +45,14 @@ function createManager(offsets?: { top: number; bottom: number; skipScroll?: boo
       variableHeights: false,
       // Non-capped mapping — `fromVirtualScrollTop` is the identity, so the
       // assertions below read as plain pixel offsets.
-      scrollMapping: {
+      scrollMapping: scrollMapping ?? {
         capped: false,
         spacerHeight: 100 * ROW_H,
         rawContentHeight: 100 * ROW_H,
         viewportHeight: VIEWPORT_H,
       },
     },
-    _getVerticalScrollOffsets: offsets ? () => offsets : undefined,
+    _pluginManager: offsets ? ({ getVerticalScrollOffsets: () => offsets } as GridHost['_pluginManager']) : undefined,
   } as GridHost;
 
   return { manager: new FocusManager(grid), scrollEl };
@@ -132,6 +137,22 @@ describe('FocusManager.scrollToRow — vertical offsets (#449)', () => {
     manager.scrollToRow(20, { align: 'start' });
 
     expect(scrollEl.scrollTop).toBe(600);
+  });
+
+  it('"nearest" compares in virtual space above the height cap (#326)', () => {
+    // 10M rows × 30px = 300M px of content, clamped to a 33.5M px spacer.
+    const raw = 10_000_000 * ROW_H;
+    const spacer = 33_500_000;
+    // Native scrollTop that maps to virtual y = row 5M's top − 90px: the row is fully visible.
+    const native = ((5_000_000 * ROW_H - 90) * (spacer - VIEWPORT_H)) / (raw - VIEWPORT_H);
+    const { manager, scrollEl } = createManager(undefined, native, {
+      rowCount: 10_000_000,
+      scrollMapping: { capped: true, rawContentHeight: raw, spacerHeight: spacer, viewportHeight: VIEWPORT_H },
+    });
+
+    manager.scrollToRow(5_000_000);
+
+    expect(scrollEl.scrollTop).toBe(native);
   });
 });
 

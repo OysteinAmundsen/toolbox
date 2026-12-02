@@ -210,8 +210,8 @@ describe('Nested grid isolation — core focus & RowDragDrop (#581)', () => {
       const input = document.createElement('input');
       editorHost.attachShadow({ mode: 'open' }).appendChild(input);
       cell(nested, 1, 0).appendChild(editorHost);
-      const parentDispatch = vi.spyOn(parent, '_dispatchKeyDown');
-      const childDispatch = vi.spyOn(nested, '_dispatchKeyDown');
+      const parentDispatch = vi.spyOn(parent._pluginManager!, 'onKeyDown');
+      const childDispatch = vi.spyOn(nested._pluginManager!, 'onKeyDown');
 
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, composed: true }));
 
@@ -233,7 +233,7 @@ describe('Nested grid isolation — core focus & RowDragDrop (#581)', () => {
       }
       const { parent } = t;
       const nested = await mountNestedGrid(parent, { childPlugins: [new DetachOnKeyPlugin()] });
-      const parentDispatch = vi.spyOn(parent, '_dispatchKeyDown');
+      const parentDispatch = vi.spyOn(parent._pluginManager!, 'onKeyDown');
       const childCell = cell(nested, 1, 0);
 
       // happy-dom rebuilds composedPath() from the current ancestry; browsers
@@ -399,7 +399,7 @@ describe('Nested grid isolation — core focus & RowDragDrop (#581)', () => {
     it('a pointerdown on a child cell is not dispatched to the parent plugins', async () => {
       const { parent } = t;
       const nested = await mountNestedGrid(parent);
-      const dispatch = vi.spyOn(parent, '_dispatchCellMouseDown');
+      const dispatch = vi.spyOn(parent._pluginManager!, 'onCellMouseDown');
 
       cell(nested, 1, 0).dispatchEvent(
         new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse', pointerId: 1 }),

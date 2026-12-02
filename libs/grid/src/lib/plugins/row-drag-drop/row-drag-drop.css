@@ -4,6 +4,7 @@
  * Styles for drag handle, drop indicators (intra- and cross-grid), grid-level
  * drag/drop state classes, and FLIP animation on landing rows.
  */
+@import '../shared/drag-handle-icon.css';
 
 @layer tbw-plugins {
   /* ------------------------------------------------------------------ */

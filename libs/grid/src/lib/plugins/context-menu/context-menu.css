@@ -100,3 +100,18 @@
     }
   }
 } /* End @layer tbw-plugins */
+
+/* Submenu arrow icon (moved from core). The menu lives on document.body, outside
+   tbw-grid, so `--tbw-icon-submenu-arrow` only arrives when a theme/user sets it on
+   the grid (copied inline by `copyGridStyles`) — hence the fallback. */
+@layer tbw-plugins {
+  .tbw-context-menu [data-icon]:empty::before {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    vertical-align: middle;
+  }
+  .tbw-context-menu [data-icon='submenu-arrow']:empty::before {
+    content: var(--tbw-icon-submenu-arrow, '▶');
+  }
+}

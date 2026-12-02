@@ -12,8 +12,7 @@
  * can never live outside the grid).
  */
 import type { GridHost, ScrollToRowOptions } from '../types';
-import { ensureCellVisible } from './keyboard';
-import { fromVirtualScrollTop } from './virtualization';
+import { ensureCellVisible, scrollRowIntoView } from './keyboard';
 
 // #region FocusManager
 
@@ -85,84 +84,7 @@ export class FocusManager<T = any> {
    * Scroll the viewport so a row is visible.
    */
   scrollToRow(rowIndex: number, options?: ScrollToRowOptions): void {
-    const virt = this.#grid._virtualization;
-    if (!virt.enabled) return;
-
-    const scrollEl = virt.container as HTMLElement | undefined;
-    if (!scrollEl) return;
-
-    const totalRows = this.#grid._rows.length;
-    if (totalRows === 0) return;
-
-    const idx = Math.max(0, Math.min(rowIndex, totalRows - 1));
-    const align = options?.align ?? 'nearest';
-    const behavior = options?.behavior ?? 'instant';
-
-    // Calculate row offset and height, accounting for variable row heights
-    let rowTop: number;
-    let rowH: number;
-    const pc = virt.positionCache;
-    if (virt.variableHeights && pc && pc.length > idx) {
-      rowTop = pc[idx].offset;
-      rowH = pc[idx].height;
-    } else {
-      rowTop = idx * virt.rowHeight;
-      rowH = virt.rowHeight;
-    }
-
-    const viewportH = virt.viewportEl?.clientHeight ?? scrollEl.clientHeight ?? 0;
-    if (viewportH <= 0) return;
-
-    // Plugins that paint over the viewport (sticky rows) shrink the band a row
-    // can legally land in — WCAG 2.2 SC 2.4.11.
-    const offsets = this.#grid._getVerticalScrollOffsets?.(idx) ?? { top: 0, bottom: 0 };
-    if (offsets.skipScroll) return;
-    const obscuredTop = Math.max(0, offsets.top);
-    const obscuredBottom = Math.max(0, offsets.bottom);
-    const usableH = viewportH - obscuredTop - obscuredBottom;
-    if (usableH <= 0) return;
-
-    const currentTop = scrollEl.scrollTop;
-    const rowBottom = rowTop + rowH;
-    const viewTop = currentTop + obscuredTop;
-    const viewBottom = currentTop + obscuredTop + usableH;
-
-    let target: number;
-    switch (align) {
-      case 'start':
-        target = rowTop - obscuredTop;
-        break;
-      case 'center':
-        target = rowTop - obscuredTop - usableH / 2 + rowH / 2;
-        break;
-      case 'end':
-        target = rowBottom - usableH - obscuredTop;
-        break;
-      case 'nearest':
-      default:
-        // Already fully visible — no scroll needed
-        if (rowTop >= viewTop && rowBottom <= viewBottom) return;
-        // Scroll up or down to bring row into view (minimum movement)
-        target = rowTop < viewTop ? rowTop - obscuredTop : rowBottom - usableH - obscuredTop;
-        break;
-    }
-
-    target = Math.max(0, target);
-
-    // Translate from virtual row-content space into native scrollTop (clamped
-    // spacer space). Identity for datasets within MAX_ELEMENT_HEIGHT_PX. Without
-    // this, scrollToRow(N) above the cap would silently clamp to the row at the cap.
-    const nativeTarget = fromVirtualScrollTop(target, virt.scrollMapping);
-
-    // An explicit `behavior: 'smooth'` still yields to the user's motion preference.
-    const smooth =
-      behavior === 'smooth' && getComputedStyle(this.#grid).getPropertyValue('--tbw-animation-enabled').trim() !== '0';
-
-    if (smooth) {
-      scrollEl.scrollTo({ top: nativeTarget, behavior: 'smooth' });
-    } else {
-      scrollEl.scrollTop = nativeTarget;
-    }
+    scrollRowIntoView(this.#grid, rowIndex, options);
   }
 
   /**

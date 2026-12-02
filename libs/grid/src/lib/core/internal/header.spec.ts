@@ -1,17 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
-
-// Mock the columns module to provide addPart
-vi.mock('./columns', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./columns')>();
-  return {
-    ...actual,
-    addPart: (el: Element, part: string) => {
-      const current = el.getAttribute('part') || '';
-      el.setAttribute('part', current ? `${current} ${part}` : part);
-    },
-  };
-});
-
+import { describe, expect, it } from 'vitest';
 import { renderHeader } from './header';
 
 /**

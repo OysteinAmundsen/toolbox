@@ -1,26 +1,14 @@
 /**
  * Animations & Keyframes
  *
- * All CSS animations and keyframes including row animations,
- * accordion transitions, and loading spinners.
+ * All CSS animations and keyframes including row animations
+ * and loading spinners. (Master-detail expand/collapse lives in its plugin.)
  *
  * @layer tbw-base
  */
 
 @layer tbw-base {
   tbw-grid {
-    /* ========== Animation Classes ========== */
-
-    .tbw-expanding {
-      animation: tbw-expand var(--tbw-animation-duration) var(--tbw-animation-easing) forwards;
-      overflow: hidden;
-    }
-
-    .tbw-collapsing {
-      animation: tbw-collapse var(--tbw-animation-duration) var(--tbw-animation-easing) forwards;
-      overflow: hidden;
-    }
-
     /* ========== Animation Mode Attributes ========== */
 
     &[data-animation-mode='off'] {
@@ -61,32 +49,6 @@
  Keyframes (must be at root level)
  ============================================================================ */
 
-@keyframes tbw-expand {
-  from {
-    opacity: 0;
-    max-height: 0;
-    transform: translateY(-8px);
-  }
-  to {
-    opacity: 1;
-    max-height: 500px;
-    transform: translateY(0);
-  }
-}
-
-@keyframes tbw-collapse {
-  from {
-    opacity: 1;
-    max-height: 500px;
-    transform: translateY(0);
-  }
-  to {
-    opacity: 0;
-    max-height: 0;
-    transform: translateY(-8px);
-  }
-}
-
 @keyframes tbw-row-change {
   0% {
     background-color: transparent;
@@ -107,7 +69,7 @@
   }
   to {
     opacity: 1;
-    max-height: var(--tbw-row-height, 28px);
+    max-height: var(--tbw-row-height);
     overflow: hidden;
   }
 }
@@ -116,7 +78,7 @@
   from {
     opacity: 1;
     transform: translateY(0);
-    max-height: var(--tbw-row-height, 28px);
+    max-height: var(--tbw-row-height);
   }
   to {
     opacity: 0;

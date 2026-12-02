@@ -9,6 +9,7 @@ import { gzipSync } from 'zlib';
 import { bundleBudget } from '../../tools/vite-bundle-budget';
 import { assertSingleStateCopy, coreImports } from '../../tools/vite-core-imports';
 import { rewriteDtsSpecifiers } from '../../tools/vite-dts-esm-specifiers';
+import { hoistCoreStyles, oxcPostMinify } from '../../tools/vite-post-minify';
 
 // These options were migrated by @nx/vite:convert-to-inferred from the project.json file.
 const configValues = { default: {}, development: {}, production: {} };
@@ -85,6 +86,12 @@ const cssConfig = {
  */
 const terserOptions = { compress: { passes: 3 } };
 
+/**
+ * Post-terser passes for EVERY build (main + nested): oxc re-minify, then lift the
+ * core stylesheet string to the top of the ES module. See `tools/vite-post-minify.ts`.
+ */
+const postMinify = (): Plugin[] => [oxcPostMinify(), hoistCoreStyles()];
+
 const outDir = resolve(__dirname, '../../dist/libs/grid');
 const pluginsDir = resolve(__dirname, 'src/lib/plugins');
 const featuresDir = resolve(__dirname, 'src/lib/features');
@@ -127,6 +134,7 @@ const libBuild = (opts: { entry: string; outDir: string; lib: LibraryOptions } &
     logLevel: 'warn',
     define: gridDefine,
     css: cssConfig,
+    plugins: postMinify(),
     build: { emptyOutDir: false, sourcemap: true, ...opts },
   });
 
@@ -260,6 +268,7 @@ function buildPluginModules(): Plugin {
             plugins: [
               pluginCoreImports('esm-plugins', (id) => id.startsWith('@toolbox-web/grid/plugins/')),
               externalizeCore(),
+              ...postMinify(),
             ],
             build: {
               outDir: dir,
@@ -338,7 +347,7 @@ function buildFeatureModules(): Plugin {
         logLevel: 'silent',
         define: gridDefine,
         css: cssConfig,
-        plugins: [externalizeForFeatures()],
+        plugins: [externalizeForFeatures(), ...postMinify()],
         build: {
           outDir: featDir,
           emptyOutDir: false,
@@ -362,7 +371,7 @@ function buildFeatureModules(): Plugin {
             logLevel: 'silent',
             define: gridDefine,
             css: cssConfig,
-            plugins: [externalizeForFeatures()],
+            plugins: [externalizeForFeatures(), ...postMinify()],
             build: {
               outDir: featDir,
               emptyOutDir: false,
@@ -452,7 +461,7 @@ function buildUmdBundles(): Plugin {
             logLevel: 'silent',
             define: gridDefine,
             css: cssConfig,
-            plugins: [pluginCoreImports('umd-plugins')],
+            plugins: [pluginCoreImports('umd-plugins'), ...postMinify()],
             build: {
               outDir: umdPlugins,
               emptyOutDir: false,
@@ -522,6 +531,7 @@ function buildAllBundle(): Plugin {
         logLevel: 'warn',
         define: gridDefine,
         css: cssConfig,
+        plugins: postMinify(),
         build: {
           outDir,
           emptyOutDir: false,
@@ -571,6 +581,7 @@ export default defineConfig(({ command }) => ({
           copyReadme(),
           copyLicense(),
           copyPackageJson(),
+          ...postMinify(),
           buildPluginModules(),
           buildFeatureModules(),
           buildAllBundle(),

@@ -28,7 +28,7 @@
       display: flex;
       align-items: center;
       justify-content: flex-start;
-      padding: var(--tbw-cell-padding-header, 2px 8px);
+      padding: var(--tbw-cell-padding-header);
       color: var(--tbw-color-header-group-fg, var(--tbw-color-header-fg));
       font-weight: var(--tbw-font-weight-header-group, var(--tbw-font-weight-header));
       justify-content: var(--tbw-align-header-group, var(--tbw-align-header, flex-start));
@@ -53,7 +53,7 @@
         display: flex;
         align-items: center;
         gap: 4px;
-        padding: var(--tbw-cell-padding-header, 2px 8px);
+        padding: var(--tbw-cell-padding-header);
         background-color: var(--tbw-color-header-bg);
         font-weight: var(--tbw-font-weight-header);
         border-right: 1px solid var(--tbw-color-border-cell);
@@ -74,8 +74,8 @@
           flex-shrink: 0;
           opacity: 0.6;
           color: var(--tbw-sort-indicator-color);
-          display: var(--tbw-sort-indicator-display, inline-flex);
-          visibility: var(--tbw-sort-indicator-visibility, visible);
+          display: var(--tbw-sort-indicator-display);
+          visibility: var(--tbw-sort-indicator-visibility);
           transition:
             opacity 0.15s,
             visibility 0s,
@@ -107,7 +107,7 @@
              header to fall back on for spacing. */
           .resize-handle {
             right: 0;
-            width: max(var(--tbw-resize-hit-area, 18px), var(--tbw-touch-target-min, 24px));
+            width: max(var(--tbw-resize-hit-area, 18px), var(--tbw-touch-target-min));
 
             /* Hit area grew inward; pin the visible bar AND the body indicator
                line back to the cell edge so both read as the column boundary
@@ -122,12 +122,8 @@
 
           /* Matching reservation for the now full-width handle (see below). */
           &.resizable {
-            padding-inline-end: max(var(--tbw-cell-padding-h, 0.5em), var(--tbw-touch-target-min, 24px));
+            padding-inline-end: max(var(--tbw-cell-padding-h), var(--tbw-touch-target-min));
           }
-        }
-
-        &.grouped.group-end:not(:last-child) {
-          border-right: 2px solid var(--tbw-color-border);
         }
 
         &.resizable {
@@ -135,7 +131,7 @@
           /* The resize handle's target reaches half its width into the cell.
              Keep the trailing controls clear of it, or they would lose part of
              their own target to it (SC 2.5.8). */
-          padding-inline-end: max(var(--tbw-cell-padding-h, 0.5em), calc(var(--tbw-touch-target-min, 24px) / 2));
+          padding-inline-end: max(var(--tbw-cell-padding-h), calc(var(--tbw-touch-target-min) / 2));
         }
 
         &.sticky-left,
@@ -166,8 +162,8 @@
       top: 0;
       /* Transparent hit area, never narrower than the 24px SC 2.5.8 target.
          Absolutely positioned, so widening it costs no layout. */
-      right: calc(max(var(--tbw-resize-hit-area, 18px), var(--tbw-touch-target-min, 24px)) / -2);
-      width: max(var(--tbw-resize-hit-area, 18px), var(--tbw-touch-target-min, 24px));
+      right: calc(max(var(--tbw-resize-hit-area, 18px), var(--tbw-touch-target-min)) / -2);
+      width: max(var(--tbw-resize-hit-area, 18px), var(--tbw-touch-target-min));
       height: 100%;
       cursor: e-resize;
       user-select: none;
@@ -198,7 +194,7 @@
         transform: translateX(-50%);
         width: var(--tbw-resize-handle-width);
         height: 0;
-        background: var(--tbw-resize-indicator-color, var(--tbw-color-accent));
+        background: var(--tbw-resize-indicator-color);
         opacity: 0;
         pointer-events: none;
         transition:
@@ -219,7 +215,7 @@
         &::after {
           /* Extend to full grid height - uses viewport height as approximation */
           height: 100vh;
-          opacity: var(--tbw-resize-indicator-opacity, 0.6);
+          opacity: var(--tbw-resize-indicator-opacity);
           transition:
             opacity 120ms ease,
             height 0s;
@@ -231,8 +227,8 @@
        touch-target size. The resize handle is already sized for it above. */
     @media (pointer: coarse) {
       > .cell.sortable > span[part~='sort-indicator'] {
-        min-width: var(--tbw-touch-target-min, 24px);
-        min-height: var(--tbw-touch-target-min, 24px);
+        min-width: var(--tbw-touch-target-min);
+        min-height: var(--tbw-touch-target-min);
       }
     }
   }

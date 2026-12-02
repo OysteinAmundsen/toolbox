@@ -8,11 +8,10 @@
 
 import { GridClasses } from '../constants';
 import { toIconAttr } from '../plugin/base-plugin';
-import type { ColumnInternal, GridHost, GridIcons, HeaderCellContext, IconValue, InternalGrid } from '../types';
+import type { ColumnInternal, GridHost, GridIcons, HeaderCellContext, InternalGrid } from '../types';
 import { ariaColIndex } from './aria';
-import { addPart } from './columns';
 import { columnWidthLabel } from './resize';
-import { sanitizeToFragment, setSanitizedHTML } from './sanitize';
+import { sanitizeToFragment, setIconContent, setSanitizedHTML } from './sanitize';
 import { toggleSort } from './sorting';
 
 // #region Helper Functions
@@ -39,15 +38,9 @@ function isColumnResizable(grid: InternalGrid, col: ColumnInternal): boolean {
   return gridResizable && col.resizable !== false;
 }
 
-/**
- * Set an icon value on an element. Handles both string and HTMLElement icons.
- */
-function setIcon(element: HTMLElement, icon: IconValue): void {
-  if (typeof icon === 'string') {
-    setSanitizedHTML(element, icon);
-  } else if (icon instanceof HTMLElement) {
-    element.replaceChildren(icon.cloneNode(true));
-  }
+/** Active sort direction of `col`: `1` asc, `-1` desc, `0` unsorted. */
+function sortDirectionOf(grid: InternalGrid, col: ColumnInternal): number {
+  return grid._sortState?.field === col.field ? grid._sortState.direction : 0;
 }
 
 /**
@@ -57,13 +50,13 @@ function setIcon(element: HTMLElement, icon: IconValue): void {
  */
 function createSortIndicator(grid: InternalGrid, col: ColumnInternal): HTMLElement {
   const icon = document.createElement('span');
-  addPart(icon, 'sort-indicator');
+  icon.setAttribute('part', 'sort-indicator');
   // Decorative. The sort state is carried by `aria-sort` on the cell, so the
   // glyph adds nothing but noise — and because it is drawn with a CSS
   // `::before`, Chrome folds its content into the header's name-from-content,
   // announcing "Name ⇅" instead of "Name".
   icon.setAttribute('aria-hidden', 'true');
-  const active = grid._sortState?.field === col.field ? grid._sortState.direction : 0;
+  const active = sortDirectionOf(grid, col);
   const iconKey: keyof GridIcons = active === 1 ? 'sortAsc' : active === -1 ? 'sortDesc' : 'sortNone';
 
   // Set data-icon for CSS icon rendering
@@ -72,7 +65,7 @@ function createSortIndicator(grid: InternalGrid, col: ColumnInternal): HTMLEleme
   // Only inject content if user explicitly configured a JS icon override
   const userIcon = grid.icons?.[iconKey];
   if (userIcon !== undefined) {
-    setIcon(icon, userIcon);
+    setIconContent(icon, userIcon);
   }
 
   return icon;
@@ -133,7 +126,7 @@ function createResizeHandle(grid: InternalGrid, col: ColumnInternal, cell: HTMLE
 function setupSortHandlers(grid: GridHost, col: ColumnInternal, colIndex: number, cell: HTMLElement): void {
   cell.classList.add(GridClasses.SORTABLE);
   cell.tabIndex = 0;
-  const active = grid._sortState?.field === col.field ? grid._sortState.direction : 0;
+  const active = sortDirectionOf(grid, col);
   cell.setAttribute('aria-sort', active === 0 ? 'none' : active === 1 ? 'ascending' : 'descending');
 
   cell.addEventListener('click', (e) => {
@@ -258,7 +251,7 @@ export function renderHeader(grid: GridHost): void {
   grid._visibleColumns.forEach((col: ColumnInternal, i: number) => {
     const cell = document.createElement('div');
     cell.className = 'cell';
-    addPart(cell, 'header-cell');
+    cell.setAttribute('part', 'header-cell');
     cell.setAttribute('role', 'columnheader');
 
     cell.setAttribute('aria-colindex', ariaColIndex(grid, i));
@@ -268,7 +261,7 @@ export function renderHeader(grid: GridHost): void {
 
     // Compute header value and sort state for context
     const headerValue = col.header ?? col.field;
-    const sortDirection = grid._sortState?.field === col.field ? grid._sortState.direction : 0;
+    const sortDirection = sortDirectionOf(grid, col);
     const sortState: 'asc' | 'desc' | null = sortDirection === 1 ? 'asc' : sortDirection === -1 ? 'desc' : null;
 
     // Check for headerRenderer (full control mode)

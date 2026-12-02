@@ -24,6 +24,15 @@
 
 @layer tbw-base {
   tbw-grid {
+    /* Tool-panel toggle icon (moved from core — only the shell renders it). */
+    --tbw-icon-tool-panel: '☰';
+    --tbw-icon-tool-panel-mask: none;
+
+    [data-icon='tool-panel']:empty::before {
+      content: var(--tbw-icon-tool-panel);
+      mask-image: var(--tbw-icon-tool-panel-mask);
+    }
+
     .tbw-shell-header {
       display: flex;
       align-items: center;

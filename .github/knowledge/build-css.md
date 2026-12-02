@@ -5,7 +5,7 @@ related: [build-and-deploy, grid-core]
 
 # Styling & CSS — Mental Model
 
-> Build/release/CI/bench live in build-and-deploy.md. This file owns the CSS layer strategy, custom properties, partials, themes, style injection, and demo-asset aliases.
+> Build/release/CI/bench live in build-and-deploy.md. This file owns the CSS layer strategy, custom properties, partials, themes, and style injection. Demo CSS aliases/leaks → demos-layout.md.
 
 ## css-layer-strategy
 
@@ -20,28 +20,15 @@ related: [build-and-deploy, grid-core]
 - Colors use light-dark() function (CSS level 4): responds to `color-scheme` on :root
 - Color mixing via color-mix(in hsl, ...) for derived colors
 - Grid inherits: `color-scheme: inherit` (respects page settings)
+- DECIDED (Dec 2026, user): core declares ONLY the icons it renders (expand/collapse/sort-\*). Plugin icons (`filter[-active]`, `print`, `drag-handle`, `tool-panel`, `submenu-arrow`) — their `--tbw-icon-*` defaults + `[data-icon]` binding — live in the owning plugin's CSS (`drag-handle` → `plugins/shared/drag-handle-icon.css`, `@import`ed by row-drag-drop.css + visibility.css; lightningcss inlines it into each `?inline` sheet). `GridIcons`/`DEFAULT_GRID_ICONS` keep all keys (public API). Themes may set plugin icon vars unconditionally. Docs: theming.mdx splits core vs plugin icon tables. −0.5 kB gz core.
+- INVARIANT (B3, Dec 2026): `var(--tbw-x, fallback)` in core CSS is dead weight when `--tbw-x` is declared unconditionally on `tbw-grid` in `variables.css` AND the consumer sits inside the grid (size popover too: every `getHost` resolves to the grid). Keep fallbacks for: anything under `.tbw-context-menu` (on `document.body`), `--tbw-font-family` (defaults to `inherit` → may be guaranteed-invalid), never-defined hooks (`--tbw-z-layer-*`, `--tbw-resize-hit-area`, spinner colours).
+- GOTCHA: SelectionPlugin toggles `.selecting` on `.tbw-grid-root`, not the host — a `tbw-grid { &.selecting … }` rule never matches (was dead in selection.css; fixed Dec 2026).
 
 ## css-self-reference-pitfall
 
 - INVARIANT: `--x: var(--x, fallback)` declared at the **same scope** is self-referencing → produces the [CSS guaranteed-invalid value](https://www.w3.org/TR/css-variables-1/#guaranteed-invalid-value). It does NOT mean "use `--x` from the parent, else fallback" — that pattern only works when the inner declaration is on a **descendant** element of the one where `--x` was defined.
 - SYMPTOM: a child rule that consumes `--x` silently renders nothing (e.g. `outline: 2px dotted var(--cell-focus)` invisible, `background: var(--today-ring)` empty). DevTools shows the property as defined but with the invalid-value indicator.
 - DECIDED: never re-declare an existing token with `var(--same-token, fallback)` to "set a default". Either pick a different variable name for the local layer, or assign the fallback value directly. Bit our demo CSS when the calendar shell re-declared `--demo-color-accent` on `.calendar-demo` to seed a default — clobbered the parent cascade. File context: [demos/shared/calendar/demo-styles.css](demos/shared/calendar/demo-styles.css).
-
-## demo-shared-aliases (`@demo/shared/*`)
-
-- OWNS: cross-demo import paths used by `demos/{vanilla,react,vue,angular}` and by `apps/docs` Astro components consuming the same shared data/types/styles under `demos/shared/<demo-name>/`.
-- WHERE: [demos/shared/resolve-aliases.ts](demos/shared/resolve-aliases.ts) (consumed by each demo's Vite config); [apps/docs/astro.config.mjs](apps/docs/astro.config.mjs) `vite.resolve.alias` block.
-- INVARIANT: bare alias values MUST point at a **directory**, not a specific `index.ts` file. Vite's resolver appends unmatched subpath tails to the alias `replacement` (Node-style). With `find: '@demo/shared/calendar'` → `replacement: '.../calendar/index.ts'`, a postcss-import of `@demo/shared/calendar/demo-styles.css` resolves to `.../calendar/index.ts/demo-styles.css` (ENOENT). Directory form lets bare specifiers go through default index resolution AND subpath imports work naturally.
-- DECIDED (May 2026): drop the dedicated per-file `@demo/shared/<name>/demo-styles.css` alias and the regex-anchored bare alias. One directory alias per demo covers both bare and subpath cases and matches the existing `employee-management` pattern. Verified with `bun nx run-many -t build -p demo-vanilla,demo-react,demo-vue,docs`.
-- RULED OUT: regex-anchored `new RegExp(\`^@demo/shared/${name}$\`)` to disambiguate prefix-match. Works for Vite arrays but Astro's alias map is object-keyed, and the directory pattern is simpler and uniform across both consumers.
-
-## demo-css-leak (Astro prod-bundle gotcha)
-
-- INVARIANT: a demo's CSS MUST scope any `tbw-grid …` grid-override selector under the demo's container class (e.g. `.calendar-demo tbw-grid .data-grid-row > .cell`). A **bare** `tbw-grid .data-grid-row > .cell { … }` is a global rule that matches EVERY grid on EVERY page.
-- WHY dev hides it: Astro **dev** only loads a component's CSS on routes that use that component, so the leak is invisible locally. Astro **production** bundles component CSS into shared `_astro/*.css` files that load on other pages too — so the leak only appears in the built/deployed site.
-- SYMPTOM (gh: missing cell borders on `/grid/core/` in prod, fine locally): the calendar demo's unscoped `tbw-grid .data-grid-row > .cell { border: 1px solid var(--cal-color-cell-border) }` won the cascade over the grid's own equal-specificity `border-bottom: var(--tbw-row-divider)` rule. `--cal-color-cell-border` is only defined on `.calendar-demo`, so on other pages it was undefined → the whole `border` declaration invalid → cells rendered `0px none`.
-- DECIDED (gh): scope all four `tbw-grid` selectors in [demos/shared/calendar/demo-styles.css](demos/shared/calendar/demo-styles.css) under `.calendar-demo`. The file header already claimed the styles were "scoped under `.calendar-demo`"; the border rules simply weren't. Verify via a **production** docs build + preview (dev won't reproduce): `bun nx build docs && bun nx preview docs` then inspect `.data-grid-row > .cell` border on a non-calendar page.
-- NOTE: bare `tbw-grid …` selectors that end in a **demo-specific class** (e.g. booking-logs `tbw-grid .cell:focus-within .bl-trace-cell-show`) are harmless — that class exists on no other page — so they need no scoping.
 
 ## style-injection
 

@@ -31,12 +31,13 @@ grid.columns = [
 
 ## Configuration
 
-| Option                | Type                  | Default | Description                                      |
-| --------------------- | --------------------- | ------- | ------------------------------------------------ |
-| `debounceMs`          | `number`              | `300`   | Debounce delay for filter input                  |
-| `caseSensitive`       | `boolean`             | `false` | Whether text filtering is case sensitive         |
-| `trackColumnState`    | `boolean`             | `false` | Include filter state in column state persistence |
-| `filterPanelRenderer` | `FilterPanelRenderer` | -       | Custom filter panel renderer                     |
+| Option                | Type                             | Default | Description                                                                                  |
+| --------------------- | -------------------------------- | ------- | -------------------------------------------------------------------------------------------- |
+| `debounceMs`          | `number`                         | `300`   | Debounce delay for filter input                                                              |
+| `caseSensitive`       | `boolean`                        | `false` | Whether text filtering is case sensitive                                                     |
+| `trackColumnState`    | `boolean`                        | `false` | Include filter state in column state persistence                                             |
+| `filterPanelRenderer` | `FilterPanelRenderer`            | -       | Custom filter panel renderer                                                                 |
+| `showInContextMenu`   | `boolean \| { header?, cells? }` | `false` | Context-menu `Filters ▸` panel (header) / `Filter ▸` quick filter (cells); needs ContextMenu |
 
 ## Column Options
 

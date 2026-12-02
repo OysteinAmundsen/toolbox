@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { FilteringPlugin } from '../../plugins/filtering';
 import { PivotPlugin } from '../../plugins/pivot';
 import { VisibilityPlugin } from '../../plugins/visibility';
 import type { PluginDependency, PluginIncompatibility, PluginManifest } from '../plugin';
@@ -750,6 +751,23 @@ describe('validatePluginDependencies', () => {
       validatePluginDependencies(new PivotPlugin({ showToolPanel: true }), [mockShell]);
 
       expect(warnSpy).not.toHaveBeenCalled();
+
+      warnSpy.mockRestore();
+    });
+
+    it('FilteringPlugin warns (TBW021) only when showInContextMenu is set without the context menu (#919)', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {
+        /* suppress */
+      });
+      const contextMenu = { name: 'contextMenu' } as BaseGridPlugin;
+
+      validatePluginDependencies(new FilteringPlugin(), []);
+      validatePluginDependencies(new FilteringPlugin({ showInContextMenu: true }), [contextMenu]);
+      expect(warnSpy).not.toHaveBeenCalled();
+
+      validatePluginDependencies(new FilteringPlugin({ showInContextMenu: { cells: true } }), []);
+      expect(warnSpy).toHaveBeenCalledOnce();
+      expect(String(warnSpy.mock.calls[0])).toContain('TBW021');
 
       warnSpy.mockRestore();
     });

@@ -535,6 +535,11 @@ describe('contextMenu', () => {
       expect(menuItem?.classList.contains('custom-class')).toBe(true);
     });
 
+    it('should set the title attribute from item.title', () => {
+      const menu = createMenuElement([{ id: 'test', name: 'Show only "Ac…"', title: 'Acme Corporation' }], params, onAction);
+      expect(menu.querySelector<HTMLElement>('.tbw-context-menu-item')?.title).toBe('Acme Corporation');
+    });
+
     it('should render submenu arrow when subMenu is provided', () => {
       const items: ContextMenuItem[] = [
         {

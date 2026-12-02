@@ -85,6 +85,12 @@
     }
   }
 
+  /* Inside a context-menu flyout (`showInContextMenu`): the flyout positions the panel. */
+  .tbw-filter-panel.tbw-filter-panel-flyout {
+    position: static;
+    margin: 0;
+  }
+
   .tbw-filter-search {
     margin-bottom: var(--tbw-panel-gap, var(--tbw-spacing-md, 0.5rem));
     min-height: var(--tbw-filter-item-height, 28px);

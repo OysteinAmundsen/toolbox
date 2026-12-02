@@ -71,6 +71,11 @@ export interface ContextMenuItem {
   label?: string;
   /** Optional CSS class to add to the menu item */
   cssClass?: string;
+  /**
+   * Tooltip text (the item's `title` attribute) — e.g. the full text of a truncated label.
+   * @since 3.13.0
+   */
+  title?: string;
 }
 
 /**
@@ -200,6 +205,11 @@ export interface HeaderContextMenuItem {
   separator?: boolean;
   /** Optional CSS class to add to the menu item (e.g. 'danger') */
   cssClass?: string;
+  /**
+   * Tooltip text (the item's `title` attribute) — e.g. the full text of a truncated label.
+   * @since 3.13.0
+   */
+  title?: string;
   /**
    * Sort order for positioning within the menu.
    * Lower values appear first. Default is `100`.

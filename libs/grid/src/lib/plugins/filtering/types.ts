@@ -951,6 +951,32 @@ export interface FilterConfig<TRow = unknown> {
    * @see {@link FilterChangeDetail} for the event emitted after filter changes.
    */
   filterHandler?: FilterHandler<TRow>;
+
+  /**
+   * Add filtering to the context menu (`ContextMenuPlugin`).
+   *
+   * - **Header menu → `Filters ▸`** opens the column's filter panel as a flyout — the
+   *   same panel as the header filter button, so it stays reachable when a column is
+   *   too narrow to show the button.
+   * - **Cell menu → `Filter ▸`** filters by the right-clicked cell's value:
+   *   *Show only "value"*, *Exclude "value"*, and clear actions when a filter is active.
+   *
+   * `true` enables both; pass an object to pick targets. Requires the context menu
+   * (`features: { contextMenu: true }`); a development warning is logged when it is missing.
+   *
+   * @default false
+   * @since 3.13.0
+   *
+   * @example
+   * ```typescript
+   * features: {
+   *   contextMenu: true,
+   *   filtering: { showInContextMenu: true },            // header + cells
+   *   // filtering: { showInContextMenu: { cells: true } }, // cells only
+   * }
+   * ```
+   */
+  showInContextMenu?: boolean | { header?: boolean; cells?: boolean };
 }
 
 /** Internal state managed by the filtering plugin */

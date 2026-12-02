@@ -9,10 +9,16 @@
 import { announce, getA11yMessage } from '../../core/internal/aria';
 import { FORMAT_ERROR } from '../../core/internal/diagnostics';
 import { resolveCellValue } from '../../core/internal/value-accessor';
-import { BaseGridPlugin, type GridElement, type PluginManifest, type PluginQuery } from '../../core/plugin/base-plugin';
+import {
+  BaseGridPlugin,
+  type GridElement,
+  type PluginDependency,
+  type PluginManifest,
+  type PluginQuery,
+} from '../../core/plugin/base-plugin';
 import { isUtilityColumn } from '../../core/plugin/expander-column';
 import type { ColumnConfig, ColumnState } from '../../core/types';
-import type { ContextMenuParams, HeaderContextMenuItem } from '../context-menu/types';
+import type { ContextMenuParams, ContextMenuSubPanelContext, HeaderContextMenuItem } from '../context-menu/types';
 import type { RowMoveQuery } from '../shared/row-move';
 import {
   BLANK_FILTER_VALUE,
@@ -28,6 +34,7 @@ import { renderDefaultFilterPanel, type FilterValueLabelSource } from './filter-
 import { renderNumberFilterPanel } from './filter-panel-number';
 import styles from './filtering.css?inline';
 import filterPanelStyles from './FilteringPlugin.css?inline';
+import { clearFilterItems, FILTER_MENU_ICON, quickFilterMenu, resolveQuickFilter } from './quick-filter';
 import type { BlankMode, FilterChangeDetail, FilterConfig, FilterModel, FilterPanelParams } from './types';
 
 /** A data-source loading placeholder (e.g. ServerSide's `{ __loading: true, __index }`). */
@@ -182,6 +189,20 @@ const copyColumnStateFilterValue = (value: unknown): unknown => {
  */
 export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   /**
+   * `contextMenu` (optional, warn): only needed when `showInContextMenu` is set.
+   * @internal
+   */
+  static override readonly dependencies: PluginDependency[] = [
+    {
+      name: 'contextMenu',
+      required: false,
+      severity: 'warn',
+      when: (cfg) => !!(cfg as FilterConfig | undefined)?.showInContextMenu,
+      reason: 'FilteringPlugin adds filter actions to the context menu when showInContextMenu is enabled',
+    },
+  ];
+
+  /**
    * Plugin manifest - declares events emitted by this plugin.
    * @internal
    */
@@ -195,7 +216,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     queries: [
       {
         type: 'getContextMenuItems',
-        description: 'Contributes filter-related items to the header context menu',
+        description: 'Contributes the filtering slot to the header (and, with showInContextMenu, cell) context menu',
       },
       {
         type: 'filter:get-predicate',
@@ -331,6 +352,8 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   private panelElement: HTMLElement | null = null;
   private panelAnchorElement: HTMLElement | null = null; // For CSS anchor positioning cleanup
   private panelButtonElement: HTMLElement | null = null; // Filter button that opened the panel
+  /** `ctx.close()` of the context-menu flyout hosting the open panel (#919); closing the panel closes the menu. */
+  private panelFlyoutClose: (() => void) | null = null;
   private searchText: Map<string, string> = new Map();
   private excludedValues: Map<string, Set<unknown>> = new Map();
   private panelAbortController: AbortController | null = null; // For panel-scoped listeners
@@ -531,34 +554,27 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
 
     if (query.type === 'getContextMenuItems') {
       const params = query.context as ContextMenuParams;
-      if (!params.isHeader) return undefined;
-
       const column = params.column as ColumnConfig;
-      if (!column?.field) return undefined;
+      if (!column?.field || !this.isColumnFilterable(column)) return undefined;
+      const slot = !isUtilityColumn(column) && this.menuTarget(params.isHeader ? 'header' : 'cells');
+      if (!params.isHeader) return slot ? this.cellMenuItems(params, column) : undefined;
 
-      // Only contribute items if filtering is enabled for this column
-      if (!this.isFilteringEnabled()) return undefined;
-      if (!this.isColumnFilterable(column)) return undefined;
+      if (slot) {
+        return [
+          {
+            id: 'filtering/open-filter-panel',
+            label: this.t('filter.contextMenuLabel', 'Filters'),
+            icon: FILTER_MENU_ICON,
+            order: 20,
+            action: () => undefined,
+            subPanel: (container, ctx) => this.mountFlyoutPanel(column, container, ctx),
+          },
+        ] satisfies HeaderContextMenuItem[];
+      }
 
-      const fieldFiltered = this.isFieldFiltered(column.field);
-      const clearColumn: HeaderContextMenuItem = {
-        id: 'filtering/clear-column-filter',
-        label: this.t('filter.clear', 'Clear Filter'),
-        icon: '✕',
-        order: 20,
-        action: () => this.clearFieldFilter(column.field),
-      };
-      const clearAll: HeaderContextMenuItem = {
-        id: 'filtering/clear-all-filters',
-        label: this.t('filter.clearAll', 'Clear All Filters'),
-        icon: '✕',
-        order: 20,
-        action: () => this.clearAllFilters(),
-      };
-
+      const [clearColumn, clearAll] = this.clearMenuItems(column.field);
       // One slot (#922): a lone applicable action renders inline, both share a flyout.
-      // When this column holds the only filter, "clear all" would do the same thing.
-      if (fieldFiltered && this.filters.size > 1) {
+      if (clearColumn && clearAll) {
         return [
           {
             id: 'filtering/clear-filters',
@@ -570,8 +586,8 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
           },
         ] satisfies HeaderContextMenuItem[];
       }
-      if (fieldFiltered) return [clearColumn];
-      return this.filters.size > 0 ? [clearAll] : undefined;
+      const lone = clearColumn ?? clearAll;
+      return lone ? [lone] : undefined;
     }
 
     if (query.type === 'filter:get-predicate') {
@@ -597,6 +613,94 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     const filters = [...this.filters.values()].filter((f) => select(f.field) && this.isGeneratedField(f.field));
     if (!filters.length) return undefined;
     return compileFilters(filters, this.config.caseSensitive, this.getFilterValues());
+  }
+  // #endregion
+
+  // #region Context Menu (#919)
+
+  /** Whether `showInContextMenu` enables the `header` or `cells` slot. */
+  private menuTarget(target: 'header' | 'cells'): boolean {
+    const option = this.config.showInContextMenu;
+    return option && typeof option === 'object' ? !!option[target] : !!option;
+  }
+
+  /** The applicable clear actions for `field` — see {@link clearFilterItems}. */
+  private clearMenuItems(field: string, clearColumnLabel?: string) {
+    const t = this.translate;
+    const clearColumn = () => this.clearFieldFilter(field);
+    const clearAll = () => this.clearAllFilters();
+    return clearFilterItems(t, this.filters.has(field), this.filters.size, clearColumn, clearAll, clearColumnLabel);
+  }
+
+  /**
+   * The cell slot: `Filter ▸` with quick filters on the right-clicked cell's value, followed by
+   * the applicable clear actions. The value is resolved like the panel's value list
+   * (`filterValue` → `valueAccessor` → field, then `format`), so both produce the same filter.
+   */
+  private cellMenuItems(params: ContextMenuParams, column: ColumnConfig): HeaderContextMenuItem[] | undefined {
+    const row = params.row as Record<string, unknown> | null;
+    if (params.rowIndex < 0 || !row || row.__isGroupRow === true || row.__loading === true) return undefined;
+
+    const field = column.field;
+    const quick = resolveQuickFilter(column, row, this.getFilterExtractor(column), (error) =>
+      this.warn(FORMAT_ERROR, `Format error in column '${field}' while labelling a filter value: ${error}`),
+    );
+    return quickFilterMenu(
+      this.translate,
+      quick,
+      (filter) => this.applyQuickFilter(field, filter),
+      (value) => this.excludeValue(field, value),
+      this.clearMenuItems(field, this.t('filter.clearColumn', 'Clear Column Filter')),
+    );
+  }
+
+  /** Replace `field`'s filter, through the same path as the panel's Apply (incl. `filterHandler`). */
+  private applyQuickFilter(field: string, filter: Omit<FilterModel, 'field'>): void {
+    const model: FilterModel = { ...filter, field };
+    this.filters.set(field, model);
+    this.excludedValues.delete(field);
+    this.syncExcludedValues(field, model);
+    this.applyFiltersInternal();
+  }
+
+  /**
+   * Untick `value` in `field`'s set filter, editing the filter's own value list so selections
+   * outside the loaded rows survive: removed from an `in` list, added to a `notIn` list;
+   * any other filter is replaced by `notIn [value]`.
+   */
+  private excludeValue(field: string, value: unknown): void {
+    const current = this.filters.get(field);
+    const list = current?.type === 'set' && Array.isArray(current.value) ? current.value : [];
+    const op = current?.type === 'set' ? current.operator : undefined;
+    if (op === 'in') {
+      this.applyQuickFilter(field, {
+        ...current,
+        type: 'set',
+        operator: 'in',
+        value: list.filter((v) => ![value].includes(v ?? BLANK_FILTER_VALUE)), // SameValueZero, like the set predicate
+      });
+      return;
+    }
+    const excluded = op === 'notIn' ? list : [];
+    const next = excluded.includes(value) ? excluded : [...excluded, value];
+    this.applyQuickFilter(field, { ...(op === 'notIn' && current), type: 'set', operator: 'notIn', value: next });
+  }
+
+  /**
+   * Mount `column`'s filter panel into a context-menu flyout. Closing the panel (Apply,
+   * Clear, `closePanel()`) closes the menu; the returned cleanup — run by ContextMenu when
+   * the flyout closes — tears the panel down without closing the menu again.
+   */
+  private mountFlyoutPanel(column: ColumnConfig, container: HTMLElement, ctx: ContextMenuSubPanelContext): () => void {
+    const panel = this.openPanel(column.field, column, container, true);
+    // A renderer that applied/closed synchronously already tore the panel down: close the menu too.
+    if (this.panelElement !== panel) ctx.close();
+    else this.panelFlyoutClose = ctx.close;
+    return () => {
+      if (this.panelElement !== panel) return;
+      this.panelFlyoutClose = null;
+      this.closeFilterPanel();
+    };
   }
   // #endregion
 
@@ -867,11 +971,13 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    * to the processed `rows` with placeholder/loading rows excluded so users get
    * filter values for whatever has been loaded so far.
    *
-   * When a column has `filterValue`, individual extracted values are returned.
+   * When a column has `filterValue`, individual extracted values are returned;
+   * otherwise a `valueAccessor` column returns its accessor values.
    */
   getUniqueValues(field: string): unknown[] {
     const col = this.getColumnByField(field);
-    const getter = col?.filterValue;
+    // Same extractor precedence as filtering itself: filterValue → valueAccessor → field.
+    const getter = col ? this.getFilterExtractor(col) : undefined;
     return getUniqueValues(this.getDataRows(this.isGeneratedField(field)), field, getter);
   }
 
@@ -1017,13 +1123,23 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    * Toggle the filter panel for a field
    */
   private toggleFilterPanel(field: string, column: ColumnConfig, buttonEl: HTMLElement): void {
-    // Close if already open
-    if (this.openPanelField === field) {
+    // Close if already open (a context-menu flyout panel is replaced by the header one instead)
+    if (this.openPanelField === field && !this.panelFlyoutClose) {
       this.closeFilterPanel();
       return;
     }
+    this.openPanel(field, column, buttonEl);
+  }
 
-    // Close any existing panel
+  /**
+   * Open the filter panel for `field`, closing any open one. Both hosts share this builder,
+   * so the panel looks and behaves the same in each:
+   * - header button (`host` = the button): appended to `document.body` in the top layer,
+   *   anchored below the header, closed on outside click;
+   * - context-menu flyout (`host` = the flyout container, `inFlyout`): appended inline —
+   *   ContextMenu owns positioning and dismissal.
+   */
+  private openPanel(field: string, column: ColumnConfig, host: HTMLElement, inFlyout = false): HTMLElement {
     this.closeFilterPanel();
 
     // Create panel
@@ -1037,26 +1153,35 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     }
     this.panelElement = panel;
     this.openPanelField = field;
-    // Keep the filter button visible while the panel is open
-    buttonEl.classList.add('active');
-    this.panelButtonElement = buttonEl;
 
-    // If using async valuesHandler, show loading state and fetch values
+    // If using async valuesHandler, show loading state while the values are fetched
     if (this.config.valuesHandler) {
       panel.innerHTML = '<div class="tbw-filter-loading">Loading...</div>';
+    }
+
+    // Attach BEFORE rendering content so getListItemHeight() can read CSS variables from computed styles.
+    if (inFlyout) {
+      panel.classList.add('tbw-filter-panel-flyout');
+      host.appendChild(panel);
+    } else {
+      // Keep the filter button visible while the panel is open
+      host.classList.add('active');
+      this.panelButtonElement = host;
       document.body.appendChild(panel);
       this.promoteToTopLayer(panel);
-      this.positionPanel(panel, buttonEl);
-      this.setupPanelCloseHandler(panel, buttonEl);
+      this.positionPanel(panel, host);
+      this.setupPanelCloseHandler(panel, host);
+    }
 
+    if (this.config.valuesHandler) {
       this.config.valuesHandler(field, column).then((entries) => {
-        // Check if panel is still open for this field
-        if (this.openPanelField !== field || !this.panelElement) return;
+        // Bail when this panel was closed (or replaced) meanwhile
+        if (this.panelElement !== panel) return;
         panel.innerHTML = '';
         const { values, labels } = normalizeValuesHandlerResult(entries, !this.getFilterExtractor(column));
         this.renderPanelContent(field, column, panel, values, { labels });
       });
-      return;
+      return panel;
     }
 
     // Sync path: get unique values from locally available rows (raw input or
@@ -1069,21 +1194,15 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       this.getFilterExtractor(column),
       rowsByValue,
     );
-
-    // Position and append to body BEFORE rendering content
-    // so getListItemHeight() can read CSS variables from computed styles.
-    document.body.appendChild(panel);
-    this.promoteToTopLayer(panel);
-    this.positionPanel(panel, buttonEl);
-
     this.renderPanelContent(field, column, panel, uniqueValues, { rows: rowsByValue });
-    this.setupPanelCloseHandler(panel, buttonEl);
+    return panel;
   }
 
   /**
    * The panel's excluded-value set for `field`, created on first use. An `in` filter stores its
-   * complement against `uniqueValues`: generated values can change without a source-row change,
-   * so their complement refreshes on every panel open; source-field complements initialize once.
+   * complement against `uniqueValues`: generated values can change without a source-row change, and
+   * `valuesHandler` values are not the loaded rows, so those complements refresh on every panel
+   * open; other source-field complements initialize once.
    */
   private resolveExcludedValues(field: string, uniqueValues: unknown[]): Set<unknown> {
     const currentFilter = this.filters.get(field);
@@ -1091,7 +1210,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       currentFilter?.operator === 'in' &&
       currentFilter.type === 'set' &&
       Array.isArray(currentFilter.value) &&
-      (this.isGeneratedField(field) || !this.excludedValues.has(field))
+      (this.isGeneratedField(field) || !!this.config.valuesHandler || !this.excludedValues.has(field))
     ) {
       const included = new Set<unknown>(currentFilter.value.map((v) => (v == null ? BLANK_FILTER_VALUE : v)));
       this.excludedValues.set(field, new Set(uniqueValues.filter((v) => !included.has(v))));
@@ -1128,7 +1247,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       searchText: currentSearchText,
       currentFilter: this.filters.get(field),
       applySetFilter: (excluded: unknown[], valueTo?: unknown) => {
-        this.applySetFilter(field, excluded, valueTo);
+        this.applySetFilter(field, excluded, valueTo, uniqueValues);
         this.closeFilterPanel();
       },
       applyTextFilter: (operator, value, valueTo) => {
@@ -1251,6 +1370,8 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    * Close the filter panel
    */
   private closeFilterPanel(): void {
+    const flyoutClose = this.panelFlyoutClose;
+    this.panelFlyoutClose = null;
     const panel = this.panelElement;
     if (panel) {
       this.dismissTopLayer(panel);
@@ -1275,6 +1396,8 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     // Abort panel-scoped listeners (document click handler)
     this.panelAbortController?.abort();
     this.panelAbortController = null;
+    // A panel in a context-menu flyout takes the menu with it (its cleanup is a no-op by now).
+    flyoutClose?.();
   }
 
   /** Cache for CSS anchor positioning support check */
@@ -1365,8 +1488,9 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    * Apply a set filter from the panel's excluded (unchecked) values.
    * Preserves the original operator: if the current filter uses `in`,
    * the included values are computed and stored as `in`; otherwise `notIn` is used.
+   * `uniqueValues` = the values the panel listed (e.g. from `valuesHandler`); defaults to the loaded rows'.
    */
-  private applySetFilter(field: string, excluded: unknown[], valueTo?: unknown): void {
+  private applySetFilter(field: string, excluded: unknown[], valueTo?: unknown, uniqueValues?: unknown[]): void {
     // Store excluded values for panel checkbox state
     this.excludedValues.set(field, new Set(excluded));
 
@@ -1378,7 +1502,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       const currentFilter = this.filters.get(field);
       if (currentFilter?.operator === 'in') {
         // Convert excluded → included to maintain `in` semantics
-        const unique = this.getUniqueValues(field);
+        const unique = uniqueValues ?? this.getUniqueValues(field);
         const excludedSet = new Set(excluded);
         const included = unique.filter((v) => !excludedSet.has(v));
         this.filters.set(field, {

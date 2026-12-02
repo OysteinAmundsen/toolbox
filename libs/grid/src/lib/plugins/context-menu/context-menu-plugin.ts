@@ -537,6 +537,7 @@ export class ContextMenuPlugin extends BaseGridPlugin<ContextMenuConfig> {
       action: () => item.action(),
       separator: item.separator,
       cssClass: item.cssClass,
+      title: item.title,
       subMenu: item.subMenu?.length ? this.convertPluginItems(item.subMenu) : undefined,
       subPanel: item.subPanel,
     }));

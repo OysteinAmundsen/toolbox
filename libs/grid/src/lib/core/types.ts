@@ -2656,12 +2656,13 @@ export type GridLocale = Record<string, string>;
  *
  * Handed to renderer callbacks (e.g. `FilterPanelParams.t`) so custom UI
  * can be localized through the same {@link GridConfig.locale} map as the
- * built-in chrome.
+ * built-in chrome. The optional `params` (since 3.13.0) fill `{name}` tokens
+ * in the resolved text, e.g. `t('filter.showOnly', 'Show only "{value}"', { value })`.
  *
  * @group Configuration
  * @since 3.5.0
  */
-export type Translate = (key: string, fallback: string) => string;
+export type Translate = (key: string, fallback: string, params?: Record<string, string>) => string;
 
 // #endregion
 

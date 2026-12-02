@@ -148,6 +148,10 @@ export class PluginManager {
     for (const plugin of collapsed) {
       this.attach(plugin);
     }
+    // Soft dependencies don't constrain attach order, so check them against the full set.
+    for (const plugin of collapsed) {
+      validatePluginDependencies(plugin, this.plugins, this.grid.getAttribute('id') ?? undefined, null, 'soft');
+    }
   }
 
   /**
@@ -208,6 +212,7 @@ export class PluginManager {
       this.plugins,
       this.grid.getAttribute('id') ?? undefined,
       this.grid.effectiveConfig ?? this.grid.gridConfig,
+      'hard',
     );
 
     // Store by constructor for type-safe lookup

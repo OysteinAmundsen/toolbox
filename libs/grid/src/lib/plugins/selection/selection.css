@@ -5,8 +5,8 @@
  */
 @layer tbw-plugins {
   tbw-grid {
-    /* Prevent text selection during range drag */
-    &.selecting .data-grid-row > .cell {
+    /* Prevent text selection during range drag (`.selecting` is toggled on `.tbw-grid-root`) */
+    .selecting .data-grid-row > .cell {
       user-select: none;
     }
 

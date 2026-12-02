@@ -1,4 +1,4 @@
-import type { ColumnConfig, ColumnInternal, ElementWithPart, GridHost } from '../types';
+import type { ColumnConfig, ColumnInternal, GridHost } from '../types';
 import { FitModeEnum } from '../types';
 import { parseColumnShorthand } from './column-shorthand';
 import { INVALID_COLUMN_WIDTH, warnDiagnostic } from './diagnostics';
@@ -21,13 +21,13 @@ function getOrderedAdapters(
   element: HTMLElement,
   adapters: readonly FrameworkAdapterStub[],
 ): readonly FrameworkAdapterStub[] {
-  const gridEl = element.closest('tbw-grid, [data-tbw-grid]') as (HTMLElement & {
-    __frameworkAdapter?: FrameworkAdapterStub;
-  }) | null;
+  const gridEl = element.closest('tbw-grid, [data-tbw-grid]') as
+    | (HTMLElement & {
+        __frameworkAdapter?: FrameworkAdapterStub;
+      })
+    | null;
   const instanceAdapter = gridEl?.__frameworkAdapter;
-  return instanceAdapter
-    ? [instanceAdapter, ...adapters.filter((adapter) => adapter !== instanceAdapter)]
-    : adapters;
+  return instanceAdapter ? [instanceAdapter, ...adapters.filter((adapter) => adapter !== instanceAdapter)] : adapters;
 }
 
 /**
@@ -396,6 +396,33 @@ export function interleaveHiddenColumns<C extends ColumnConfig>(
 // #endregion
 
 // #region Column Merging
+/** Keys a merge source fills only when the target's value is falsy and the source's truthy. */
+const FILL_TRUTHY = ['header', 'type', '__element', 'editor'] as const;
+/** Duplicate DOM columns for one field also pool header renderers (the programmatic merge keeps them exclusive). */
+const DOM_DUPLICATE_FILL = [...FILL_TRUTHY, 'headerRenderer', 'headerLabelRenderer'] as const;
+
+/**
+ * Supplement `target` from `source` without overwriting what `target` defines:
+ * `truthyKeys` fill when falsy, `width`/`minWidth` when nullish, view/header templates
+ * always win, and a renderer (`renderer` alias or `viewRenderer`) fills when `target` has none.
+ */
+function fillMissing<K extends keyof ColumnInternal>(
+  target: ColumnInternal,
+  source: ColumnInternal,
+  truthyKeys: readonly K[],
+): void {
+  for (const k of truthyKeys) if (source[k] && !target[k]) target[k] = source[k];
+  if (source.width != null && target.width == null) target.width = source.width;
+  if (source.minWidth != null && target.minWidth == null) target.minWidth = source.minWidth;
+  if (source.__viewTemplate) target.__viewTemplate = source.__viewTemplate;
+  if (source.__headerTemplate) target.__headerTemplate = source.__headerTemplate;
+  const renderer = source.renderer || source.viewRenderer;
+  if (renderer && !(target.renderer || target.viewRenderer)) {
+    target.viewRenderer = renderer;
+    if (source.renderer) target.renderer = renderer;
+  }
+}
+
 /**
  * Merge programmatic columns with light DOM columns by field name, allowing DOM-provided
  * attributes / templates to supplement (not overwrite) programmatic definitions.
@@ -420,25 +447,9 @@ export function mergeColumns(
     const existing = domMap[c.field];
     if (existing) {
       // Merge this column's properties into the existing one
-      if (c.header && !existing.header) existing.header = c.header;
-      if (c.type && !existing.type) existing.type = c.type;
+      fillMissing(existing, c, DOM_DUPLICATE_FILL);
       if (existing.sortable == null || c.sortable === true) existing.sortable = c.sortable;
       if (existing.resizable == null || c.resizable === true) existing.resizable = c.resizable;
-      if (c.width != null && existing.width == null) existing.width = c.width;
-      if (c.minWidth != null && existing.minWidth == null) existing.minWidth = c.minWidth;
-      if (c.__viewTemplate) existing.__viewTemplate = c.__viewTemplate;
-      if (c.__headerTemplate) existing.__headerTemplate = c.__headerTemplate;
-      if (c.__element && !existing.__element) existing.__element = c.__element;
-      // Support both 'renderer' alias and 'viewRenderer'
-      const cRenderer = c.renderer || c.viewRenderer;
-      const existingRenderer = existing.renderer || existing.viewRenderer;
-      if (cRenderer && !existingRenderer) {
-        existing.viewRenderer = cRenderer;
-        if (c.renderer) existing.renderer = cRenderer;
-      }
-      if (c.editor && !existing.editor) existing.editor = c.editor;
-      if (c.headerRenderer && !existing.headerRenderer) existing.headerRenderer = c.headerRenderer;
-      if (c.headerLabelRenderer && !existing.headerLabelRenderer) existing.headerLabelRenderer = c.headerLabelRenderer;
     } else {
       domMap[c.field] = { ...c };
     }
@@ -448,24 +459,9 @@ export function mergeColumns(
     const d = domMap[c.field];
     if (!d) return c;
     const m: ColumnInternal = { ...c };
-    if (d.header && !m.header) m.header = d.header;
-    if (d.type && !m.type) m.type = d.type;
+    fillMissing(m, d, FILL_TRUTHY);
     m.sortable = c.sortable ?? d.sortable;
     m.resizable = c.resizable ?? d.resizable;
-    // Merge width/minWidth from DOM if not set programmatically
-    if (d.width != null && m.width == null) m.width = d.width;
-    if (d.minWidth != null && m.minWidth == null) m.minWidth = d.minWidth;
-    if (d.__viewTemplate) m.__viewTemplate = d.__viewTemplate;
-    if (d.__headerTemplate) m.__headerTemplate = d.__headerTemplate;
-    if (d.__element && !m.__element) m.__element = d.__element;
-    // Merge framework adapter renderers/editors from DOM (support both 'renderer' alias and 'viewRenderer')
-    const dRenderer = d.renderer || d.viewRenderer;
-    const mRenderer = m.renderer || m.viewRenderer;
-    if (dRenderer && !mRenderer) {
-      m.viewRenderer = dRenderer;
-      if (d.renderer) m.renderer = dRenderer;
-    }
-    if (d.editor && !m.editor) m.editor = d.editor;
     // Header renderers are mutually exclusive: `headerRenderer` (full control) has precedence
     // over `headerLabelRenderer` in `renderHeader`. Only fill from DOM when the programmatic
     // column has neither — otherwise a DOM `headerRenderer` would shadow a programmatic
@@ -480,23 +476,6 @@ export function mergeColumns(
   const remainingFields = Object.keys(domMap);
   for (let i = 0; i < remainingFields.length; i++) merged.push(domMap[remainingFields[i]]);
   return merged;
-}
-// #endregion
-
-// #region Part Helpers
-/**
- * Safely add a token to an element's `part` attribute (supporting the CSS ::part API)
- * without duplicating values. Falls back to string manipulation if `el.part` API isn't present.
- */
-export function addPart(el: HTMLElement, token: string): void {
-  try {
-    (el as ElementWithPart).part?.add?.(token);
-  } catch {
-    /* empty */
-  }
-  const existing = el.getAttribute('part');
-  if (!existing) el.setAttribute('part', token);
-  else if (!existing.split(/\s+/).includes(token)) el.setAttribute('part', existing + ' ' + token);
 }
 // #endregion
 

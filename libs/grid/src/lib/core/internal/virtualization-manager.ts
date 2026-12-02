@@ -191,7 +191,7 @@ export class VirtualizationManager<T = any> {
     );
 
     const stats = computeAverageExcludingPluginRows(s.positionCache, rows, estimatedHeight, (row, index) =>
-      grid._getPluginRowHeight(row, index),
+      grid._pluginManager?.getRowHeight(row, index),
     );
     s.measuredCount = stats.measuredCount;
     if (stats.measuredCount > 0) {
@@ -216,7 +216,7 @@ export class VirtualizationManager<T = any> {
     // A numeric `rowHeight` is a contract: never replaced by a measured height.
     const fixedHeight = typeof userRowHeight === 'number' && userRowHeight > 0 ? userRowHeight : undefined;
     return (row, index) => {
-      const pluginHeight = grid._getPluginRowHeight(row, index);
+      const pluginHeight = grid._pluginManager?.getRowHeight(row, index);
       if (pluginHeight !== undefined) return pluginHeight;
       // A consumer `rowHeight(row, index)` never sees a loading placeholder (#508): it
       // keeps the estimate, matching the default height its DOM is rendered at.
@@ -248,7 +248,7 @@ export class VirtualizationManager<T = any> {
 
     let height = newHeight;
     if (height === undefined) {
-      height = this.#grid._getPluginRowHeight(row, rowIndex);
+      height = this.#grid._pluginManager?.getRowHeight(row, rowIndex);
     }
     if (height === undefined) {
       height = s.rowHeight;
@@ -397,7 +397,7 @@ export class VirtualizationManager<T = any> {
     if (totalRows > 0 && start > totalRows - 1) start = totalRows - 1;
 
     // Allow plugins to extend the start index backwards
-    const pluginAdjustedStart = this.#grid._adjustPluginVirtualStart(start, scrollTop, s.rowHeight);
+    const pluginAdjustedStart = this.#grid._pluginManager?.adjustVirtualStart(start, scrollTop, s.rowHeight);
     if (pluginAdjustedStart !== undefined && pluginAdjustedStart < start) {
       start = pluginAdjustedStart - (pluginAdjustedStart % 2);
       if (start < 0) start = 0;
@@ -496,6 +496,13 @@ export class VirtualizationManager<T = any> {
     });
   }
 
+  /** Sub-pixel `.rows` transform that puts row `start` where virtual `scrollTop` expects it. */
+  #translateRows(bodyEl: HTMLElement, scrollTop: number, start: number): void {
+    const s = this.state;
+    const entry = s.variableHeights ? s.positionCache?.[start] : undefined;
+    bodyEl.style.transform = `translateY(${-(scrollTop - (entry ? entry.offset : start * s.rowHeight))}px)`;
+  }
+
   /**
    * Core virtualization routine. Chooses between bypass (small datasets), grouped window rendering,
    * or standard row window rendering.
@@ -569,11 +576,7 @@ export class VirtualizationManager<T = any> {
     // Recalculate spacer height on force refresh
     if (spacerHeight !== undefined && s.totalHeightEl) s.totalHeightEl.style.height = `${spacerHeight}px`;
 
-    // Calculate sub-pixel transform offset
-    const positionCache = s.positionCache;
-    const startRowOffset =
-      s.variableHeights && positionCache && positionCache[start] ? positionCache[start].offset : start * s.rowHeight;
-    bodyEl.style.transform = `translateY(${-(scrollTop - startRowOffset)}px)`;
+    this.#translateRows(bodyEl, scrollTop, start);
 
     grid._renderVisibleRows(start, end, grid.__rowRenderEpoch);
 
@@ -587,8 +590,7 @@ export class VirtualizationManager<T = any> {
         const measuredScrollTop = toVirtualScrollTop(measuredRawScrollTop, s.scrollMapping);
         const measuredStart = this.#computeWindowStart(measuredScrollTop, totalRows);
         const measuredEnd = this.#computeWindowEnd(measuredStart, viewportHeight, totalRows);
-        const measuredOffset = s.positionCache?.[measuredStart]?.offset ?? measuredStart * s.rowHeight;
-        bodyEl.style.transform = `translateY(${-(measuredScrollTop - measuredOffset)}px)`;
+        this.#translateRows(bodyEl, measuredScrollTop, measuredStart);
         if (measuredStart !== start || measuredEnd !== end) {
           s.start = measuredStart;
           s.end = measuredEnd;

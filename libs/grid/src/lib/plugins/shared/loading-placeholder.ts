@@ -51,7 +51,7 @@ export function renderLoadingPlaceholderRow(grid: GridHost, rowEl: HTMLElement, 
 function syncPlaceholderHeight(grid: GridHost, el: HTMLElement, row: unknown, rowIndex: number): void {
   const { style } = el;
   if (style.getPropertyValue('--tbw-row-height')) style.removeProperty('--tbw-row-height');
-  const pluginHeight = grid._getPluginRowHeight?.(row, rowIndex);
+  const pluginHeight = grid._pluginManager?.getRowHeight(row, rowIndex);
   const height = pluginHeight !== undefined && pluginHeight > 0 ? `${pluginHeight}px` : '';
   if (style.height !== height) style.height = height;
 }

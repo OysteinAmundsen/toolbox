@@ -52,7 +52,8 @@ export const DEFAULT_ANIMATION_CONFIG: Required<Omit<AnimationConfig, 'sort'>> =
  * Default icons used when not overridden. Most entries are short text/emoji;
  * `filter` and `filterActive` are empty strings because the actual rendering
  * is driven by the `--tbw-icon-filter[-active]-mask` CSS custom properties
- * (see `core/styles/variables.css`). Userland that wants an HTML/SVG fallback
+ * (declared by the Filtering plugin's stylesheet, like every plugin-only icon's
+ * `--tbw-icon-*` default). Userland that wants an HTML/SVG fallback
  * via `gridConfig.icons.filter = '<svg…>'` is unaffected — that path overrides this default.
  * @since 0.1.1
  */

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { handleGridKeyDown } from './keyboard';
+import { createIdentityScrollMapping } from './virtualization';
 
 function key(grid: any, k: string, opts: any = {}) {
   const e: any = new KeyboardEvent('keydown', {
@@ -366,6 +367,19 @@ describe('keyboard navigation', () => {
       expect(activateEvent.cancelable).toBe(true);
     });
 
+    it('keyboard cell-activate bubbles and crosses shadow roots like the pointer one', () => {
+      const grid = makeGrid(3, 3);
+      grid._focusRow = 1;
+      grid._focusCol = 1;
+
+      key(grid, 'Enter');
+
+      const activateEvent = grid.__events.find((e: CustomEvent) => e.type === 'cell-activate');
+      expect(activateEvent.detail.trigger).toBe('keyboard');
+      expect(activateEvent.bubbles).toBe(true);
+      expect(activateEvent.composed).toBe(true);
+    });
+
     it('prevents keyboard default when event.preventDefault() is called', () => {
       // Override dispatchEvent to simulate preventDefault
       const grid = makeGrid(3, 3);
@@ -604,6 +618,7 @@ describe('keyboard navigation', () => {
           rowHeight: ROW_H,
           container: scrollEl,
           viewportEl: makeViewportEl(VIEWPORT_H),
+          scrollMapping: createIdentityScrollMapping(),
           start: 0,
           end: 100,
         },
@@ -613,7 +628,7 @@ describe('keyboard navigation', () => {
         },
         dispatchEvent: () => true,
         querySelector: () => null,
-        _getVerticalScrollOffsets: () => offsets ?? { top: 0, bottom: 0 },
+        _pluginManager: { onKeyDown: () => false, getVerticalScrollOffsets: () => offsets ?? { top: 0, bottom: 0 } },
       };
       return { grid, scrollEl };
     }
@@ -668,6 +683,21 @@ describe('keyboard navigation', () => {
       expect(grid._focusRow).toBe(4);
       key(grid, 'PageUp');
       expect(grid._focusRow).toBe(3);
+    });
+
+    it('scrolls a variable-height row fully into view using its measured geometry', () => {
+      // Rows are 90px tall: row 4 spans 360..450, below the 300px viewport.
+      // A uniform `index × rowHeight` estimate (120..150) would wrongly treat it as visible.
+      const { grid, scrollEl } = makeVirtualGrid(3);
+      grid._virtualization.variableHeights = true;
+      grid._virtualization.positionCache = grid._rows.map((_: unknown, i: number) => ({
+        offset: i * 90,
+        height: 90,
+        measured: true,
+      }));
+      key(grid, 'ArrowDown');
+      expect(grid._focusRow).toBe(4);
+      expect(scrollEl.scrollTop).toBe(150); // 450 - 300
     });
 
     it('scrolls a row clear of an overlay covering the top of the viewport', () => {

@@ -3,7 +3,8 @@
  * and edit lifecycle triggers while respecting active form field interactions.
  */
 import { FOCUSABLE_EDITOR_SELECTOR, GridClasses } from '../constants';
-import type { ColumnConfig, GridHost } from '../types';
+import type { CellClickEvent } from '../plugin/types';
+import type { CellActivateTrigger, ColumnConfig, GridHost, ScrollToRowOptions } from '../types';
 import { clearCellFocus, indexOfColumn, isHeaderControlEvent, isOwnTarget, isRTL } from './utils';
 import { readCellField } from './value-accessor';
 import { fromVirtualScrollTop, getRowIndexAtOffset, toVirtualScrollTop } from './virtualization';
@@ -162,7 +163,7 @@ function pageTargetRow(grid: GridHost, maxRow: number, down: boolean): number {
   const from = grid._focusRow;
   const virt = grid._virtualization;
   const viewportH = virt?.viewportEl?.clientHeight ?? virt?.container?.clientHeight ?? 0;
-  const offsets = grid._getVerticalScrollOffsets?.(from);
+  const offsets = grid._pluginManager?.getVerticalScrollOffsets(from);
   const usable = viewportH - Math.max(0, offsets?.top ?? 0) - Math.max(0, offsets?.bottom ?? 0);
   const pc = virt?.variableHeights ? virt.positionCache : null;
   let target: number;
@@ -186,29 +187,41 @@ function navigateRowEdge(grid: GridHost, e: KeyboardEvent, maxRow: number, toEnd
   ensureCellVisible(grid, toEnd ? { forceScrollRight: true } : { forceScrollLeft: true });
 }
 
-/** Dispatch the unified `cell-activate` event. Returns true when cancelled. */
-function emitCellActivate(grid: GridHost, e: KeyboardEvent): boolean {
-  const rowIndex = grid._focusRow;
-  const colIndex = grid._focusCol;
+/**
+ * Dispatch the unified, cancelable `cell-activate` event — ONE payload shape for
+ * pointer (`grid.ts#_dispatchCellClick`) and keyboard (Enter) activation, both
+ * bubbling + composed. Returns the activation detail (without `trigger`, reused as
+ * the plugin `CellClickEvent`), or `undefined` when a listener cancelled it.
+ */
+export function dispatchCellActivate(
+  grid: GridHost,
+  rowIndex: number,
+  colIndex: number,
+  cellEl: HTMLElement | null,
+  trigger: CellActivateTrigger,
+  originalEvent: MouseEvent | KeyboardEvent,
+): CellClickEvent | undefined {
   const column = grid._visibleColumns[colIndex];
   const row = grid._rows[rowIndex];
   const field = column?.field ?? '';
+  const detail = {
+    row,
+    rowIndex,
+    colIndex,
+    column,
+    field,
+    value: field && row ? readCellField(row, field) : undefined,
+    cellEl,
+    originalEvent,
+  } as CellClickEvent;
   const activateEvent = new CustomEvent('cell-activate', {
     cancelable: true,
-    detail: {
-      rowIndex,
-      colIndex,
-      column,
-      field,
-      value: field && row ? readCellField(row, field) : undefined,
-      row,
-      cellEl: grid.querySelector(`[data-row="${rowIndex}"][data-col="${colIndex}"]`) as HTMLElement | undefined,
-      trigger: 'keyboard' as const,
-      originalEvent: e,
-    },
+    bubbles: true,
+    composed: true,
+    detail: { ...detail, trigger },
   });
   grid.dispatchEvent(activateEvent);
-  return activateEvent.defaultPrevented;
+  return activateEvent.defaultPrevented ? undefined : detail;
 }
 
 export function handleGridKeyDown(grid: GridHost, e: KeyboardEvent): void {
@@ -223,7 +236,7 @@ export function handleGridKeyDown(grid: GridHost, e: KeyboardEvent): void {
   if (!isOwnTarget(grid._hostElement, e)) return;
 
   // Dispatch to plugin system first - if any plugin handles it, stop here
-  if (grid._dispatchKeyDown?.(e)) return;
+  if (grid._pluginManager?.onKeyDown(e)) return;
 
   // A plugin can re-render the body cell the key came from (ColumnVirtualization revealing an
   // off-window focused column, #633): it was a navigation target, so navigate from the host instead.
@@ -268,12 +281,16 @@ export function handleGridKeyDown(grid: GridHost, e: KeyboardEvent): void {
       break;
     // NOTE: Enter is normally handled by EditingPlugin. If no plugin handled
     // it, dispatch the unified cell-activate event for custom handling.
-    case 'Enter':
-      if (emitCellActivate(grid, e)) {
+    case 'Enter': {
+      const rowIndex = grid._focusRow;
+      const colIndex = grid._focusCol;
+      const cellEl = grid.querySelector<HTMLElement>(`[data-row="${rowIndex}"][data-col="${colIndex}"]`);
+      if (!dispatchCellActivate(grid, rowIndex, colIndex, cellEl, 'keyboard', e)) {
         e.preventDefault();
         return;
       }
       break;
+    }
     default:
       return;
   }
@@ -295,43 +312,73 @@ interface EnsureCellVisibleOptions {
 }
 
 /**
- * Vertical: scroll the virtualized container so the focused row is in view.
+ * Scroll the virtualized container so row `rowIndex` lands inside the visible
+ * band — shared by keyboard navigation (`'nearest'`) and `grid.scrollToRow()`.
  *
- * `y` is in raw row-content space (rowHeight × index). Above the browser height
- * cap (#326), `scrollEl.scrollTop` is in clamped spacer space — the two
- * coordinate systems are not interchangeable, so translate scrollTop into
- * virtual space for the comparison and back into native space when writing.
- * For sub-cap datasets the mapping is identity, so this is a no-op.
+ * Row geometry comes from the position cache when variable heights are on.
+ * Above the browser height cap (#326) native `scrollTop` is in clamped spacer
+ * space, so it is translated into virtual row-content space for the
+ * comparison and back into native space when writing (identity below the cap).
  *
  * Plugins that paint over the viewport (sticky rows) report the space they
- * obscure via `_getVerticalScrollOffsets`, so the row lands clear of the
+ * obscure via `getVerticalScrollOffsets`, so the row lands clear of the
  * overlay instead of underneath it — WCAG 2.2 SC 2.4.11 Focus Not Obscured.
  */
-function scrollFocusedRowIntoView(grid: GridHost): void {
-  if (!grid._virtualization?.enabled) return;
-  const { rowHeight, container, viewportEl, scrollMapping } = grid._virtualization;
+export function scrollRowIntoView(grid: GridHost, rowIndex: number, options?: ScrollToRowOptions): void {
+  const virt = grid._virtualization;
+  if (!virt?.enabled) return;
   // container is the faux scrollbar element that handles actual scrolling;
   // viewportEl is the visible area element that has the correct height.
-  const scrollEl = container as HTMLElement | undefined;
-  const visibleHeight = viewportEl?.clientHeight ?? scrollEl?.clientHeight ?? 0;
-  if (!scrollEl || visibleHeight <= 0) return;
+  const scrollEl = virt.container as HTMLElement | undefined;
+  const totalRows = grid._rows.length;
+  if (!scrollEl || !totalRows) return;
 
-  const offsets = grid._getVerticalScrollOffsets?.(grid._focusRow) ?? { top: 0, bottom: 0 };
+  const idx = Math.max(0, Math.min(rowIndex, totalRows - 1));
+  const pc = virt.variableHeights ? virt.positionCache : null;
+  const rowTop = pc?.[idx] ? pc[idx].offset : idx * virt.rowHeight;
+  const rowH = pc?.[idx] ? pc[idx].height : virt.rowHeight;
+
+  const viewportH = virt.viewportEl?.clientHeight ?? scrollEl.clientHeight ?? 0;
+  if (viewportH <= 0) return;
+
+  const offsets = grid._pluginManager?.getVerticalScrollOffsets(idx) ?? { top: 0, bottom: 0 };
   if (offsets.skipScroll) return;
   // A malformed or oversized report must never invert the visible band.
-  const top = Math.max(0, offsets.top);
-  const bottom = Math.max(0, offsets.bottom);
-  const usableHeight = visibleHeight - top - bottom;
-  if (usableHeight <= 0) return;
+  const obscuredTop = Math.max(0, offsets.top);
+  const usableH = viewportH - obscuredTop - Math.max(0, offsets.bottom);
+  if (usableH <= 0) return;
 
-  const y = grid._focusRow * rowHeight;
-  const virtualScrollTop = scrollMapping ? toVirtualScrollTop(scrollEl.scrollTop, scrollMapping) : scrollEl.scrollTop;
-  if (y < virtualScrollTop + top) {
-    const target = Math.max(0, y - top);
-    scrollEl.scrollTop = scrollMapping ? fromVirtualScrollTop(target, scrollMapping) : target;
-  } else if (y + rowHeight > virtualScrollTop + top + usableHeight) {
-    const target = Math.max(0, y - usableHeight + rowHeight - top);
-    scrollEl.scrollTop = scrollMapping ? fromVirtualScrollTop(target, scrollMapping) : target;
+  const viewTop = toVirtualScrollTop(scrollEl.scrollTop, virt.scrollMapping) + obscuredTop;
+  const rowBottom = rowTop + rowH;
+
+  let target: number;
+  switch (options?.align) {
+    case 'start':
+      target = rowTop - obscuredTop;
+      break;
+    case 'center':
+      target = rowTop - obscuredTop - usableH / 2 + rowH / 2;
+      break;
+    case 'end':
+      target = rowBottom - usableH - obscuredTop;
+      break;
+    default:
+      // 'nearest': already fully visible → no scroll; else minimum movement.
+      if (rowTop >= viewTop && rowBottom <= viewTop + usableH) return;
+      target = rowTop < viewTop ? rowTop - obscuredTop : rowBottom - usableH - obscuredTop;
+  }
+
+  // Translate from virtual row-content space into native scrollTop (clamped spacer space).
+  const nativeTarget = fromVirtualScrollTop(Math.max(0, target), virt.scrollMapping);
+
+  // An explicit `behavior: 'smooth'` still yields to the user's motion preference.
+  if (
+    options?.behavior === 'smooth' &&
+    getComputedStyle(grid).getPropertyValue('--tbw-animation-enabled').trim() !== '0'
+  ) {
+    scrollEl.scrollTo({ top: nativeTarget, behavior: 'smooth' });
+  } else {
+    scrollEl.scrollTop = nativeTarget;
   }
 }
 
@@ -382,7 +429,7 @@ function scrollCellIntoViewHorizontally(
   // Plugins (e.g. pinned columns) report how much of the scroll area they
   // obscure, and whether the focused cell should skip scrolling entirely
   // (pinned cells are always visible).
-  const offsets = grid._getHorizontalScrollOffsets?.(rowEl ?? undefined, cell) ?? { left: 0, right: 0 };
+  const offsets = grid._pluginManager?.getHorizontalScrollOffsets(rowEl ?? undefined, cell) ?? { left: 0, right: 0 };
   if (offsets.skipScroll) return;
 
   const cellRect = cell.getBoundingClientRect();
@@ -457,7 +504,7 @@ function applyFocusTarget(grid: GridHost, cell: HTMLElement, isEditing: boolean)
  * and apply visual focus styling / tabindex management.
  */
 export function ensureCellVisible(grid: GridHost, options?: EnsureCellVisibleOptions): void {
-  scrollFocusedRowIntoView(grid);
+  scrollRowIntoView(grid, grid._focusRow);
 
   const isEditing = isRowEditing(grid) || !!grid._isGridEditMode;
   // Skip refreshVirtualWindow when in edit mode to avoid wiping editors

@@ -1,7 +1,7 @@
 // Centralized template expression evaluation & sanitization utilities.
 // Responsible for safely interpolating {{ }} expressions while blocking
 // access to dangerous globals / reflective capabilities.
-import type { CompiledViewFunction, EvalContext } from '../types';
+import type { CompiledViewFunction, EvalContext, IconValue } from '../types';
 
 // #region Constants
 const EXPR_RE = /{{\s*([^}]+)\s*}}/g;
@@ -162,6 +162,16 @@ export function setSanitizedHTML(el: Element, html: string): void {
   el.replaceChildren(sanitizeToFragment(html));
 }
 
+/**
+ * Render a JS icon override into `el`: strings are sanitized markup, elements are
+ * cloned (an icon element is shared config, so it is never moved). Other values
+ * leave `el` untouched.
+ */
+export function setIconContent(el: Element, icon: IconValue): void {
+  if (typeof icon === 'string') setSanitizedHTML(el, icon);
+  else if (icon instanceof HTMLElement) el.replaceChildren(icon.cloneNode(true));
+}
+
 /** Form controls an editor is made of; {@link scrubEditorMarkup} keeps these. */
 const EDITOR_CONTROL_TAGS = new Set(['input', 'button', 'textarea', 'select']);
 
@@ -213,9 +223,7 @@ function sanitizeNode(root: DocumentFragment | Element, keepTags?: ReadonlySet<s
 
       const hasDangerousUrlValue = Array.from(el.attributes).some((attr) => {
         if (!SMIL_URL_ATTRS.has(attr.name.toLowerCase())) return false;
-        return attr.value
-          .split(';')
-          .some((value) => DANGEROUS_URL_PROTOCOL.test(normalizeUrlForSchemeCheck(value)));
+        return attr.value.split(';').some((value) => DANGEROUS_URL_PROTOCOL.test(normalizeUrlForSchemeCheck(value)));
       });
       if (hasDangerousUrlValue) {
         toRemove.push(el);

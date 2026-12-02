@@ -48,6 +48,7 @@ function createServerSideMockGrid(overrides: Record<string, unknown> = {}) {
       }
     },
     _hasRowStructurePlugins: true,
+    getRowHeight: () => undefined,
   };
 
   Object.defineProperty(el, 'rows', { value: rows, writable: true, configurable: true });
@@ -679,9 +680,7 @@ describe('ServerSidePlugin', () => {
 
         await vi.waitFor(() => {
           expect(restored.filterModel).toBe(restoredModel);
-          expect(getRows).toHaveBeenCalledWith(
-            expect.objectContaining({ startNode: 0, filterModel: restoredModel }),
-          );
+          expect(getRows).toHaveBeenCalledWith(expect.objectContaining({ startNode: 0, filterModel: restoredModel }));
         });
 
         expect(getRows).toHaveBeenCalledTimes(1);

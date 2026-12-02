@@ -109,7 +109,8 @@ export class RowManager<T = any> {
    * - _(no response)_ → not handled; core applies the value in place (legacy path).
    *
    * Emits `cell-change` for each field that actually changed and returns the list
-   * so callers can decide whether to schedule a render.
+   * so callers can decide whether to schedule a render. `commit: false` skips the
+   * plugin query and always applies in place (transaction updates).
    */
   #applyRowChanges(
     id: string,
@@ -117,6 +118,7 @@ export class RowManager<T = any> {
     index: number,
     changes: Partial<T>,
     source: UpdateSource,
+    commit = true,
   ): Array<{ field: string; oldValue: unknown; newValue: unknown }> {
     const grid = this.#grid;
     const changedFields: Array<{ field: string; oldValue: unknown; newValue: unknown }> = [];
@@ -130,15 +132,17 @@ export class RowManager<T = any> {
       if (oldValue === newValue) continue;
 
       grid.__sortEpoch = undefined;
-      const responses = grid.query?.<boolean>('commitCellValue', {
-        rowIndex: index,
-        rowId: id,
-        row,
-        field,
-        oldValue,
-        newValue,
-        source,
-      });
+      const responses = commit
+        ? grid.query?.<boolean>('commitCellValue', {
+            rowIndex: index,
+            rowId: id,
+            row,
+            field,
+            oldValue,
+            newValue,
+            source,
+          })
+        : undefined;
       // A veto (`false`) from ANY plugin wins regardless of response order; a
       // `true` means a plugin applied AND tracked the value itself; otherwise
       // (no boolean response) core applies the value directly.
@@ -250,7 +254,7 @@ export class RowManager<T = any> {
     this.#invalidateAndRerender();
 
     // Notify plugins about the inserted row (e.g., editing dirty tracking)
-    grid._emitPluginEvent('row-inserted', { row, index: idx });
+    grid._pluginManager?.emitPluginEvent('row-inserted', { row, index: idx });
 
     grid._emitDataChange();
 
@@ -375,60 +379,17 @@ export class RowManager<T = any> {
     rowResolver: TransactionRowResolver<T>,
   ): void {
     if (!transaction.update?.length) return;
-    const grid = this.#grid;
     const removedIds = new Set(transaction.remove?.map((r) => r.id));
 
     for (const { id, changes } of transaction.update) {
       if (removedIds.has(id)) continue;
       const entry = rowResolver(id);
-      if (!entry) continue;
-
-      const { row, index } = entry;
-      let rowId: string | undefined = id;
-      let changed = false;
-
-      for (const [field, newValue] of Object.entries(changes)) {
-        const oldValue = readCellField(row, field);
-        if (oldValue === newValue) continue;
-
-        changed = true;
-        writeCellField(row, field, newValue);
-        // Whole-row invalidation: a `valueAccessor` may read a property
-        // other than `column.field`, so per-field invalidation can miss
-        // the stale cache entry keyed by `column.field`.
-        invalidateAccessorCache(row as object);
-
-        const nextRowId = tryResolveRowId(row, grid.effectiveConfig?.getRowId);
-        if (nextRowId !== rowId) {
-          rowId = nextRowId;
-          this.#rowIdVersion++;
-          grid._rebuildRowIdMap();
-        }
-
-        grid.dispatchEvent(
-          new CustomEvent('cell-change', {
-            detail: {
-              row,
-              rowId: id,
-              rowIndex: index,
-              field,
-              oldValue,
-              newValue,
-              changes,
-              source: 'api',
-            } as CellChangeDetail<T>,
-            bubbles: true,
-            composed: true,
-          }),
-        );
-      }
-
-      if (changed) {
-        result.updated.push(row);
+      // Transactions bypass the commitCellValue query: bulk data sync, not a user/API edit.
+      if (entry && this.#applyRowChanges(id, entry.row, entry.index, changes, 'api', false).length) {
+        result.updated.push(entry.row);
       }
     }
   }
-
   /** Transaction phase 3 — append new rows to `sourceRows` and `_rows`. */
   #txAdd(transaction: RowTransaction<T>, result: TransactionResult<T>): void {
     if (!transaction.add?.length) return;

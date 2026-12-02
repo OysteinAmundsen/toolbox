@@ -305,7 +305,7 @@ function handlePointerDown(grid: InternalGrid, renderRoot: HTMLElement, e: Point
   /** Dispatch the `mousedown` hook; returns whether a plugin claimed the press. */
   const dispatchDown = (): boolean => {
     const event = buildCellMouseEvent(grid, renderRoot, e, 'mousedown');
-    return grid._dispatchCellMouseDown?.(event) ?? false;
+    return grid._pluginManager?.onCellMouseDown(event) ?? false;
   };
 
   if (!coarse) {
@@ -333,14 +333,14 @@ function handlePointerDown(grid: InternalGrid, renderRoot: HTMLElement, e: Point
       onMove: (moveEvent) => {
         if (!dragState.get(grid)) return;
         const event = buildCellMouseEvent(grid, renderRoot, moveEvent, 'mousemove');
-        grid._dispatchCellMouseMove?.(event);
+        grid._pluginManager?.onCellMouseMove(event);
       },
       onEnd: (upEvent) => {
         restoreTouchAction?.();
         restoreTouchAction = null;
         if (!dragState.get(grid)) return;
         const event = buildCellMouseEvent(grid, renderRoot, upEvent, 'mouseup');
-        grid._dispatchCellMouseUp?.(event);
+        grid._pluginManager?.onCellMouseUp(event);
         dragState.set(grid, false);
       },
       onCancel: () => {

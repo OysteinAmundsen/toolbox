@@ -50,50 +50,9 @@
       content: var(--tbw-icon-sort-none);
       mask-image: var(--tbw-icon-sort-none-mask);
     }
-    [data-icon='submenu-arrow']:empty::before {
-      content: var(--tbw-icon-submenu-arrow);
-      mask-image: var(--tbw-icon-submenu-arrow-mask);
-    }
-    [data-icon='drag-handle']:empty::before {
-      content: var(--tbw-icon-drag-handle);
-      mask-image: var(--tbw-icon-drag-handle-mask);
-    }
-    [data-icon='tool-panel']:empty::before {
-      content: var(--tbw-icon-tool-panel);
-      mask-image: var(--tbw-icon-tool-panel-mask);
-    }
-    [data-icon='print']:empty::before {
-      content: var(--tbw-icon-print);
-      mask-image: var(--tbw-icon-print-mask);
-    }
 
-    /* Filter icons use masks by default — include background: currentColor and dimensions */
-    [data-icon='filter']:empty::before,
-    [data-icon='filter-active']:empty::before {
-      width: var(--tbw-icon-size, 1em);
-      height: var(--tbw-icon-size, 1em);
-      background: currentColor;
-    }
-    [data-icon='filter']:empty::before {
-      content: var(--tbw-icon-filter);
-      mask-image: var(--tbw-icon-filter-mask);
-    }
-    [data-icon='filter-active']:empty::before {
-      content: var(--tbw-icon-filter-active);
-      mask-image: var(--tbw-icon-filter-active-mask);
-    }
-  }
-
-  /* Context menu icons — rendered outside tbw-grid on document.body.
-     CSS custom properties defined on tbw-grid are NOT inherited by body > .tbw-context-menu,
-     so we use fallback values in var() for context menu icons. */
-  .tbw-context-menu [data-icon]:empty::before {
-    display: inline-block;
-    width: 1em;
-    height: 1em;
-    vertical-align: middle;
-  }
-  .tbw-context-menu [data-icon='submenu-arrow']:empty::before {
-    content: var(--tbw-icon-submenu-arrow, '▶');
+    /* Plugin icons (filter, filter-active, print, drag-handle, tool-panel,
+       submenu-arrow) bind their content/mask in the owning plugin's stylesheet,
+       together with their `--tbw-icon-<key>` defaults. */
   }
 }

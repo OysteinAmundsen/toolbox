@@ -19,7 +19,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: var(--tbw-spacing-md, 12px);
+    padding: var(--tbw-spacing-md);
     text-align: center;
     background: light-dark(rgba(255, 255, 255, 0.6), rgba(0, 0, 0, 0.4));
     color: var(--tbw-color-text-secondary, var(--tbw-color-text));

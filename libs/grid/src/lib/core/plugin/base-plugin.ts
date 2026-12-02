@@ -16,7 +16,7 @@ import {
   formatDiagnostic,
   gridPrefix,
 } from '../internal/diagnostics';
-import { setSanitizedHTML } from '../internal/sanitize';
+import { setIconContent } from '../internal/sanitize';
 import { isOwnTarget } from '../internal/utils';
 import type {
   ColumnConfig,
@@ -1187,11 +1187,7 @@ export abstract class BaseGridPlugin<TConfig = unknown> implements GridPlugin {
 
     if (jsIcon !== undefined) {
       // JS override: inject content (suppresses CSS ::before via :empty)
-      if (typeof jsIcon === 'string') {
-        setSanitizedHTML(element, jsIcon);
-      } else if (jsIcon instanceof HTMLElement) {
-        element.replaceChildren(jsIcon.cloneNode(true));
-      }
+      setIconContent(element, jsIcon);
     } else {
       // CSS path: ensure element is empty so ::before renders
       element.innerHTML = '';

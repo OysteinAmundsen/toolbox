@@ -26,14 +26,14 @@
 
       > .cell {
         display: block;
-        padding: var(--tbw-cell-padding, 2px 8px);
+        padding: var(--tbw-cell-padding);
         border-bottom: var(--tbw-row-divider);
         min-height: var(--tbw-row-height);
         align-content: center;
         border-right: 1px solid var(--tbw-color-border-cell);
         overflow: hidden;
         min-width: 0;
-        white-space: var(--tbw-cell-white-space, nowrap);
+        white-space: var(--tbw-cell-white-space);
         text-overflow: ellipsis;
 
         > * {
@@ -68,10 +68,6 @@
           background: var(--tbw-color-panel-bg);
         }
       }
-    }
-
-    .selecting .data-grid-row > .cell {
-      user-select: none;
     }
   }
 }

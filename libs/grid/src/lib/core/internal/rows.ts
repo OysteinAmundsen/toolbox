@@ -170,7 +170,7 @@ function emitAfterCellRender(
   rowIndex: number,
   value: unknown,
 ): void {
-  grid._afterCellRender?.({
+  grid._pluginManager?.afterCellRender({
     row: rowData,
     rowIndex,
     column: col,
@@ -531,7 +531,7 @@ export function renderVisibleRows(
     const hasRenderRowPlugins = renderRowHook && grid.__hasRenderRowPlugins !== false;
 
     // Check if any plugin wants row-level hooks (avoid overhead when not needed)
-    const hasRowHook = grid._hasAfterRowRenderHook?.() ?? false;
+    const hasRowHook = grid._pluginManager?.hasAfterRowRenderHook() ?? false;
 
     // Plugin-rendered rows need rowClass re-applied after the hook, so hoist the check.
     const hasRowClass = !!grid.effectiveConfig?.rowClass;
@@ -631,7 +631,7 @@ export function renderVisibleRows(
 
       // Call row-level plugin hook if any plugin registered it
       if (hasRowHook) {
-        grid._afterRowRender?.({
+        grid._pluginManager?.afterRowRender({
           row: rowData,
           rowIndex,
           rowElement: rowEl,
@@ -763,6 +763,32 @@ function patchPlainCells(
 const UNSAFE_TEMPLATE_RE = /Reflect\.|\bProxy\b|ownKeys\(/;
 
 /**
+ * Evaluate a column's view template — the compiled `__compiledView` first, then the
+ * inline light-DOM `__viewTemplate` — shared by the build and patch paths so both
+ * keep the same template precedence and blocking rules.
+ *
+ * @returns the template HTML; `null` when the sanitizer's static analysis (compiled)
+ * or {@link UNSAFE_TEMPLATE_RE} (inline) rejected it; `undefined` when `col` has no template.
+ */
+function viewTemplateHtml(
+  col: ColumnInternal,
+  rowData: Record<string, unknown> | null,
+  value: unknown,
+): string | null | undefined {
+  const compiled = col.__compiledView;
+  if (compiled) {
+    const output = compiled({ row: rowData, value, field: col.field, column: col });
+    return compiled.__blocked ? null : output;
+  }
+  const tpl = col.__viewTemplate;
+  if (tpl) {
+    const rawTpl = tpl.innerHTML;
+    return UNSAFE_TEMPLATE_RE.test(rawTpl) ? null : evalTemplateString(rawTpl, { row: rowData, value });
+  }
+  return undefined;
+}
+
+/**
  * Write the output of a compiled or inline view template into the cell.
  *
  * `html` is `null` when the template was rejected by the sanitizer's static
@@ -836,17 +862,11 @@ function patchCellContent(
   if (cellRenderer) {
     // Must re-invoke to get updated content.
     renderViaRenderer(grid, cell, col, cellRenderer, value, rowData, true);
-  } else if (col.__compiledView) {
-    // Compiled view template — re-evaluate with current row data.
-    const output = col.__compiledView({ row: rowData, value, field: col.field, column: col });
-    applyTemplateOutput(grid, cell, col.__compiledView.__blocked ? null : output);
-  } else if (col.__viewTemplate) {
-    // Inline view template — re-evaluate with current row data.
-    const rawTpl = col.__viewTemplate.innerHTML;
-    const html = UNSAFE_TEMPLATE_RE.test(rawTpl) ? null : evalTemplateString(rawTpl, { row: rowData, value });
-    applyTemplateOutput(grid, cell, html);
   } else {
-    applyFormattedValue(grid, cell, col, rowData, value);
+    // Compiled / inline view template — re-evaluate with current row data.
+    const html = viewTemplateHtml(col, rowData, value);
+    if (html !== undefined) applyTemplateOutput(grid, cell, html);
+    else applyFormattedValue(grid, cell, col, rowData, value);
   }
   if (loader) cell.appendChild(loader);
 
@@ -868,7 +888,7 @@ function fastPatchRow(grid: GridHost, rowEl: HTMLElement, rowData: any, rowIndex
   const rowIndexStr = String(rowIndex);
 
   // Check if any plugin wants cell-level hooks (avoid overhead when not needed)
-  const hasCellHook = grid._hasAfterCellRenderHook?.() ?? false;
+  const hasCellHook = grid._pluginManager?.hasAfterCellRenderHook() ?? false;
 
   if (!hasSpecialColumns(grid, columns, colsLen)) {
     patchPlainCells(grid, rowEl, children, columns, minLen, rowData, rowIndex, rowIndexStr, hasCellHook);
@@ -1044,31 +1064,16 @@ function renderCellContent(
     return false;
   }
 
-  const compiled = col.__compiledView;
-  if (compiled) {
-    const output = compiled({ row: rowData, value, field: col.field, column: col });
-    const blocked = compiled.__blocked;
-    // Sanitize compiled template output to prevent XSS
-    if (blocked) {
-      // Forcefully clear any residual whitespace text nodes for deterministic emptiness
-      cell.textContent = '';
-      cell.setAttribute('data-blocked-template', '');
-    } else {
-      setSanitizedHTML(cell, output);
-    }
-    return true;
+  const html = viewTemplateHtml(col, rowData, value);
+  if (html === null) {
+    // Blocked template: forcefully clear any residual whitespace text nodes for deterministic emptiness.
+    cell.textContent = '';
+    cell.setAttribute('data-blocked-template', '');
+    return false;
   }
-
-  const tplHolder = col.__viewTemplate;
-  if (tplHolder) {
-    const rawTpl = tplHolder.innerHTML;
-    if (UNSAFE_TEMPLATE_RE.test(rawTpl)) {
-      cell.textContent = '';
-      cell.setAttribute('data-blocked-template', '');
-      return false;
-    }
-    // Sanitize inline template output to prevent XSS
-    setSanitizedHTML(cell, evalTemplateString(rawTpl, { row: rowData, value }));
+  if (html !== undefined) {
+    // Sanitize template output to prevent XSS
+    setSanitizedHTML(cell, html);
     return true;
   }
 
@@ -1121,7 +1126,7 @@ export function renderInlineRow(grid: GridHost, rowEl: HTMLElement, rowData: any
   const colsLen = columns.length;
 
   // Check if any plugin wants cell-level hooks (avoid overhead when not needed)
-  const hasCellHook = grid._hasAfterCellRenderHook?.() ?? false;
+  const hasCellHook = grid._pluginManager?.hasAfterCellRenderHook() ?? false;
 
   // Use DocumentFragment for batch DOM insertion
   const fragment = document.createDocumentFragment();
@@ -1230,7 +1235,7 @@ function rewindowRow(
     rowEl.removeAttribute('data-has-editing');
   }
 
-  const hasCellHook = grid._hasAfterCellRenderHook?.() ?? false;
+  const hasCellHook = grid._pluginManager?.hasAfterCellRenderHook() ?? false;
   const rowIndexStr = String(rowIndex);
   let next = rowEl.firstElementChild;
   for (let i = 0; i < columns.length; i++) {

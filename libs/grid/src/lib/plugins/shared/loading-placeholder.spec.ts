@@ -5,10 +5,10 @@ import { PLACEHOLDER_ROW_CLASS, renderLoadingPlaceholderRow } from './loading-pl
 function host(adapter?: Partial<FrameworkAdapter>, pluginHeight?: (row: unknown, index: number) => number | undefined) {
   const el = document.createElement('div') as HTMLElement & {
     __frameworkAdapter?: Partial<FrameworkAdapter>;
-    _getPluginRowHeight?: (row: unknown, index: number) => number | undefined;
+    _pluginManager?: { getRowHeight: (row: unknown, index: number) => number | undefined };
   };
   el.__frameworkAdapter = adapter;
-  if (pluginHeight) el._getPluginRowHeight = pluginHeight;
+  if (pluginHeight) el._pluginManager = { getRowHeight: pluginHeight };
   return el as GridHost;
 }
 

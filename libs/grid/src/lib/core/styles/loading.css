@@ -45,7 +45,7 @@
 
   /* Small spinner (row/cell loading) - follows row height */
   .tbw-spinner--small {
-    --tbw-spinner-size: calc(var(--tbw-row-height, 28px) * 0.6);
+    --tbw-spinner-size: calc(var(--tbw-row-height) * 0.6);
     --tbw-spinner-border-width: 2px;
   }
 
@@ -70,7 +70,7 @@
 
   /* Row loading spinner (real DOM element) */
   .tbw-row-loading-spinner {
-    --_spinner-size: calc(var(--tbw-row-height, 28px) * 0.6);
+    --_spinner-size: calc(var(--tbw-row-height) * 0.6);
     margin-left: var(--tbw-spacing-md);
     width: var(--_spinner-size);
     height: var(--_spinner-size);
@@ -97,7 +97,7 @@
 
     /* Spinner - same style as .tbw-spinner but smaller */
     &::after {
-      --_spinner-size: calc(var(--tbw-row-height, 28px) * 0.5);
+      --_spinner-size: calc(var(--tbw-row-height) * 0.5);
       content: '';
       position: absolute;
       left: var(--tbw-spacing-sm);

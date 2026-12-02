@@ -6,6 +6,7 @@
 
 import type { ColumnConfig, GridHost, InternalGrid, SortHandler, SortState } from '../types';
 import { announce, getA11yMessage } from './aria';
+import { SORT_HANDLER_ERROR, warnDiagnostic } from './diagnostics';
 import { accessorCacheRevision, createFieldReader, isPlainField, resolveCellValue } from './value-accessor';
 
 /**
@@ -327,6 +328,7 @@ export function toggleSort(grid: GridHost, col: ColumnConfig<any>): void {
  * `sort-change` event.
  */
 export function clearSort(grid: GridHost, col: ColumnConfig): void {
+  sortTokens.set(grid, (sortTokens.get(grid) ?? 0) + 1);
   grid._sortState = null;
   // When row-model plugins are active (grouping, tree, etc.), delegate to the render scheduler:
   // RenderPhase.ROWS = 4 rebuilds the row model, which skips reapplyCoreSort when `_sortState` is
@@ -342,9 +344,37 @@ export function clearSort(grid: GridHost, col: ColumnConfig): void {
   emitSortChange(grid, col, 0);
 }
 
+// #region Async sortHandler (#743)
+// Scope (DECIDED, see grid-data-pipeline.md): an async result is applied only to the interactive
+// sort that requested it (`applySort`). Row-model rebuilds are synchronous and never wait for, cache
+// or replay a server sort — server-owned ordering belongs to ServerSidePlugin.
+
+/** Per-grid sort counter: a result applies only while its request is the grid's latest sort. */
+const sortTokens = new WeakMap<object, number>();
+
+/**
+ * Per grid, the handler + sort that last returned a Promise: rebuilds don't call it again (no request
+ * per rebuild). Keyed by sort too, so a mixed handler keeps sorting its synchronous columns.
+ */
+const asyncSorts = new WeakMap<object, { handler: unknown; field: string; direction: 1 | -1 }>();
+
+function isKnownAsync(grid: object, handler: unknown, sort: SortState): boolean {
+  const known = asyncSorts.get(grid);
+  return !!known && known.handler === handler && known.field === sort.field && known.direction === sort.direction;
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown[]> {
+  return !!value && typeof (value as PromiseLike<unknown>).then === 'function';
+}
+
+// #endregion
+
 /**
  * Re-apply the current core sort to rows during #rebuildRowModel.
- * Returns rows unchanged if no core sort is active or handler is async.
+ * Returns rows unchanged if no core sort is active.
+ *
+ * An async `sortHandler` cannot be awaited here: the rows keep the current view's order (rows the
+ * view doesn't have yet go last) and the handler is not called again by later rebuilds (#743).
  */
 export function reapplyCoreSort<T>(grid: InternalGrid<T>, rows: T[]): T[] {
   if (!grid._sortState) return rows;
@@ -365,19 +395,25 @@ export function reapplyCoreSort<T>(grid: InternalGrid<T>, rows: T[]): T[] {
     return rows;
   }
 
-  const result = handler(rows, grid._sortState, grid._columns as ColumnConfig<any>[]);
-  if (result && typeof (result as Promise<unknown[]>).then === 'function') return rows;
-  return result as T[];
+  const sort = grid._sortState;
+  if (isKnownAsync(grid, handler, sort)) return orderByLists(rows, [grid._rows, rows]);
+  const result = handler(rows, sort, grid._columns as ColumnConfig<any>[]);
+  if (!isThenable(result)) return result as T[];
+  asyncSorts.set(grid, { handler, field: sort.field, direction: sort.direction });
+  // Same rule as plugins' sortHandler fallback: never leave the rejection unhandled.
+  void Promise.resolve(result).catch(() => undefined);
+  return orderByLists(rows, [grid._rows, rows]);
 }
 
-function rowsInSourceOrder<T>(grid: GridHost<T>): T[] {
-  // Count occurrences so filtered rows stay excluded, even when source references repeat.
-  const rows = grid._rows;
+/**
+ * The members of `rows` ordered by their first appearance across `lists`. Counts occurrences, so
+ * repeated references keep their multiplicity and rows missing from `rows` stay excluded.
+ */
+function orderByLists<T>(rows: T[], lists: T[][]): T[] {
   const remaining = new Map<T, number>();
   for (const row of rows) remaining.set(row, (remaining.get(row) || 0) + 1);
-  const source = grid.query?.<T[]>('sortSource')[0] ?? grid.sourceRows;
   const ordered: T[] = [];
-  for (const list of [source, rows]) {
+  for (const list of lists) {
     for (const row of list) {
       const count = remaining.get(row);
       if (count) {
@@ -388,6 +424,12 @@ function rowsInSourceOrder<T>(grid: GridHost<T>): T[] {
     if (ordered.length === rows.length) break;
   }
   return ordered;
+}
+
+function rowsInSourceOrder<T>(grid: GridHost<T>): T[] {
+  // Filtered rows stay excluded; rows the source does not know keep their view order.
+  const rows = grid._rows;
+  return orderByLists(rows, [grid.query?.<T[]>('sortSource')[0] ?? grid.sourceRows, rows]);
 }
 
 /**
@@ -402,6 +444,8 @@ function rowsInSourceOrder<T>(grid: GridHost<T>): T[] {
  */
 export function applySort(grid: GridHost, col: ColumnConfig<any>, dir: 1 | -1): void {
   const previousSort = grid._sortState;
+  const token = (sortTokens.get(grid) ?? 0) + 1;
+  sortTokens.set(grid, token);
   grid._sortState = { field: col.field, direction: dir };
 
   // When row-model plugins are active, delegate to the render scheduler.
@@ -443,16 +487,43 @@ export function applySort(grid: GridHost, col: ColumnConfig<any>, dir: 1 | -1): 
   grid.__sortEpoch = undefined;
   // A custom handler may sort in place: never hand it `_rows`, which can be the consumer's source
   // array or a plugin stage's cache (same rule as the built-in path above).
-  const result = handler(needsSourceOrder ? input : input.slice(), { field: col.field, direction: dir }, columns);
+  const sort: SortState = { field: col.field, direction: dir };
+  const view = grid._rows;
+  const result = handler(needsSourceOrder ? input : input.slice(), sort, columns);
 
-  // Handle async (Promise) or sync result
-  if (result && typeof (result as Promise<unknown[]>).then === 'function') {
-    // Async handler - wait for result
-    (result as Promise<unknown[]>).then((sortedRows) => {
-      finalizeSortResult(grid, sortedRows, col, dir);
-    });
-  } else {
-    // Sync handler - apply immediately
+  if (!isThenable(result)) {
+    // The handler answers this sort synchronously now: let rebuilds call it again.
+    if (isKnownAsync(grid, handler, sort)) asyncSorts.delete(grid);
     finalizeSortResult(grid, result as unknown[], col, dir);
+    return;
   }
+  asyncSorts.set(grid, { handler, ...sort });
+  // Only the grid's latest sort may apply or clear: a newer sort, a clear, or a column-state restore
+  // (which writes `_sortState` directly) makes this response stale.
+  const isLatest = () =>
+    sortTokens.get(grid) === token && grid._sortState?.field === col.field && grid._sortState.direction === dir;
+  Promise.resolve(result).then(
+    (sortedRows) => {
+      if (!isLatest()) return;
+      // The view changed meanwhile (rebuild, insert, remove): order the current rows by the result
+      // instead of replacing them, so no row reappears or goes missing.
+      const current = grid._rows;
+      finalizeSortResult(grid, current === view ? sortedRows : orderByLists(current, [sortedRows, current]), col, dir);
+    },
+    (error: unknown) => {
+      if (!isLatest()) return;
+      let reason = 'non-Error rejection';
+      try {
+        if (error instanceof Error) reason = error.message;
+      } catch {
+        // A throwing `message` getter must not skip the clear below.
+      }
+      warnDiagnostic(
+        SORT_HANDLER_ERROR,
+        `sortHandler rejected for "${col.field}"; the sort was cleared. ${reason}`,
+        grid.id,
+      );
+      grid.sort(null);
+    },
+  );
 }

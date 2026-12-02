@@ -347,6 +347,17 @@ The `mount-external-view` event dispatch failed for a cell.
 
 **Fix:** Check event listeners attached to the `mount-external-view` event on the grid.
 
+<div id="tbw065" />
+
+### TBW065 — Sort Handler Rejected
+
+The Promise returned by an async `gridConfig.sortHandler` for the latest sort request rejected.
+The grid clears the sort (rows return to source order and `sort-change` fires with `direction: 0`)
+so the sort indicator never claims an order the rows don't have. Rejections of superseded requests,
+and of requests issued by a row-model rebuild, are ignored.
+
+**Fix:** Handle network or server errors inside your `sortHandler`, or let the user retry the sort.
+
 <LinkCard title="Core Features — Rendering" href="/grid/core/" />
 
 ---

@@ -53,6 +53,8 @@ new GroupingRowsPlugin({
 });
 ```
 
+Paths may differ in length: a row whose path stops early is listed directly under its last group, ahead of that group's sub-groups. A row whose path is `null`, `false` or `[]` renders without a group header, ahead of the top-level groups.
+
 ## Grouping Tree Children
 
 Combined with `TreePlugin`, grouping applies to the root rows and to the children of every expanded tree node. The second `groupOn` argument tells which list is being grouped (`parent` is the tree row, or `null` for the root rows); return `null` to leave a level ungrouped:

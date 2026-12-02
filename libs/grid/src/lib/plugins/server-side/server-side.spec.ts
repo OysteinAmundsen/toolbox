@@ -64,7 +64,6 @@ function createServerSideMockGrid(overrides: Record<string, unknown> = {}) {
   Object.defineProperty(el, 'effectiveConfig', { value: {}, writable: true, configurable: true });
   Object.defineProperty(el, 'getPlugin', { value: () => undefined, configurable: true });
   Object.defineProperty(el, 'getPluginByName', { value: () => undefined, configurable: true });
-  Object.defineProperty(el, 'getPluginState', { value: () => null, configurable: true });
   Object.defineProperty(el, 'query', { value: () => [], configurable: true });
   Object.defineProperty(el, 'requestRender', { value: vi.fn(), writable: true, configurable: true });
   Object.defineProperty(el, 'refreshVirtualWindow', { value: vi.fn(), configurable: true });

@@ -69,7 +69,6 @@ function createGridMock(columns: any[] = []) {
     effectiveConfig: {},
     getPlugin: vi.fn(() => undefined),
     getPluginByName,
-    getPluginState: vi.fn(() => null),
     // Simulate the plugin query system. When ReorderPlugin is "present" (via
     // getPluginByName mock), answer `canMoveColumn` the way ReorderPlugin would:
     // honoring top-level `lockPosition`, legacy `meta.lockPosition`, and

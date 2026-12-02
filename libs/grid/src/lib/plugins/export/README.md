@@ -29,12 +29,12 @@ exporter.exportCsv({ fileName: 'data' });
 
 ## Configuration
 
-| Option           | Type      | Default    | Description                   |
-| ---------------- | --------- | ---------- | ----------------------------- |
-| `fileName`       | `string`  | `'export'` | Default file name for exports |
-| `includeHeaders` | `boolean` | `true`     | Include column headers        |
-| `onlyVisible`    | `boolean` | `true`     | Export only visible columns   |
-| `onlySelected`   | `boolean` | `false`    | Export only selected rows     |
+| Option           | Type      | Default    | Description                                                                                                                |
+| ---------------- | --------- | ---------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `fileName`       | `string`  | `'export'` | Default file name for exports                                                                                              |
+| `includeHeaders` | `boolean` | `true`     | Include column headers                                                                                                     |
+| `onlyVisible`    | `boolean` | `true`     | Export only visible columns                                                                                                |
+| `onlySelected`   | `boolean` | `false`    | Export only the rows touched by the SelectionPlugin selection (row, cell or range mode); all rows when nothing is selected |
 
 ## API Methods
 

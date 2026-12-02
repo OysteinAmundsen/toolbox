@@ -84,7 +84,6 @@ function createMockGrid(opts: MockGridOpts = {}): HTMLElement {
     configurable: true,
   });
   Object.defineProperty(grid, '_hostElement', { get: () => grid, configurable: true });
-  Object.defineProperty(grid, 'getPluginState', { value: () => null, configurable: true });
 
   document.body.appendChild(grid);
   return grid;

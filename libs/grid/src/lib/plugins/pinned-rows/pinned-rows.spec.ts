@@ -18,62 +18,25 @@ describe('pinnedRows', () => {
       expect(context.grid).toBe(grid);
     });
 
-    it('should use filtered count from filter state', () => {
-      const rows = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }];
-      const columns = [{ field: 'id' }];
-      const grid = document.createElement('div');
-      const filterState = { cachedResult: [{ id: 1 }, { id: 3 }] };
-
-      const context = buildContext(rows, columns, grid, null, filterState);
-
-      expect(context.totalRows).toBe(5);
-      expect(context.filteredRows).toBe(2);
-    });
-
-    it('should use selection count from selection state', () => {
+    it('should pass the selected row count through', () => {
       const rows = [{ id: 1 }, { id: 2 }, { id: 3 }];
       const columns = [{ field: 'id' }];
       const grid = document.createElement('div');
-      const selectionState = { selected: new Set([0, 2]) };
-
-      const context = buildContext(rows, columns, grid, selectionState);
+      const context = buildContext(rows, columns, grid, 2);
 
       expect(context.selectedRows).toBe(2);
     });
 
-    it('should handle null/undefined plugin states', () => {
+    it('should default to no selection', () => {
       const rows = [{ id: 1 }];
       const columns = [{ field: 'id' }];
       const grid = document.createElement('div');
 
-      const context = buildContext(rows, columns, grid, null, null);
+      const context = buildContext(rows, columns, grid);
 
       expect(context.totalRows).toBe(1);
       expect(context.filteredRows).toBe(1);
       expect(context.selectedRows).toBe(0);
-    });
-
-    it('should handle undefined plugin states', () => {
-      const rows = [{ id: 1 }];
-      const columns = [{ field: 'id' }];
-      const grid = document.createElement('div');
-
-      const context = buildContext(rows, columns, grid, undefined, undefined);
-
-      expect(context.totalRows).toBe(1);
-      expect(context.filteredRows).toBe(1);
-      expect(context.selectedRows).toBe(0);
-    });
-
-    it('should handle filter state with null cachedResult', () => {
-      const rows = [{ id: 1 }, { id: 2 }];
-      const columns = [{ field: 'id' }];
-      const grid = document.createElement('div');
-      const filterState = { cachedResult: null };
-
-      const context = buildContext(rows, columns, grid, null, filterState);
-
-      expect(context.filteredRows).toBe(2); // Falls back to row count
     });
 
     it('should handle empty rows array', () => {

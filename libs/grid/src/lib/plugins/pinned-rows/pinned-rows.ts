@@ -223,16 +223,14 @@ function renderInlineAggregates(
  * @param rows - Current row data
  * @param columns - Current column configuration
  * @param grid - Grid element reference
- * @param selectionState - Optional selection plugin state
- * @param filterState - Optional filtering plugin state
+ * @param selectedRows - Row count of the current selection (0 without SelectionPlugin)
  * @returns The status bar context
  */
 export function buildContext(
   rows: unknown[],
   columns: unknown[],
   grid: HTMLElement,
-  selectionState?: { selected: Set<number> } | null,
-  filterState?: { cachedResult: unknown[] | null } | null,
+  selectedRows = 0,
 ): PinnedRowsContext {
   // Prefer live counts from the grid element so filteredRows reflects the
   // actual processed row count regardless of which mechanism did the
@@ -249,20 +247,20 @@ export function buildContext(
   const processedCount = Array.isArray(gridProcessedRows) ? gridProcessedRows.length : rows.length;
   const totalRows = sourceLen > 0 ? sourceLen : processedCount;
 
-  // filteredRows resolution (in priority order):
-  // 1. Plugin filter state's cachedResult (authoritative when filtering plugin owns the data)
-  // 2. Custom pipeline signal: processed < source means the host filtered rows itself
-  // 3. Default to totalRows so the renderer's `filteredRows !== totalRows` check
+  // filteredRows resolution:
+  // 1. Pipeline signal: processed < source means a filter (FilteringPlugin, a
+  //    custom pipeline, …) removed rows.
+  // 2. Otherwise totalRows, so the renderer's `filteredRows !== totalRows` check
   //    hides the panel when no filter is active. This is critical for the
   //    server-side case where processedCount > sourceLen (placeholders inflate
   //    grid.rows beyond grid.sourceRows.length) and would otherwise show a
   //    spurious "Filtered: N" panel.
-  const filteredRows = filterState?.cachedResult?.length ?? (processedCount < sourceLen ? processedCount : totalRows);
+  const filteredRows = processedCount < sourceLen ? processedCount : totalRows;
 
   return {
     totalRows,
     filteredRows,
-    selectedRows: selectionState?.selected?.size ?? 0,
+    selectedRows,
     columns: columns as PinnedRowsContext['columns'],
     rows,
     grid,

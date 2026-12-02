@@ -34,8 +34,7 @@ function createGridMock(rows: any[] = [], columns: any[] = []) {
     gridConfig: {},
     effectiveConfig: {},
     getPlugin: () => undefined,
-    getPluginState: vi.fn(() => null),
-    query: () => [],
+    query: vi.fn((_type: string, _context?: unknown): unknown[] => []),
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
     dispatchEvent: vi.fn(() => true),
@@ -368,7 +367,7 @@ describe('ExportPlugin', () => {
     it('should export only selected rows when onlySelected is true and rows are selected', () => {
       const plugin = new ExportPlugin({ onlySelected: true });
       const grid = createGridMock(sampleRows, sampleColumns);
-      grid.getPluginState = vi.fn(() => ({ selected: new Set([0, 2]) }));
+      grid.query.mockImplementation((type) => (type === 'getSelectedRowIndices' ? [[0, 2]] : []));
       plugin.attach(grid as any);
 
       plugin.exportCsv();
@@ -380,7 +379,7 @@ describe('ExportPlugin', () => {
     it('should export all rows when onlySelected is true but no rows are selected', () => {
       const plugin = new ExportPlugin({ onlySelected: true });
       const grid = createGridMock(sampleRows, sampleColumns);
-      grid.getPluginState = vi.fn(() => ({ selected: new Set() }));
+      grid.query.mockImplementation((type) => (type === 'getSelectedRowIndices' ? [[]] : []));
       plugin.attach(grid as any);
 
       plugin.exportCsv();
@@ -392,7 +391,6 @@ describe('ExportPlugin', () => {
     it('should export all rows when onlySelected is true but selection plugin is not loaded', () => {
       const plugin = new ExportPlugin({ onlySelected: true });
       const grid = createGridMock(sampleRows, sampleColumns);
-      grid.getPluginState = vi.fn(() => null);
       plugin.attach(grid as any);
 
       plugin.exportCsv();

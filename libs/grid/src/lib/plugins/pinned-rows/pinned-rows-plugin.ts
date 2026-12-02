@@ -147,16 +147,11 @@ export class PinnedRowsPlugin extends BaseGridPlugin<PinnedRowsConfig> {
       this.headerWrapper = null;
     }
 
-    // Build context with plugin states
-    const selectionState = this.getSelectionState();
-    const filterState = this.getFilterState();
-
     const context = buildContext(
       this.sourceRows as unknown[],
       this.columns as unknown[],
       this.gridElement,
-      selectionState,
-      filterState,
+      this.getSelectedRowCount(),
     );
 
     // Slot-driven layout: one DOM row per slot in declared order.
@@ -305,21 +300,9 @@ export class PinnedRowsPlugin extends BaseGridPlugin<PinnedRowsConfig> {
     }
   }
 
-  private getSelectionState(): { selected: Set<number> } | null {
-    // Try to get selection plugin state
-    try {
-      return (this.grid?.getPluginState?.('selection') as { selected: Set<number> } | null) ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  private getFilterState(): { cachedResult: unknown[] | null } | null {
-    try {
-      return (this.grid?.getPluginState?.('filtering') as { cachedResult: unknown[] | null } | null) ?? null;
-    } catch {
-      return null;
-    }
+  /** Row count of the current selection via SelectionPlugin's query; `0` when it is absent. */
+  private getSelectedRowCount(): number {
+    return this.grid?.query?.<number[]>('getSelectedRowIndices', null)?.[0]?.length ?? 0;
   }
   // #endregion
 
@@ -336,15 +319,11 @@ export class PinnedRowsPlugin extends BaseGridPlugin<PinnedRowsConfig> {
    * @returns The context with row counts and other info
    */
   getContext(): PinnedRowsContext {
-    const selectionState = this.getSelectionState();
-    const filterState = this.getFilterState();
-
     return buildContext(
       this.rows as unknown[],
       this.columns as unknown[],
       this.gridElement,
-      selectionState,
-      filterState,
+      this.getSelectedRowCount(),
     );
   }
   // #endregion

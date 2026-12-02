@@ -54,7 +54,11 @@ export interface ExportConfig {
   includeHeaders?: boolean;
   /** Export only visible columns (default: true) */
   onlyVisible?: boolean;
-  /** Export only selected rows (default: false) */
+  /**
+   * Export only the rows touched by the current SelectionPlugin selection — row, cell or
+   * range mode. Exports every row when nothing is selected or SelectionPlugin is absent.
+   * (default: false)
+   */
   onlySelected?: boolean;
 }
 

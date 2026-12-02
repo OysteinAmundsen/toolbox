@@ -236,7 +236,10 @@ export interface PinnedRowsContext {
   totalRows: number;
   /** Number of rows after filtering */
   filteredRows: number;
-  /** Number of selected rows */
+  /**
+   * Number of rows touched by the current SelectionPlugin selection (row, cell or range
+   * mode); `0` without SelectionPlugin.
+   */
   selectedRows: number;
   /** Current column configuration */
   columns: ColumnConfig[];

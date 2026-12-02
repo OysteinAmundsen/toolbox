@@ -58,6 +58,8 @@ export function createResizeController(grid: GridHost): ResizeController {
   let resizeState: {
     startX: number;
     colIndex: number;
+    field: string | undefined;
+    column: ColumnInternal | undefined;
     startWidth: number;
     startConfiguredWidth: number | string | undefined;
     startRenderedWidth: number | undefined;
@@ -83,17 +85,33 @@ export function createResizeController(grid: GridHost): ResizeController {
    * window and any second press cancels it.
    */
   let pendingTapTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingTapReplayFrame: number | null = null;
 
   const cancelPendingTap = (): void => {
-    if (pendingTapTimer === null) return;
-    clearTimeout(pendingTapTimer);
-    pendingTapTimer = null;
+    if (pendingTapTimer !== null) {
+      clearTimeout(pendingTapTimer);
+      pendingTapTimer = null;
+    }
+    if (pendingTapReplayFrame !== null) {
+      cancelAnimationFrame(pendingTapReplayFrame);
+      pendingTapReplayFrame = null;
+    }
   };
 
   /** Header cell for a visible column index, used to read a rendered width. */
   const headerCellAt = (colIndex: number): HTMLElement | undefined => {
     const headerRow = grid._headerRowEl ?? grid.findHeaderRow?.();
     return headerRow?.querySelectorAll<HTMLElement>('.cell')[colIndex];
+  };
+
+  const resizeHandleFor = (col: ColumnInternal | undefined): HTMLElement | null => {
+    if (!col) return null;
+    const visibleColumns = grid._visibleColumns;
+    let index = visibleColumns.indexOf(col);
+    if (index < 0 && !grid._columns.includes(col)) {
+      index = visibleColumns.findIndex((candidate) => candidate.field === col.field);
+    }
+    return index < 0 ? null : (headerCellAt(index)?.querySelector<HTMLElement>('.resize-handle') ?? null);
   };
 
   /** A column's width: rendered, else configured, else measured from its header cell (parsed when off-window). */
@@ -128,10 +146,22 @@ export function createResizeController(grid: GridHost): ResizeController {
   };
 
   const onMove = (e: PointerEvent) => {
-    if (!resizeState) return;
-    const delta = e.clientX - resizeState.startX;
+    const state = resizeState;
+    if (!state) return;
+    const delta = e.clientX - state.startX;
     if (delta !== 0) moved = true;
-    commitWidth(grid._visibleColumns[resizeState.colIndex], resizeState.startWidth + delta);
+    const visibleColumns = grid._visibleColumns;
+    const columnIndex = state.column ? visibleColumns.indexOf(state.column) : -1;
+    const columnStillExists = state.column ? grid._columns.includes(state.column) : false;
+    const col =
+      columnIndex >= 0
+        ? state.column
+        : columnStillExists
+          ? undefined
+          : state.field == null
+            ? visibleColumns[state.colIndex]
+            : visibleColumns.find((candidate) => candidate.field === state.field);
+    commitWidth(col, state.startWidth + delta);
   };
   let justFinishedResize = false;
   /**
@@ -160,6 +190,9 @@ export function createResizeController(grid: GridHost): ResizeController {
     if (hadResize && grid.requestStateChange) {
       grid.requestStateChange();
     }
+    if (hadResize) {
+      requestAnimationFrame(() => grid._schedulerRequestHeader());
+    }
   };
 
   /**
@@ -173,7 +206,18 @@ export function createResizeController(grid: GridHost): ResizeController {
   const onAbort = (): void => {
     const state = resizeState;
     if (state) {
-      const col = grid._visibleColumns[state.colIndex];
+      const col =
+        (state.column
+          ? grid._visibleColumns.indexOf(state.column) >= 0
+            ? state.column
+            : grid._columns.indexOf(state.column) >= 0
+              ? state.column
+              : undefined
+          : undefined) ??
+        (state.field == null
+          ? grid._visibleColumns[state.colIndex] ?? grid._columns[state.colIndex]
+          : grid._visibleColumns.find((candidate) => candidate.field === state.field) ??
+            grid._columns.find((candidate) => candidate.field === state.field));
       if (col) {
         col.width = state.startConfiguredWidth;
         col.__renderedWidth = state.startRenderedWidth;
@@ -187,6 +231,7 @@ export function createResizeController(grid: GridHost): ResizeController {
     }
     // `false` — restore cursor/user-select and clear state without committing.
     onUp(false);
+    requestAnimationFrame(() => grid._schedulerRequestHeader());
   };
 
   /**
@@ -216,6 +261,7 @@ export function createResizeController(grid: GridHost): ResizeController {
     if (!col) return;
 
     // A `dblclick` reset lands while the second tap's popover is still pending.
+    const replayHeader = pendingTapTimer !== null || pendingTapReplayFrame !== null;
     cancelPendingTap();
 
     // Reset to original configured width (or undefined for auto-sizing)
@@ -226,6 +272,7 @@ export function createResizeController(grid: GridHost): ResizeController {
     grid.updateTemplate?.();
     grid.requestStateChange?.();
     grid.dispatchEvent(new CustomEvent('column-resize-reset', { detail: { field: col.field, width: col.width } }));
+    if (replayHeader) requestAnimationFrame(() => grid._schedulerRequestHeader());
   }
 
   /**
@@ -282,6 +329,8 @@ export function createResizeController(grid: GridHost): ResizeController {
       resizeState = {
         startX: e.clientX,
         colIndex,
+        field: col?.field,
+        column: col,
         startWidth,
         startConfiguredWidth: col?.width,
         startRenderedWidth: col?.__renderedWidth,
@@ -308,7 +357,26 @@ export function createResizeController(grid: GridHost): ResizeController {
           onUp(false);
           pendingTapTimer = setTimeout(() => {
             pendingTapTimer = null;
-            openWidthPopover(col, target as HTMLElement);
+            const headerRow = grid._headerRowEl ?? grid.findHeaderRow?.();
+            const anchor = headerRow
+              ? resizeHandleFor(col)
+              : target instanceof HTMLElement && target.isConnected
+                ? target
+                : null;
+            if (anchor) openWidthPopover(col, anchor);
+            grid._schedulerRequestHeader();
+            pendingTapReplayFrame = requestAnimationFrame(() => {
+              pendingTapReplayFrame = null;
+              if (!widthPopover?.element || widthPopover.element.hidden) return;
+              const currentHeaderRow = grid._headerRowEl ?? grid.findHeaderRow?.();
+              if (!currentHeaderRow) return;
+              const currentAnchor = resizeHandleFor(col);
+              if (currentAnchor) {
+                openWidthPopover(col, currentAnchor);
+              } else {
+                widthPopover?.close();
+              }
+            });
           }, DOUBLE_CLICK_WINDOW_MS);
         },
         onCancel: () => {

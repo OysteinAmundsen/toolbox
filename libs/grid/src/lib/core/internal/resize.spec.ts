@@ -55,6 +55,7 @@ function makeGrid(columns: unknown[]) {
   el.updateTemplate = vi.fn();
   el.dispatchEvent = vi.fn();
   el.requestStateChange = vi.fn();
+  el._schedulerRequestHeader = vi.fn();
   document.body.appendChild(el);
   return el;
 }
@@ -75,6 +76,8 @@ describe('resize controller', () => {
     expect(grid._columns[0].width).toBe(130);
     expect(grid._columns[0].__userResized).toBe(true);
     expect(grid.dispatchEvent).toHaveBeenCalled();
+    await new Promise((r) => requestAnimationFrame(r));
+    expect(grid._schedulerRequestHeader).toHaveBeenCalled();
   });
 
   it('sets isResizing during drag and briefly after pointerup', async () => {
@@ -169,6 +172,24 @@ describe('resize controller', () => {
 
     expect(grid._columns[0].width).toBe(100);
     expect(grid.requestStateChange).not.toHaveBeenCalled();
+  });
+
+  it('does not resize a duplicate-field column when the original is hidden mid-drag', () => {
+    const original = { field: 'shared', width: 100, hidden: false };
+    const duplicate = { field: 'shared', width: 200 };
+    const grid = makeGrid([original, duplicate]);
+    const controller = createResizeController(grid);
+    const cell = makeCell(100);
+    const handle = makeHandle();
+
+    controller.start(mockPointerEvent('pointerdown', { clientX: 0 }), 0, cell, handle);
+    original.hidden = true;
+    handle.dispatchEvent(mockPointerEvent('pointermove', { clientX: 30 }));
+    handle.dispatchEvent(mockPointerEvent('pointercancel', { clientX: 30 }));
+
+    expect(original.width).toBe(100);
+    expect(duplicate.width).toBe(200);
+    controller.dispose();
   });
 
   it('commits and fires requestStateChange when the drag ends normally', () => {
@@ -348,6 +369,136 @@ describe('resize controller', () => {
       controller.dispose();
     });
 
+    it('replays a skipped header render after a tap and uses the rebuilt resize handle', async () => {
+      const column = { field: 'a', width: 100 };
+      const grid = makeGrid([column]);
+      const headerRow = document.createElement('div');
+      const headerCell = document.createElement('div');
+      headerCell.className = 'cell';
+      headerRow.appendChild(headerCell);
+      grid.appendChild(headerRow);
+      grid._headerRowEl = headerRow;
+      const oldHandle = makeHandle();
+      const replacementHandle = makeHandle();
+      oldHandle.className = 'resize-handle';
+      replacementHandle.className = 'resize-handle';
+      headerCell.appendChild(oldHandle);
+      grid._schedulerRequestHeader = vi.fn(() => {
+        requestAnimationFrame(() => {
+          oldHandle.remove();
+          headerCell.appendChild(replacementHandle);
+        });
+      });
+
+      const controller = createResizeController(grid);
+      press(controller, makeCell(100), oldHandle);
+      vi.advanceTimersByTime(TAP_DELAY_MS);
+
+      expect(grid._schedulerRequestHeader).toHaveBeenCalledTimes(1);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+      expect(popover()?.hidden).toBe(false);
+      expect(replacementHandle.hasAttribute('data-tbw-size-open')).toBe(true);
+      expect(oldHandle.hasAttribute('data-tbw-size-open')).toBe(false);
+      controller.dispose();
+    });
+
+    it('does not reopen the popover if it was dismissed before tap replay', async () => {
+      const grid = makeGrid([{ field: 'a', width: 100 }]);
+      const headerRow = document.createElement('div');
+      const headerCell = document.createElement('div');
+      headerCell.className = 'cell';
+      headerRow.appendChild(headerCell);
+      grid.appendChild(headerRow);
+      grid._headerRowEl = headerRow;
+      const handle = makeHandle();
+      handle.className = 'resize-handle';
+      headerCell.appendChild(handle);
+
+      const controller = createResizeController(grid);
+      press(controller, makeCell(100), handle);
+      vi.advanceTimersByTime(TAP_DELAY_MS);
+      const popoverElement = popover()!;
+      const outside = document.createElement('button');
+      document.body.appendChild(outside);
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      outside.focus();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+      expect(popoverElement.hidden).toBe(true);
+      expect(document.activeElement).toBe(outside);
+      controller.dispose();
+    });
+
+    it('reschedules tap replay after another gesture starts', async () => {
+      const grid = makeGrid([{ field: 'a', width: 100 }]);
+      const headerRow = document.createElement('div');
+      const headerCell = document.createElement('div');
+      headerCell.className = 'cell';
+      headerRow.appendChild(headerCell);
+      grid.appendChild(headerRow);
+      grid._headerRowEl = headerRow;
+      const handle = makeHandle();
+      const replacementHandle = makeHandle();
+      handle.className = 'resize-handle';
+      replacementHandle.className = 'resize-handle';
+      headerCell.appendChild(handle);
+      grid._schedulerRequestHeader = vi.fn(() => {
+        requestAnimationFrame(() => {
+          handle.remove();
+          headerCell.appendChild(replacementHandle);
+        });
+      });
+
+      const controller = createResizeController(grid);
+      const cell = makeCell(100);
+      press(controller, cell, handle);
+      vi.advanceTimersByTime(TAP_DELAY_MS / 2);
+      controller.start(mockPointerEvent('pointerdown', { clientX: 10 }), 0, cell, handle);
+      handle.dispatchEvent(mockPointerEvent('pointerup', { clientX: 10 }));
+      vi.advanceTimersByTime(TAP_DELAY_MS / 2);
+
+      expect(grid._schedulerRequestHeader).not.toHaveBeenCalled();
+      expect(popover()).toBeNull();
+      vi.advanceTimersByTime(TAP_DELAY_MS / 2);
+      expect(grid._schedulerRequestHeader).toHaveBeenCalledTimes(1);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+      expect(replacementHandle.hasAttribute('data-tbw-size-open')).toBe(true);
+      controller.dispose();
+    });
+
+    it('cancels a scheduled tap replay when disposed', async () => {
+      const grid = makeGrid([{ field: 'a', width: 100 }]);
+      const headerRow = document.createElement('div');
+      const headerCell = document.createElement('div');
+      headerCell.className = 'cell';
+      headerRow.appendChild(headerCell);
+      grid.appendChild(headerRow);
+      grid._headerRowEl = headerRow;
+      const handle = makeHandle();
+      const replacementHandle = makeHandle();
+      handle.className = 'resize-handle';
+      replacementHandle.className = 'resize-handle';
+      headerCell.appendChild(handle);
+      grid._schedulerRequestHeader = vi.fn(() => {
+        requestAnimationFrame(() => {
+          handle.remove();
+          headerCell.appendChild(replacementHandle);
+        });
+      });
+
+      const controller = createResizeController(grid);
+      press(controller, makeCell(100), handle);
+      vi.advanceTimersByTime(TAP_DELAY_MS);
+      controller.dispose();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+      expect(popover()).toBeNull();
+      expect(replacementHandle.hasAttribute('data-tbw-size-open')).toBe(false);
+    });
+
     it('dragging the handle does not open the popover', () => {
       const grid = makeGrid([{ field: 'a', width: 100 }]);
       const controller = createResizeController(grid);
@@ -395,6 +546,18 @@ describe('resize controller', () => {
       vi.advanceTimersByTime(TAP_DELAY_MS * 2);
       expect(popover()).toBeNull();
 
+      controller.dispose();
+    });
+
+    it('replays a pending header update when a double-click resets', async () => {
+      const grid = makeGrid([{ field: 'a', width: 100, __originalWidth: 100 }]);
+      const controller = createResizeController(grid);
+
+      press(controller, makeCell(100), makeHandle());
+      controller.resetColumn(0);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+      expect(grid._schedulerRequestHeader).toHaveBeenCalledTimes(1);
       controller.dispose();
     });
 

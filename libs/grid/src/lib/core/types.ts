@@ -4116,7 +4116,8 @@ export interface RenderDetail {
   rowCount: number;
   /**
    * The visible virtual window — `start` inclusive, `end` exclusive — or `null`
-   * when virtualization is disabled (small datasets below the bypass threshold).
+   * when virtualization is disabled. Small datasets below the bypass threshold
+   * return the full row range when virtualization is enabled.
    *
    * When virtualization is enabled but no rows are visible (e.g. empty dataset)
    * this is `{ start: 0, end: 0 }`, NOT `null` — that lets consumers distinguish

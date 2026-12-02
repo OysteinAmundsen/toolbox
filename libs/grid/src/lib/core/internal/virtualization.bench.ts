@@ -3,6 +3,7 @@ import {
   computeVirtualWindow,
   createHeightCache,
   getRowIndexAtOffset,
+  measureRenderedRowHeights,
   rebuildPositionCache,
   setCachedHeight,
   updateRowHeight,
@@ -43,6 +44,38 @@ function buildPositionCache(count: number, variableHeights: boolean) {
 
   return rebuildPositionCache(rows, heightCache, 40, config);
 }
+
+// #endregion
+
+// #region measureRenderedRowHeights
+
+describe('measureRenderedRowHeights — recompute statistics', () => {
+  for (const count of [10_000, 100_000]) {
+    const positionCache = buildPositionCache(count, true);
+    const rows = Array.from({ length: count }, (_, id) => ({ id }));
+    const parent = document.createElement('div');
+    const row = document.createElement('div');
+    row.setAttribute('aria-rowindex', String(count + 1));
+    let height = 40;
+    Object.defineProperty(row, 'offsetHeight', { get: () => height });
+    parent.append(row);
+    const elements = parent.querySelectorAll('div');
+    const context = {
+      positionCache,
+      heightCache: createHeightCache(),
+      rows,
+      defaultHeight: 40,
+      start: count - 1,
+      end: count,
+      headerRowCount: 1,
+    };
+
+    bench(`${count} rows — one changed rendered row`, () => {
+      height = height === 40 ? 60 : 40;
+      measureRenderedRowHeights(context, elements);
+    });
+  }
+});
 
 // #endregion
 

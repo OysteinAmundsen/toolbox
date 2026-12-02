@@ -24,6 +24,13 @@ the seven delivery steps (step 7 becomes "commit + PR" below), `/qa branch`, and
   `.github/instructions/ai-mode.instructions.md` says `saving`, stop and ask before continuing.
 - `gh auth status` succeeds.
 - `git status --porcelain` is **empty**. Never stash, discard, or carry over the user's uncommitted work.
+- **Fresh worktree → install first.** A new git worktree has no `node_modules`, so `bun nx …` fails with
+  `command not found: nx`. If `node_modules` is missing, run `bun install --frozen-lockfile` (several minutes)
+  before any Nx command. The lockfile is unchanged, so this is not a dependency change.
+- **Nx Cloud hang.** If an Nx run prints `NX Nx Cloud Error … Cannot find module './lib/daemon/process-run-end'`,
+  the run hangs without a final summary. Stop it, then rerun the same command with `NX_NO_CLOUD=true` and
+  `NX_DAEMON=false` set (PowerShell: `$env:NX_NO_CLOUD='true'; $env:NX_DAEMON='false'`). The local cache still
+  replays the tasks that already finished.
 
 ## 1. Select the most urgent issue
 

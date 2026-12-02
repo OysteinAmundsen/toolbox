@@ -1071,15 +1071,19 @@ export abstract class BaseGridPlugin<TConfig = unknown> implements GridPlugin {
    *
    * @param key - Namespaced message id, e.g. `'filter.apply'`.
    * @param fallback - English text used when the key is not overridden.
+   * @param params - Values for `{name}` tokens in the resolved text (since 3.13.0).
+   *   Tokens without a matching entry are left as-is.
    * @since 3.5.0
    *
    * @example
    * ```ts
    * applyBtn.textContent = this.t('filter.apply', 'Apply');
+   * item.label = this.t('filter.showOnly', 'Show only "{value}"', { value: 'Acme' });
    * ```
    */
-  protected t(key: string, fallback: string): string {
-    return this.grid?.effectiveConfig?.locale?.[key] ?? fallback;
+  protected t(key: string, fallback: string, params?: Record<string, string>): string {
+    const text = this.grid?.effectiveConfig?.locale?.[key] ?? fallback;
+    return params ? text.replace(/\{(\w+)\}/g, (token, name: string) => params[name] ?? token) : text;
   }
 
   /**
@@ -1088,7 +1092,7 @@ export abstract class BaseGridPlugin<TConfig = unknown> implements GridPlugin {
    * @since 3.5.0
    */
   protected get translate(): Translate {
-    return (key, fallback) => this.t(key, fallback);
+    return (key, fallback, params) => this.t(key, fallback, params);
   }
 
   // #region Animation Helpers

@@ -1321,12 +1321,383 @@ describe('FilteringPlugin class', () => {
       const items = menuFor(plugin, 'name') as Item[];
       expect(items).toHaveLength(1);
       expect(items[0]).toMatchObject({ id: 'filtering/clear-filters', label: 'Clear Filters' });
-      expect(items[0].subMenu?.map((i) => i.id)).toEqual(['filtering/clear-column-filter', 'filtering/clear-all-filters']);
+      expect(items[0].subMenu?.map((i) => i.id)).toEqual([
+        'filtering/clear-column-filter',
+        'filtering/clear-all-filters',
+      ]);
 
       items[0].subMenu?.[0].action();
       expect(plugin.isFieldFiltered('name')).toBe(false);
       expect(plugin.isFieldFiltered('age')).toBe(true);
       grid._cleanup();
+    });
+  });
+
+  describe('context-menu slots (#919)', () => {
+    type Item = {
+      id: string;
+      label: string;
+      title?: string;
+      separator?: boolean;
+      subMenu?: Item[];
+      subPanel?: (container: HTMLElement, ctx: { close(): void; back(): void }) => void | (() => void);
+      action: () => void;
+    };
+    const rows = [{ name: 'Acme' }, { name: 'Beta' }, { name: '' }];
+    const nameCol = { field: 'name' };
+    const headerMenu = (plugin: FilteringPlugin, column: Record<string, unknown> = nameCol) =>
+      plugin.handleQuery({
+        type: 'getContextMenuItems',
+        context: { isHeader: true, column, field: column.field, rowIndex: -1, row: null },
+      }) as Item[] | undefined;
+    const cellMenu = (
+      plugin: FilteringPlugin,
+      row: Record<string, unknown>,
+      column: Record<string, unknown> = nameCol,
+    ) =>
+      plugin.handleQuery({
+        type: 'getContextMenuItems',
+        context: { isHeader: false, column, field: column.field, rowIndex: 0, row, value: row[column.field as string] },
+      }) as Item[] | undefined;
+    const setup = (config: ConstructorParameters<typeof FilteringPlugin>[0] = { showInContextMenu: true }) => {
+      const plugin = new FilteringPlugin(config);
+      const grid = createGridMock(rows, [nameCol]);
+      plugin.attach(grid as any);
+      return { plugin, grid };
+    };
+    const childIds = (items: Item[] | undefined) => items?.[0].subMenu?.map((i) => (i.separator ? '---' : i.id));
+
+    it('contributes nothing to cells by default, and no header panel slot', () => {
+      const { plugin, grid } = setup({});
+      expect(cellMenu(plugin, rows[0])).toBeUndefined();
+      plugin.setFilter('name', { type: 'set', operator: 'notIn', value: ['Beta'] });
+      expect(headerMenu(plugin)?.map((i) => i.id)).toEqual(['filtering/clear-column-filter']);
+      grid._cleanup();
+    });
+
+    it('honours per-target options', () => {
+      const { plugin, grid } = setup({ showInContextMenu: { cells: true } });
+      expect(headerMenu(plugin)).toBeUndefined();
+      expect(cellMenu(plugin, rows[0])?.map((i) => i.id)).toEqual(['filtering/quick-filter']);
+      grid._cleanup();
+    });
+
+    it('skips non-filterable and utility columns, header or cell', () => {
+      const { plugin, grid } = setup();
+      for (const column of [
+        { field: 'name', filterable: false },
+        { field: '__select', utility: true },
+      ]) {
+        expect(headerMenu(plugin, column)).toBeUndefined();
+        expect(cellMenu(plugin, rows[0], column)).toBeUndefined();
+      }
+      grid._cleanup();
+    });
+
+    describe('header: Filters ▸ panel flyout', () => {
+      it('is the only filtering item, replacing the clear actions', () => {
+        const { plugin, grid } = setup();
+        plugin.setFilter('name', { type: 'set', operator: 'notIn', value: ['Beta'] });
+        const items = headerMenu(plugin) as Item[];
+        expect(items).toHaveLength(1);
+        expect(items[0]).toMatchObject({ id: 'filtering/open-filter-panel', label: 'Filters' });
+        expect(typeof items[0].subPanel).toBe('function');
+        grid._cleanup();
+      });
+
+      it('renders the same panel as the header filter button', () => {
+        const { plugin, grid } = setup();
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const cleanup = headerMenu(plugin)![0].subPanel!(container, { close: vi.fn(), back: vi.fn() });
+        const flyoutPanel = container.querySelector('.tbw-filter-panel.tbw-filter-panel-flyout') as HTMLElement;
+        expect(flyoutPanel).not.toBeNull();
+        expect(flyoutPanel.hasAttribute('popover')).toBe(false);
+        const flyoutShape = [...flyoutPanel.children].map((c) => c.className);
+        (cleanup as () => void)();
+        expect(container.children).toHaveLength(0);
+
+        const headerRow = document.createElement('div');
+        headerRow.className = 'header-row';
+        const button = document.createElement('button');
+        headerRow.appendChild(button);
+        document.body.appendChild(headerRow);
+        plugin['toggleFilterPanel']('name', nameCol as any, button);
+        const headerPanel = document.body.querySelector(':scope > .tbw-filter-panel') as HTMLElement;
+        expect([...headerPanel.children].map((c) => c.className)).toEqual(flyoutShape);
+        expect(flyoutShape.length).toBeGreaterThan(0);
+
+        plugin['closeFilterPanel']();
+        headerRow.remove();
+        container.remove();
+        grid._cleanup();
+      });
+
+      it('applying closes the menu; the flyout cleanup does not re-close it', () => {
+        const { plugin, grid } = setup();
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const close = vi.fn();
+        const cleanup = headerMenu(plugin)![0].subPanel!(container, { close, back: vi.fn() }) as () => void;
+
+        const apply = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Apply')!;
+        apply.click();
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(container.querySelector('.tbw-filter-panel')).toBeNull();
+        cleanup();
+        expect(close).toHaveBeenCalledTimes(1);
+
+        // A flyout closed by ContextMenu (pointer left / Escape) never closes the menu.
+        const close2 = vi.fn();
+        const cleanup2 = headerMenu(plugin)![0].subPanel!(container, { close: close2, back: vi.fn() }) as () => void;
+        cleanup2();
+        expect(close2).not.toHaveBeenCalled();
+        expect(plugin['panelElement']).toBeNull();
+        container.remove();
+        grid._cleanup();
+      });
+
+      it('closes the menu when a custom renderer dismisses the panel synchronously (PR #927)', () => {
+        const { plugin, grid } = setup({
+          showInContextMenu: true,
+          filterPanelRenderer: (panel, params) => {
+            panel.append(document.createElement('div'));
+            params.closePanel();
+          },
+        });
+        const container = document.createElement('div');
+        const close = vi.fn();
+        headerMenu(plugin)![0].subPanel!(container, { close, back: vi.fn() });
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(plugin['panelFlyoutClose']).toBeNull();
+        grid._cleanup();
+      });
+
+      it('opening the header button panel replaces a flyout panel and closes its menu', () => {
+        const { plugin, grid } = setup();
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const close = vi.fn();
+        headerMenu(plugin)![0].subPanel!(container, { close, back: vi.fn() });
+
+        const button = document.createElement('button');
+        document.body.appendChild(button);
+        plugin['toggleFilterPanel']('name', nameCol as any, button);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(container.querySelector('.tbw-filter-panel')).toBeNull();
+        expect(document.body.querySelector(':scope > .tbw-filter-panel')).not.toBeNull();
+
+        plugin['closeFilterPanel']();
+        button.remove();
+        container.remove();
+        grid._cleanup();
+      });
+    });
+
+    describe('cells: Filter ▸ quick filter', () => {
+      it('offers show only / exclude for the cell value, plus applicable clear actions', () => {
+        const { plugin, grid } = setup();
+        let items = cellMenu(plugin, rows[0]) as Item[];
+        expect(items[0]).toMatchObject({ id: 'filtering/quick-filter', label: 'Filter' });
+        expect(items[0].subMenu?.map((i) => i.label)).toEqual(['Show only "Acme"', 'Exclude "Acme"']);
+
+        plugin.setFilter('name', { type: 'set', operator: 'notIn', value: ['Beta'] });
+        expect(childIds(cellMenu(plugin, rows[0]))).toEqual([
+          'filtering/show-only',
+          'filtering/exclude',
+          '---',
+          'filtering/clear-column-filter',
+        ]);
+        plugin.setFilter('other', { type: 'text', operator: 'contains', value: 'x' });
+        items = cellMenu(plugin, rows[0]) as Item[];
+        expect(childIds(items)?.slice(3)).toEqual(['filtering/clear-column-filter', 'filtering/clear-all-filters']);
+        expect(items[0].subMenu?.[3].label).toBe('Clear Column Filter');
+        grid._cleanup();
+      });
+
+      it('set column: show only replaces the filter with `in`, exclude composes like unticking', () => {
+        const { plugin, grid } = setup();
+        plugin.setFilter('name', { type: 'set', operator: 'notIn', value: ['Beta'] });
+        cellMenu(plugin, rows[0])![0].subMenu![1].action();
+        expect(plugin.getFilter('name')).toMatchObject({ type: 'set', operator: 'notIn', value: ['Beta', 'Acme'] });
+
+        cellMenu(plugin, rows[0])![0].subMenu![0].action();
+        expect(plugin.getFilter('name')).toMatchObject({ type: 'set', operator: 'in', value: ['Acme'] });
+
+        // Exclude on an `in` filter keeps `in` (the panel round-trip preserves the operator).
+        plugin.setFilter('name', { type: 'set', operator: 'in', value: ['Acme', 'Beta'] });
+        cellMenu(plugin, rows[1])![0].subMenu![1].action();
+        expect(plugin.getFilter('name')).toMatchObject({ operator: 'in', value: ['Acme'] });
+        grid._cleanup();
+      });
+
+      it('set column: a blank cell filters on the blank sentinel', () => {
+        const { plugin, grid } = setup();
+        const sub = cellMenu(plugin, rows[2])![0].subMenu!;
+        expect(sub[0].label).toBe(`Show only "${BLANK_FILTER_VALUE}"`);
+        sub[1].action();
+        expect(plugin.getFilter('name')).toMatchObject({ operator: 'notIn', value: [BLANK_FILTER_VALUE] });
+        grid._cleanup();
+      });
+
+      it('number/date column: show only is a one-value range, exclude is notEquals, blank uses blank operators', () => {
+        const { plugin, grid } = setup();
+        const age = { field: 'age', type: 'number' };
+        const sub = cellMenu(plugin, { age: 42 }, age)![0].subMenu!;
+        sub[0].action();
+        expect(plugin.getFilter('age')).toMatchObject({ type: 'number', operator: 'between', value: 42, valueTo: 42 });
+        sub[1].action();
+        expect(plugin.getFilter('age')).toMatchObject({ type: 'number', operator: 'notEquals', value: 42 });
+
+        const blank = cellMenu(plugin, { age: null }, age)![0].subMenu!;
+        blank[0].action();
+        expect(plugin.getFilter('age')).toMatchObject({ operator: 'blank' });
+        blank[1].action();
+        expect(plugin.getFilter('age')).toMatchObject({ operator: 'notBlank' });
+
+        const date = new Date(2026, 0, 15);
+        cellMenu(plugin, { hired: date }, { field: 'hired', type: 'date' })![0].subMenu![0].action();
+        expect(plugin.getFilter('hired')).toMatchObject({ operator: 'between', value: date.getTime() });
+
+        // filterType wins over type: a numeric column shown as a set filter uses set semantics.
+        cellMenu(plugin, { age: 42 }, { ...age, filterType: 'set' })![0].subMenu![0].action();
+        expect(plugin.getFilter('age')).toMatchObject({ type: 'set', operator: 'in', value: [42] });
+        grid._cleanup();
+      });
+
+      it('labels with the formatted value, truncating long text into the title', () => {
+        const { plugin, grid } = setup();
+        const long = 'A very long company name that does not fit';
+        const column = { field: 'name', format: (v: unknown) => `<${v}>` };
+        const [showOnly] = cellMenu(plugin, { name: long }, column)![0].subMenu!;
+        expect(showOnly.title).toBe(`<${long}>`);
+        expect(showOnly.label).toBe(`Show only "${`<${long}>`.slice(0, 23)}…"`);
+        showOnly.action();
+        expect(plugin.getFilter('name')?.value).toEqual([long]);
+
+        const [short] = cellMenu(plugin, { name: 'Acme' }, column)![0].subMenu!;
+        expect(short).toMatchObject({ label: 'Show only "<Acme>"', title: undefined });
+        grid._cleanup();
+      });
+
+      it('localizes labels with the value interpolated', () => {
+        const { plugin, grid } = setup();
+        (grid.effectiveConfig as Record<string, unknown>).locale = {
+          'filter.cellMenuLabel': 'Filtrer',
+          'filter.showOnly': 'Vis bare «{value}»',
+        };
+        const items = cellMenu(plugin, rows[0])!;
+        expect(items[0].label).toBe('Filtrer');
+        expect(items[0].subMenu?.[0].label).toBe('Vis bare «Acme»');
+        grid._cleanup();
+      });
+
+      it('multi-valued cells get only the clear actions', () => {
+        const { plugin, grid } = setup();
+        const tags = { field: 'tags', filterValue: (v: unknown) => v };
+        expect(cellMenu(plugin, { tags: ['a', 'b'] }, tags)).toBeUndefined();
+        plugin.setFilter('tags', { type: 'set', operator: 'in', value: ['a'] });
+        expect(childIds(cellMenu(plugin, { tags: ['a', 'b'] }, tags))).toEqual(['filtering/clear-column-filter']);
+        grid._cleanup();
+      });
+
+      it('skips group and loading rows', () => {
+        const { plugin, grid } = setup();
+        expect(cellMenu(plugin, { __isGroupRow: true, name: 'Acme' })).toBeUndefined();
+        expect(cellMenu(plugin, { __loading: true })).toBeUndefined();
+        grid._cleanup();
+      });
+
+      it('exclude edits an `in` list directly, keeping values outside the loaded rows (PR #927)', () => {
+        const { plugin, grid } = setup();
+        plugin.setFilter('name', { type: 'set', operator: 'in', value: ['Acme', 'Remote Co', null] });
+        cellMenu(plugin, rows[0])![0].subMenu![1].action();
+        expect(plugin.getFilter('name')).toMatchObject({ operator: 'in', value: ['Remote Co', null] });
+        grid._cleanup();
+      });
+
+      it('number columns treat extracted NaN and empty strings as blank (PR #927)', () => {
+        const { plugin, grid } = setup();
+        for (const extracted of [NaN, '']) {
+          const column = { field: 'age', type: 'number', filterValue: () => extracted };
+          cellMenu(plugin, { age: 1 }, column)![0].subMenu![0].action();
+          expect(plugin.getFilter('age')).toMatchObject({ operator: 'blank' });
+        }
+        grid._cleanup();
+      });
+
+      it('a date exclusion still matches after a JSON column-state round-trip (PR #927)', () => {
+        const { plugin, grid } = setup();
+        const date = new Date(2026, 0, 15);
+        const column = { field: 'hired', type: 'date' };
+        cellMenu(plugin, { hired: date }, column)![0].subMenu![1].action();
+        const restored = JSON.parse(JSON.stringify(plugin.getFilter('hired'))) as FilterModel;
+        const data = [{ hired: new Date(date.getTime()) }, { hired: new Date(2026, 0, 16) }];
+        expect(filterRows(data, [restored])).toEqual([data[1]]);
+        grid._cleanup();
+      });
+
+      it('an async valuesHandler panel keeps a quick `in` filter on unchanged Apply (PR #927)', async () => {
+        const valuesHandler = vi.fn(async () => ['Acme', 'Beta', 'Gamma']);
+        const { plugin, grid } = setup({ showInContextMenu: true, valuesHandler });
+        cellMenu(plugin, rows[0])![0].subMenu![0].action();
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        headerMenu(plugin)![0].subPanel!(container, { close: vi.fn(), back: vi.fn() });
+        await vi.waitFor(() => expect(container.querySelector('.tbw-filter-loading')).toBeNull());
+        [...container.querySelectorAll('button')].find((b) => b.textContent === 'Apply')!.click();
+        expect(plugin.getFilter('name')).toMatchObject({ operator: 'in', value: ['Acme'] });
+        container.remove();
+        grid._cleanup();
+      });
+
+      it('set columns with a valueAccessor keep the quick filter when the panel reopens (PR #927)', () => {
+        const { plugin, grid } = setup();
+        const column = { field: 'company', valueAccessor: ({ row }: { row: any }) => row.info.n };
+        const data = [{ info: { n: 'X' } }, { info: { n: 'Y' } }];
+        grid.rows = data;
+        grid.sourceRows = data;
+        (grid.effectiveConfig as Record<string, unknown>).columns = [column];
+        cellMenu(plugin, data[0], column)![0].subMenu![0].action();
+        expect(plugin.getUniqueValues('company')).toEqual(['X', 'Y']);
+        expect([...plugin['excludedValues'].get('company')!]).toEqual(['Y']);
+        grid._cleanup();
+      });
+
+      it('exclude removes NaN from an `in` list (SameValueZero, PR #927)', () => {
+        const { plugin, grid } = setup();
+        const column = { field: 'score', filterType: 'set' };
+        cellMenu(plugin, { score: NaN }, column)![0].subMenu![0].action();
+        expect(plugin.getFilter('score')?.value).toEqual([NaN]);
+        cellMenu(plugin, { score: NaN }, column)![0].subMenu![1].action();
+        expect(plugin.getFilter('score')?.value).toEqual([]);
+        grid._cleanup();
+      });
+
+      it('date columns store ISO datetime-string bounds as epoch ms (PR #927)', () => {
+        const { plugin, grid } = setup();
+        const iso = '2026-01-15T12:00:00Z';
+        const column = { field: 'hired', type: 'date' };
+        cellMenu(plugin, { hired: iso }, column)![0].subMenu![0].action();
+        expect(plugin.getFilter('hired')).toMatchObject({ value: Date.parse(iso), valueTo: Date.parse(iso) });
+        // The generated range keeps the clicked row — numeric strings stay numeric, like `toNumeric`.
+        for (const hired of [iso, '0']) {
+          cellMenu(plugin, { hired }, column)![0].subMenu![0].action();
+          expect(filterRows([{ hired }], [plugin.getFilter('hired')!])).toEqual([{ hired }]);
+        }
+        grid._cleanup();
+      });
+
+      it('routes through filterHandler like the panel', () => {
+        const filterHandler = vi.fn(() => [rows[0]]);
+        const { plugin, grid } = setup({ showInContextMenu: true, filterHandler });
+        cellMenu(plugin, rows[0])![0].subMenu![0].action();
+        expect(filterHandler).toHaveBeenCalledWith(
+          [{ field: 'name', type: 'set', operator: 'in', value: ['Acme'] }],
+          rows,
+        );
+        grid._cleanup();
+      });
     });
   });
 

@@ -49,6 +49,7 @@ grid.gridConfig = {
 | `subPanel`  | `(container, ctx) => cleanup?`   | Rich flyout content, e.g. a small form (see below)                        |
 | `action`    | `(params) => void`               | Click handler (not called for items with `subMenu`/`subPanel`)            |
 | `cssClass`  | `string`                         | Optional CSS class                                                        |
+| `title`     | `string`                         | Tooltip (`title` attribute), e.g. the full text of a truncated label      |
 
 ## Rich Flyouts (`subPanel`)
 

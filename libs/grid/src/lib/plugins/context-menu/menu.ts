@@ -309,6 +309,7 @@ export function createMenuElement(
     const menuItem = document.createElement('div');
     menuItem.className = 'tbw-context-menu-item';
     if (item.cssClass) menuItem.classList.add(item.cssClass);
+    if (item.title) menuItem.title = item.title;
     menuItem.setAttribute('role', 'menuitem');
     menuItem.setAttribute('data-id', item.id);
     menuItem.setAttribute('tabindex', '-1');

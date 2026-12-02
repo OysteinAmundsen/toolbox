@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { dataRows, grid, openDemo } from './utils';
+import { dataRows, grid, headerCell, openDemo, rightClickCell } from './utils';
 
 test.describe('Filtering Demos', () => {
   test('FilteringDefaultDemo — opening filter and typing reduces rows', async ({ page }) => {
@@ -131,5 +131,27 @@ test.describe('Filtering Demos', () => {
     const checkboxes = panel.locator('.tbw-filter-checkbox');
     const checkboxCount = await checkboxes.count();
     expect(checkboxCount).toBeGreaterThan(1);
+  });
+
+  test('FilteringContextMenuDemo — header Filters flyout and cell quick filter', async ({ page }) => {
+    await openDemo(page, 'filtering/FilteringContextMenuDemo');
+    await expect(dataRows(page)).toHaveCount(8);
+
+    // Narrow header → Filters ▸ shows the filter panel inside the menu.
+    await headerCell(page, 'Department').click({ button: 'right' });
+    await page.locator('.tbw-context-menu [data-id="filtering/open-filter-panel"]').hover();
+    const panel = page.locator('.tbw-context-menu .tbw-filter-panel');
+    await expect(panel).toBeVisible();
+    await panel.locator('.tbw-filter-checkbox').first().click(); // deselect all
+    await panel.locator('.tbw-filter-checkbox[data-value="Engineering"]').click();
+    await panel.locator('button', { hasText: /apply/i }).click();
+    await expect(page.locator('.tbw-context-menu')).toHaveCount(0);
+    await expect(dataRows(page)).toHaveCount(3);
+
+    // Cell → Filter ▸ Exclude "Alice Johnson".
+    await rightClickCell(page, 0, 0);
+    await page.locator('.tbw-context-menu [data-id="filtering/quick-filter"]').hover();
+    await page.locator('.tbw-context-menu [data-id="filtering/exclude"]').click();
+    await expect(dataRows(page)).toHaveCount(2);
   });
 });

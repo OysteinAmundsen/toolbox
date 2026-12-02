@@ -1,0 +1,62 @@
+---
+// FilteringContextMenuDemo.astro
+import DemoControls from '@components/DemoControls.astro';
+---
+<div class="grid-demo not-content" id="filtering-context-menu-demo">
+  <DemoControls controls={[
+    { section: 'FILTER', name: 'header', label: 'Header: Filters ▸', type: 'boolean',
+      default: true, description: 'Open the filter panel from the header context menu' },
+    { section: 'FILTER', name: 'cells', label: 'Cells: Filter ▸', type: 'boolean',
+      default: true, description: 'Quick filter by the right-clicked cell value' },
+  ]} />
+  <tbw-grid style="height: 360px;"></tbw-grid>
+</div>
+
+<script>
+import '@toolbox-web/grid';
+import { queryGrid } from '@toolbox-web/grid';
+import '@toolbox-web/grid/features/context-menu';
+import '@toolbox-web/grid/features/filtering';
+
+const container = document.getElementById('filtering-context-menu-demo');
+if (container) {
+  const sampleData = [
+    { id: 1, name: 'Alice Johnson', department: 'Engineering', salary: 95000, status: 'Active' },
+    { id: 2, name: 'Bob Smith', department: 'Marketing', salary: 75000, status: 'Active' },
+    { id: 3, name: 'Carol Williams', department: 'Engineering', salary: 105000, status: 'On Leave' },
+    { id: 4, name: 'Dan Brown', department: 'Sales', salary: 85000, status: 'Active' },
+    { id: 5, name: 'Eve Davis', department: 'Marketing', salary: 72000, status: 'Inactive' },
+    { id: 6, name: 'Frank Miller', department: 'Engineering', salary: 98000, status: 'Active' },
+    { id: 7, name: 'Grace Lee', department: 'Sales', salary: 82000, status: 'Active' },
+    { id: 8, name: 'Henry Wilson', department: 'HR', salary: 68000, status: 'Active' },
+  ];
+  // Deliberately narrow columns: the header filter buttons are clipped, so the
+  // context menu is the way to reach the filter panel.
+  const columns = [
+    { field: 'name', header: 'Name', width: 140 },
+    { field: 'department', header: 'Department', width: 44 },
+    { field: 'salary', header: 'Salary', type: 'number', width: 44 },
+    { field: 'status', header: 'Status', width: 44 },
+  ];
+
+  const grid = queryGrid('tbw-grid', container)!;
+
+  function rebuild(header = true, cells = true) {
+    grid.gridConfig = {
+      columns,
+      features: {
+        contextMenu: true,
+        filtering: { showInContextMenu: { header, cells } },
+      },
+    };
+    grid.rows = sampleData;
+  }
+
+  rebuild();
+
+  container.addEventListener('control-change', ((e: CustomEvent) => {
+    const v = e.detail.allValues;
+    rebuild(v.header as boolean, v.cells as boolean);
+  }) as EventListener);
+}
+</script>

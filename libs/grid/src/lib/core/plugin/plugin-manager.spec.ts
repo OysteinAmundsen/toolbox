@@ -472,4 +472,39 @@ describe('PluginManager hookPriority', () => {
       expect(names()).toEqual(['leaf', 'middle', 'top']);
     });
   });
+
+  describe('soft dependency validation (#919)', () => {
+    class Target extends BaseGridPlugin {
+      readonly name = 'target';
+    }
+    class SoftDependent extends BaseGridPlugin {
+      static override readonly dependencies = [{ name: 'target', required: false, severity: 'warn' as const }];
+      readonly name = 'softDependent';
+    }
+    class HardDependent extends BaseGridPlugin {
+      static override readonly dependencies = [{ name: 'target' }];
+      readonly name = 'hardDependent';
+    }
+    let warn: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => warn.mockRestore());
+
+    it('does not report a soft dependency listed after its dependent', () => {
+      manager.attachAll([new SoftDependent(), new Target()]);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('reports a missing soft dependency once every plugin is attached', () => {
+      manager.attachAll([new SoftDependent()]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0])).toMatch(/recommends TargetPlugin/);
+      expect(manager.getPlugins().map((p) => p.name)).toEqual(['softDependent']);
+    });
+
+    it('keeps the attach-time order check for hard dependencies', () => {
+      expect(() => manager.attachAll([new HardDependent(), new Target()])).toThrow(/requires TargetPlugin/);
+    });
+  });
 });

@@ -300,6 +300,9 @@ export function validatePluginConfigRules(plugins: readonly BaseGridPlugin[], gr
  *
  * @param plugin - The plugin instance being attached
  * @param loadedPlugins - The array of already-loaded plugins
+ * @param phase - `'hard'` checks only `'error'` dependencies (at attach, where order
+ *   matters); `'soft'` checks only `'warn'`/`'info'` ones (once every plugin is attached,
+ *   so a soft dependency listed AFTER its dependent is not reported missing). Omit for both.
  * @throws Error if a missing dependency resolves to `'error'` severity
  */
 export function validatePluginDependencies(
@@ -307,6 +310,7 @@ export function validatePluginDependencies(
   loadedPlugins: readonly BaseGridPlugin[],
   gridId?: string,
   config?: { features?: unknown } | null,
+  phase?: 'hard' | 'soft',
 ): void {
   const pluginName = plugin.name;
   const PluginClass = plugin.constructor as typeof BaseGridPlugin;
@@ -329,7 +333,7 @@ export function validatePluginDependencies(
     // Explicit severity wins; otherwise hard deps error and soft deps stay
     // silent (legacy behavior). `undefined` => no diagnostic.
     const severity = dep.severity ?? (required ? 'error' : undefined);
-    if (!severity) continue;
+    if (!severity || (phase && (severity === 'error') !== (phase === 'hard'))) continue;
 
     // Verb matches intent: errors "require", soft notifications "recommend".
     const verb = severity === 'error' ? 'requires' : 'recommends';

@@ -16,8 +16,8 @@ import { BaseGridPlugin } from './base-plugin';
 class ProbePlugin extends BaseGridPlugin {
   readonly name = 'probe';
 
-  translateKey(key: string, fallback: string): string {
-    return this.t(key, fallback);
+  translateKey(key: string, fallback: string, params?: Record<string, string>): string {
+    return this.t(key, fallback, params);
   }
 
   get translateFn() {
@@ -76,5 +76,14 @@ describe('GridConfig.locale', () => {
       'filter.apply': 'Anwenden',
     };
     expect(probe.translateKey('filter.apply', 'Apply')).toBe('Anwenden');
+  });
+
+  it('interpolates `{name}` tokens in the fallback and the translation, leaving unknown tokens', () => {
+    expect(makeProbe().translateKey('filter.showOnly', 'Show only "{value}"', { value: 'Acme' })).toBe(
+      'Show only "Acme"',
+    );
+    const probe = makeProbe({ 'filter.showOnly': '{value} {value} {other}' });
+    expect(probe.translateKey('filter.showOnly', '', { value: '$&' })).toBe('$& $& {other}');
+    expect(probe.translateKey('filter.showOnly', '')).toBe('{value} {value} {other}');
   });
 });

@@ -6,6 +6,7 @@ pluginKinds: [functional]
 
 import { TabItem, Tabs } from '@astrojs/starlight/components';
 import FilteringAsyncFilteringDemo from '@components/demos/filtering/FilteringAsyncFilteringDemo.astro';
+import FilteringContextMenuDemo from '@components/demos/filtering/FilteringContextMenuDemo.astro';
 import FilteringCustomFilterPanelDemo from '@components/demos/filtering/FilteringCustomFilterPanelDemo.astro';
 import FilteringDefaultDemo from '@components/demos/filtering/FilteringDefaultDemo.astro';
 import FilteringFilterEventsDemo from '@components/demos/filtering/FilteringFilterEventsDemo.astro';
@@ -441,6 +442,44 @@ const columns = [
 ```
 
 If `filterParams` is not provided, the plugin auto-detects min/max from the data.
+
+### Filtering from the Context Menu
+
+<ShowSource file="demos/filtering/FilteringContextMenuDemo.astro">
+  <FilteringContextMenuDemo />
+</ShowSource>
+
+With the [Context Menu](/grid/plugins/context-menu/) loaded, `showInContextMenu` adds filtering
+to it (one item per menu):
+
+- **Header → `Filters ▸`** opens the column's filter panel as a flyout — the same panel as the
+  header filter button, custom renderers included. Use it when columns are too narrow to show
+  the button, or on touch devices, where a long-press on a header opens the context menu.
+  Applying or clearing the filter closes the menu.
+- **Cell → `Filter ▸`** filters by the right-clicked cell's value: **Show only "value"** and
+  **Exclude "value"**, plus **Clear Column Filter** / **Clear All Filters** when a filter is
+  active. The value is shown formatted (long values are shortened; hover for the full text).
+
+```ts
+grid.gridConfig = {
+  features: {
+    contextMenu: true,
+    filtering: { showInContextMenu: true }, // or { header: true } / { cells: true }
+  },
+};
+```
+
+The quick filters produce the same filter the panel would:
+
+| Column filter UI | Show only | Exclude |
+| --- | --- | --- |
+| Checkbox set (default) | `in [value]` — replaces the column's filter | adds `value` to the unticked values (`notIn`), keeping the rest |
+| Number / date | `between value value` | `notEquals value` |
+| Blank cell | `in [BLANK_FILTER_VALUE]` (number/date: `blank`) | `notIn [BLANK_FILTER_VALUE]` (number/date: `notBlank`) |
+
+Cells whose `filterValue` returns several values (an array) offer only the clear actions.
+Without `showInContextMenu`, the header menu still lists the applicable clear actions.
+Setting `showInContextMenu` without the context menu logs a development warning (`TBW021`).
 
 
 

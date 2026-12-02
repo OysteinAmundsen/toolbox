@@ -12,7 +12,7 @@
  * @internal
  */
 
-import { writeCellField } from '../../../core/internal/value-accessor';
+import { invalidateAccessorCache, writeCellField } from '../../../core/internal/value-accessor';
 import {
   captureBaselines,
   getOriginalRow,
@@ -41,6 +41,9 @@ export class DirtyTrackingManager<T> {
   /** Baseline snapshots: rowId → deep-cloned original row data (first-write-wins) */
   readonly baselines = new Map<string, T>();
 
+  /** Baselines for the processed row objects, which may differ from source rows. */
+  #displayBaselines = new Map<string, T>();
+
   /** Whether new baselines were captured during the current processRows cycle */
   private baselinesWereCaptured = false;
 
@@ -60,6 +63,7 @@ export class DirtyTrackingManager<T> {
     this.changedRowIds.clear();
     this.committedDirtyRowIds.clear();
     this.baselines.clear();
+    this.#displayBaselines.clear();
     this.newRowIds.clear();
     this.baselinesWereCaptured = false;
   }
@@ -95,7 +99,7 @@ export class DirtyTrackingManager<T> {
 
   /** Check if a specific row differs from its baseline. */
   isRowDirty(rowId: string, row: T): boolean {
-    return isRowDirty(this.baselines, rowId, row);
+    return isRowDirty(this.#comparisonBaselines(rowId), rowId, row);
   }
 
   /** Check if ANY row is dirty (requires row resolver for baseline iteration). */
@@ -103,7 +107,7 @@ export class DirtyTrackingManager<T> {
     if (this.newRowIds.size > 0) return true;
     for (const [rowId] of this.baselines) {
       const row = resolveRow(rowId);
-      if (row && isRowDirty(this.baselines, rowId, row)) return true;
+      if (row && isRowDirty(this.#comparisonBaselines(rowId), rowId, row)) return true;
     }
     return false;
   }
@@ -112,7 +116,7 @@ export class DirtyTrackingManager<T> {
 
   /** Check if a single cell differs from its baseline value. */
   isCellDirty(rowId: string, row: T, field: string): boolean {
-    return isCellDirty(this.baselines, rowId, row, field);
+    return isCellDirty(this.#comparisonBaselines(rowId), rowId, row, field);
   }
 
   // --- Render-time helpers ---
@@ -125,15 +129,17 @@ export class DirtyTrackingManager<T> {
    */
   getRowDirtyState(rowId: string, row: T): { isNew: boolean; isCommittedDirty: boolean; hasBaseline: boolean } {
     const isNew = this.newRowIds.has(rowId);
-    const isCommittedDirty = !isNew && this.committedDirtyRowIds.has(rowId) && isRowDirty(this.baselines, rowId, row);
+    const isCommittedDirty =
+      !isNew && this.committedDirtyRowIds.has(rowId) && isRowDirty(this.#comparisonBaselines(rowId), rowId, row);
     return { isNew, isCommittedDirty, hasBaseline: this.baselines.has(rowId) };
   }
 
   // --- Mark operations ---
 
   /** Re-snapshot baseline from current data and remove from all sets. */
-  markPristine(rowId: string, row: T): void {
-    markPristine(this.baselines, rowId, row);
+  markPristine(rowId: string, sourceRow: T, displayRow: T = sourceRow): void {
+    markPristine(this.baselines, rowId, sourceRow);
+    markPristine(this.#displayBaselines, rowId, displayRow);
     this.newRowIds.delete(rowId);
     this.changedRowIds.delete(rowId);
     this.committedDirtyRowIds.delete(rowId);
@@ -150,6 +156,8 @@ export class DirtyTrackingManager<T> {
   rebaselineCell(rowId: string, field: string, value: unknown): void {
     const baseline = this.baselines.get(rowId);
     if (baseline) writeCellField(baseline, field, value);
+    const displayBaseline = this.#displayBaselines.get(rowId);
+    if (displayBaseline) writeCellField(displayBaseline, field, value);
   }
 
   /** Mark a row as newly inserted (no baseline). */
@@ -165,10 +173,12 @@ export class DirtyTrackingManager<T> {
   }
 
   /** Re-snapshot all baselines and clear all tracking sets. */
-  markAllPristine(resolveRow: RowResolver<T>): void {
+  markAllPristine(resolveRow: RowResolver<T>, resolveSourceRow: RowResolver<T> = resolveRow): void {
     for (const [rowId] of this.baselines) {
-      const row = resolveRow(rowId);
-      if (row) markPristine(this.baselines, rowId, row);
+      const sourceRow = resolveSourceRow(rowId);
+      const displayRow = resolveRow(rowId);
+      if (sourceRow) markPristine(this.baselines, rowId, sourceRow);
+      if (displayRow) markPristine(this.#displayBaselines, rowId, displayRow);
     }
     this.newRowIds.clear();
     this.changedRowIds.clear();
@@ -194,7 +204,7 @@ export class DirtyTrackingManager<T> {
     const result: DirtyRowEntry<T>[] = [];
     for (const [rowId, baseline] of this.baselines) {
       const row = resolveRow(rowId);
-      if (row && isRowDirty(this.baselines, rowId, row)) {
+      if (row && isRowDirty(this.#comparisonBaselines(rowId), rowId, row)) {
         result.push({ id: rowId, original: structuredClone(baseline), current: row });
       }
     }
@@ -212,7 +222,7 @@ export class DirtyTrackingManager<T> {
     const ids: string[] = [];
     for (const [rowId] of this.baselines) {
       const row = resolveRow(rowId);
-      if (row && isRowDirty(this.baselines, rowId, row)) ids.push(rowId);
+      if (row && isRowDirty(this.#comparisonBaselines(rowId), rowId, row)) ids.push(rowId);
     }
     for (const newId of this.newRowIds) ids.push(newId);
     return ids;
@@ -224,20 +234,24 @@ export class DirtyTrackingManager<T> {
    * Revert a row to its baseline values (mutates row in-place).
    * Returns `true` when baseline existed and row was reverted.
    */
-  revertRow(rowId: string, row: T): boolean {
-    const reverted = revertToBaseline(this.baselines, rowId, row);
-    if (reverted) {
+  revertRow(rowId: string, row: T, sourceRow: T = row): boolean {
+    const baselines = row === sourceRow ? this.baselines : this.#comparisonBaselines(rowId);
+    const reverted = revertToBaseline(baselines, rowId, row);
+    const sourceReverted = this.#revertSourceRow(rowId, sourceRow, row);
+    if (reverted || sourceReverted) {
       this.changedRowIds.delete(rowId);
       this.committedDirtyRowIds.delete(rowId);
     }
-    return reverted;
+    return reverted || sourceReverted;
   }
 
-  /** Revert all rows to baseline values. Requires a row resolver. */
-  revertAll(resolveRow: RowResolver<T>): void {
+  /** Revert all display and source rows to their baselines. */
+  revertAll(resolveRow: RowResolver<T>, resolveSourceRow: RowResolver<T> = resolveRow): void {
     for (const [rowId] of this.baselines) {
       const row = resolveRow(rowId);
-      if (row) revertToBaseline(this.baselines, rowId, row);
+      const sourceRow = resolveSourceRow(rowId);
+      if (row) revertToBaseline(row === sourceRow ? this.baselines : this.#comparisonBaselines(rowId), rowId, row);
+      this.#revertSourceRow(rowId, sourceRow, row);
     }
     this.changedRowIds.clear();
     this.committedDirtyRowIds.clear();
@@ -263,6 +277,17 @@ export class DirtyTrackingManager<T> {
   /** Check if a row has been marked as changed. */
   isRowChanged(rowId: string): boolean {
     return this.changedRowIds.has(rowId);
+  }
+
+  #comparisonBaselines(rowId: string): Map<string, T> {
+    return this.#displayBaselines.has(rowId) ? this.#displayBaselines : this.baselines;
+  }
+
+  #revertSourceRow(rowId: string, sourceRow: T | undefined, displayRow: T | undefined): boolean {
+    if (!sourceRow || sourceRow === displayRow || !isRowDirty(this.baselines, rowId, sourceRow)) return false;
+    revertToBaseline(this.baselines, rowId, sourceRow);
+    invalidateAccessorCache(sourceRow as object);
+    return true;
   }
 }
 

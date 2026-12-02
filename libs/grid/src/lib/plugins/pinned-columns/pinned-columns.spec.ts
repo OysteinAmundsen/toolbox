@@ -556,38 +556,40 @@ describe('PinnedColumnsPlugin.handleQuery (CAN_MOVE_COLUMN)', async () => {
 describe('PinnedColumnsPlugin.handleQuery (getContextMenuItems)', async () => {
   const { PinnedColumnsPlugin } = await import('./pinned-columns-plugin');
 
-  it('returns pin-left and pin-right items for unpinned column', () => {
+  /** The single `Pin Column` slot's flyout children, as `id → disabled`. */
+  function pinFlyout(column: Record<string, unknown>) {
     const plugin = new PinnedColumnsPlugin();
     const result = plugin.handleQuery({
       type: 'getContextMenuItems',
-      context: { isHeader: true, column: { field: 'name' }, field: 'name' },
-    }) as unknown[];
+      context: { isHeader: true, column, field: column.field },
+    }) as Array<{ id: string; label: string; subMenu: Array<{ id: string; label: string; disabled?: boolean }> }>;
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ id: 'pinned/pin', label: 'Pin Column' });
+    return Object.fromEntries(result[0].subMenu.map((i) => [i.id, i.disabled ?? false]));
+  }
 
-    expect(result).toHaveLength(2);
-    expect(result[0]).toMatchObject({ id: 'pinned/pin-left', label: 'Pin Left' });
-    expect(result[1]).toMatchObject({ id: 'pinned/pin-right', label: 'Pin Right' });
+  it('contributes one Pin Column slot with Left / Right / Unpin for an unpinned column', () => {
+    expect(pinFlyout({ field: 'name' })).toEqual({
+      'pinned/pin-left': false,
+      'pinned/pin-right': false,
+      'pinned/unpin': true,
+    });
   });
 
-  it('returns unpin item for column with pinned: left', () => {
-    const plugin = new PinnedColumnsPlugin();
-    const result = plugin.handleQuery({
-      type: 'getContextMenuItems',
-      context: { isHeader: true, column: { field: 'id', pinned: 'left' }, field: 'id' },
-    }) as unknown[];
-
-    expect(result).toHaveLength(1);
-    expect(result[0]).toMatchObject({ id: 'pinned/unpin', label: 'Unpin Column' });
+  it('disables the current side for a column with pinned: left', () => {
+    expect(pinFlyout({ field: 'id', pinned: 'left' })).toEqual({
+      'pinned/pin-left': true,
+      'pinned/pin-right': false,
+      'pinned/unpin': false,
+    });
   });
 
-  it('returns unpin item for column with pinned: right', () => {
-    const plugin = new PinnedColumnsPlugin();
-    const result = plugin.handleQuery({
-      type: 'getContextMenuItems',
-      context: { isHeader: true, column: { field: 'actions', pinned: 'right' }, field: 'actions' },
-    }) as unknown[];
-
-    expect(result).toHaveLength(1);
-    expect(result[0]).toMatchObject({ id: 'pinned/unpin', label: 'Unpin Column' });
+  it('resolves logical pinned: end to the physical side it disables', () => {
+    expect(pinFlyout({ field: 'actions', pinned: 'end' })).toEqual({
+      'pinned/pin-left': false,
+      'pinned/pin-right': true,
+      'pinned/unpin': false,
+    });
   });
 
   it('returns undefined for non-header context', () => {

@@ -25,8 +25,15 @@ interface GroupNode {
   value: any;
   depth: number;
   rows: any[];
+  /** Rows whose group path ends at this node (rendered ahead of its child groups). */
+  ownRows: any[];
   children: Map<string, GroupNode>;
   parent?: GroupNode;
+}
+
+/** `true` when a `groupOn` result places the row in no group (`null`, `false`, `[]`). */
+function isUngroupedPath(path: unknown): boolean {
+  return path == null || path === false || (Array.isArray(path) && path.length === 0);
 }
 
 interface BuildGroupingArgs {
@@ -65,15 +72,16 @@ export function buildGroupedRowModel({
     return [];
   }
 
-  const root: GroupNode = { key: '__root__', value: null, depth: -1, rows: [], children: new Map() };
+  const root: GroupNode = { key: '__root__', value: null, depth: -1, rows: [], ownRows: [], children: new Map() };
 
   // Build tree structure — push each row into every ancestor along the path
   // so that each group's `rows` array contains ALL data rows in its subtree.
   // This is required for correct counts and aggregations on multi-level groups.
+  // The node where the path ends also records the row in `ownRows`; ungrouped
+  // rows end at the root and render without a group header.
   rows.forEach((r) => {
-    let path: any = groupOn(r, context);
-    if (path == null || path === false) path = ['__ungrouped__'];
-    else if (!Array.isArray(path)) path = [path];
+    const raw: any = groupOn(r, context);
+    const path: any[] = isUngroupedPath(raw) ? [] : Array.isArray(raw) ? raw : [raw];
 
     let parent = root;
     path.forEach((rawVal: any, depthIdx: number) => {
@@ -81,19 +89,17 @@ export function buildGroupedRowModel({
       const composite = parent.key === '__root__' ? keyPrefix + seg : parent.key + '||' + seg;
       let node = parent.children.get(seg);
       if (!node) {
-        node = { key: composite, value: rawVal, depth: depthIdx, rows: [], children: new Map(), parent };
+        node = { key: composite, value: rawVal, depth: depthIdx, rows: [], ownRows: [], children: new Map(), parent };
         parent.children.set(seg, node);
       }
       node.rows.push(r);
       parent = node;
     });
+    parent.ownRows.push(r);
   });
 
   // All ungrouped? treat as no grouping
-  if (root.children.size === 1 && root.children.has('__ungrouped__')) {
-    const only = root.children.get('__ungrouped__')!;
-    if (only.rows.length === rows.length) return [];
-  }
+  if (root.children.size === 0) return [];
 
   // Pre-build row→index map for O(1) lookups (avoids O(n²) from rows.indexOf)
   const rowIndexMap = new Map<any, number>();
@@ -126,12 +132,14 @@ export function buildGroupedRowModel({
 
   // Flatten tree to array
   const flat: RenderRow[] = [];
+  // A node's own rows come BEFORE its child groups: consumers (`#nest`) attach a
+  // data row to the most recently opened group, so rows emitted after a child
+  // group would land inside it.
+  const emitChildren = (node: GroupNode) => {
+    for (const r of node.ownRows) flat.push({ kind: 'data', row: r, rowIndex: rowIndexMap.get(r) ?? -1 });
+    if (node.children.size) for (const c of sortedChildren(node)) visit(c);
+  };
   const visit = (node: GroupNode) => {
-    if (node === root) {
-      for (const c of sortedChildren(node)) visit(c);
-      return;
-    }
-
     const isExpanded = effectiveExpanded.has(node.key);
     flat.push({
       kind: 'group',
@@ -141,16 +149,9 @@ export function buildGroupedRowModel({
       rows: node.rows,
       expanded: isExpanded,
     });
-
-    if (isExpanded) {
-      if (node.children.size) {
-        for (const c of sortedChildren(node)) visit(c);
-      } else {
-        node.rows.forEach((r) => flat.push({ kind: 'data', row: r, rowIndex: rowIndexMap.get(r) ?? -1 }));
-      }
-    }
+    if (isExpanded) emitChildren(node);
   };
-  visit(root);
+  emitChildren(root);
 
   return flat;
 }
@@ -177,7 +178,7 @@ export function resolveGroupFields(
   let path: any = null;
   for (const row of rows) {
     path = groupOn(row, context);
-    if (path != null && path !== false) {
+    if (!isUngroupedPath(path)) {
       sampleRow = row;
       break;
     }
@@ -521,8 +522,10 @@ export function vetoRowMove(
   if (move.op !== 'move') return undefined;
   const own = levelOf(rows[move.fromIndex]);
   if (move.step !== undefined && own !== undefined) return vetoStep(rows, move.fromIndex, move.step, own, levelOf);
+  // `<=`: a header at the row's own level is a sub-group of the row's parent (its own rows render
+  // ahead of its sub-groups, #783), so crossing it would re-bucket the row too.
   for (let i = Math.min(move.fromIndex, move.toIndex); i <= Math.max(move.fromIndex, move.toIndex); i++) {
-    if (isGroupHeader(rows[i]) && (levelOf(rows[i]) ?? 0) < (own ?? Infinity)) return false;
+    if (isGroupHeader(rows[i]) && (levelOf(rows[i]) ?? 0) <= (own ?? Infinity)) return false;
   }
   return undefined;
 }
@@ -560,7 +563,7 @@ function vetoStep(
     if (!isGroupHeader(rows[i])) {
       if (crossed < Infinity) return false;
       if (level <= own && typeof step === 'number') return undefined;
-    } else if (level < own) {
+    } else if (level <= own) {
       if (dir > 0 || level >= crossed) return false;
       crossed = level;
     }

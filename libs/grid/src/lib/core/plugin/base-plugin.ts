@@ -75,13 +75,6 @@ export interface GridElement extends GridElementRef {
   getPluginByName<K extends string>(
     name: K,
   ): (K extends keyof PluginNameMap ? PluginNameMap[K] : BaseGridPlugin) | undefined;
-  /**
-   * Get a plugin's state by plugin name.
-   * This is a loose-coupling method for plugins to access other plugins' state
-   * without importing the plugin class directly.
-   * @internal Plugin API
-   */
-  getPluginState?(name: string): unknown;
 
   // Focus Management
   /** Register an external DOM element as a logical focus container. @internal Plugin API */

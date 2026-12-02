@@ -423,6 +423,13 @@ features: {
 },
 ```
 
+Paths may differ in length. A row whose path stops early is listed directly under its last group, ahead of that group's sub-groups. A row whose path is `null`, `false` or `[]` belongs to no group: it renders without a header, ahead of the top-level groups.
+
+```ts
+// Rows without a department sit directly under their region
+groupOn: (row) => (row.department ? [row.region, row.department] : [row.region]),
+```
+
 ## Grouping Tree Children
 
 Row Grouping combines with the [Tree plugin](/grid/plugins/tree/). Grouping then applies to every list of sibling rows: the root rows and the children of each expanded tree node. `groupOn` receives a second argument describing the list being grouped:

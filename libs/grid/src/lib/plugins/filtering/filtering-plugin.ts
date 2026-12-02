@@ -540,32 +540,38 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       if (!this.isFilteringEnabled()) return undefined;
       if (!this.isColumnFilterable(column)) return undefined;
 
-      const items: HeaderContextMenuItem[] = [];
       const fieldFiltered = this.isFieldFiltered(column.field);
-      const hasAnyFilter = this.filters.size > 0;
+      const clearColumn: HeaderContextMenuItem = {
+        id: 'filtering/clear-column-filter',
+        label: this.t('filter.clear', 'Clear Filter'),
+        icon: '✕',
+        order: 20,
+        action: () => this.clearFieldFilter(column.field),
+      };
+      const clearAll: HeaderContextMenuItem = {
+        id: 'filtering/clear-all-filters',
+        label: this.t('filter.clearAll', 'Clear All Filters'),
+        icon: '✕',
+        order: 20,
+        action: () => this.clearAllFilters(),
+      };
 
-      if (fieldFiltered) {
-        items.push({
-          id: 'filtering/clear-column-filter',
-          label: `Clear Filter`,
-          icon: '✕',
-          order: 20,
-          action: () => this.clearFieldFilter(column.field),
-        });
+      // One slot (#922): a lone applicable action renders inline, both share a flyout.
+      // When this column holds the only filter, "clear all" would do the same thing.
+      if (fieldFiltered && this.filters.size > 1) {
+        return [
+          {
+            id: 'filtering/clear-filters',
+            label: this.t('filter.clearFilters', 'Clear Filters'),
+            icon: '✕',
+            order: 20,
+            action: () => undefined,
+            subMenu: [clearColumn, clearAll],
+          },
+        ] satisfies HeaderContextMenuItem[];
       }
-
-      if (hasAnyFilter) {
-        items.push({
-          id: 'filtering/clear-all-filters',
-          label: this.t('filter.clearAll', 'Clear All Filters'),
-          icon: '✕',
-          order: 21,
-          disabled: !hasAnyFilter,
-          action: () => this.clearAllFilters(),
-        });
-      }
-
-      return items.length > 0 ? items : undefined;
+      if (fieldFiltered) return [clearColumn];
+      return this.filters.size > 0 ? [clearAll] : undefined;
     }
 
     if (query.type === 'filter:get-predicate') {
@@ -605,7 +611,9 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     // Actual filtering happens in applyFiltersAsync and rows are set directly on grid
     if (this.config.filterHandler) {
       // Return cached result if available (set by async handler)
-      if (this.cachedResult) return this.cachedResult;
+      if (this.cachedResult) {
+        return this.cachedResult === this.sourceRows ? (rows as unknown[]) : this.cachedResult;
+      }
       // Otherwise return rows as-is (filtering happens async)
       return rows as unknown[];
     }

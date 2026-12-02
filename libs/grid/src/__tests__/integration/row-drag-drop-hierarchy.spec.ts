@@ -1246,4 +1246,37 @@ describe('RowDragDrop + GroupingRows (#663)', () => {
     expect(moves[0].rows).toEqual([rows[2], rows[0], rows[1]]);
     expect(grid.sourceRows).toEqual([rows[2], rows[0], rows[1]]);
   });
+
+  // #783: ungrouped rows render at the same hierarchy level as the top-level group headers
+  it('refuses to move an ungrouped row into a group, by drop, keyboard or move menu', async () => {
+    const rdd = new RowDragDropPlugin({ animation: false });
+    const grid = createGrid();
+    grid.gridConfig = {
+      columns: [{ field: 'name' }, { field: 'g' }],
+      plugins: [new GroupingRowsPlugin({ groupOn: (r: { g: string | null }) => r.g, defaultExpanded: true }), rdd],
+    };
+    const rows = [
+      { name: 'a', g: 'G1' },
+      { name: 'loose', g: null },
+      { name: 'b', g: 'G1' },
+    ];
+    grid.rows = rows;
+    await waitUpgrade(grid);
+    const moves: RowMoveDetail[] = [];
+    grid.addEventListener('row-move', (e) => moves.push((e as CustomEvent<RowMoveDetail>).detail));
+
+    // loose [G1] a b
+    expect(rdd.canMoveRow(0, 3)).toBe(false);
+    grid._focusRow = 0;
+    rdd.onKeyDown(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true }));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await waitUpgrade(grid);
+
+    expect(moves).toEqual([]);
+    expect(grid.sourceRows).toEqual(rows);
+
+    // The move menu passes a `step`, checked by `vetoStep`; "Move to bottom" targets a row inside G1
+    openMenu(grid, 0);
+    expect(menuItem('Move to bottom')!.disabled).toBe(true);
+  });
 });

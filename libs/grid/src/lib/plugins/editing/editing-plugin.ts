@@ -294,7 +294,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
   /** Snapshots of row data before editing started */
   #rowEditSnapshots = new Map<number, T>();
-  #sourceRowEditSnapshots = new Map<number, Map<string, unknown>>();
+  #sourceRowEditSnapshot?: { row: T; fields: Map<string, unknown> };
 
   /** Cells currently in edit mode: "rowIndex:field" (field, not rendered index — #640) */
   #editingCells = new Set<string>();
@@ -812,7 +812,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     this.#activeEditRowRef = undefined;
     this.#activeEditField = null;
     this.#rowEditSnapshots.clear();
-    this.#sourceRowEditSnapshots.clear();
+    this.#sourceRowEditSnapshot = undefined;
     this.#dirty.clear();
     this.#editingCells.clear();
     this.#editorValueCallbacks.clear();
@@ -893,15 +893,16 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       updateSource(sourceRow);
       invalidateAccessorCache(sourceRow as object);
       if (sourceBefore) {
-        let snapshot = this.#sourceRowEditSnapshots.get(this.#activeEditRow);
+        let snapshot = this.#sourceRowEditSnapshot;
+        if (snapshot?.row !== sourceRow) snapshot = undefined;
         for (let i = 0; i < sourceFields.length; i++) {
           const field = sourceFields[i];
           if (!Object.is(sourceBefore[i], readCellField(sourceRow, field))) {
-            snapshot ??= new Map();
-            if (!snapshot.has(field)) snapshot.set(field, sourceBefore[i]);
+            snapshot ??= { row: sourceRow, fields: new Map() };
+            if (!snapshot.fields.has(field)) snapshot.fields.set(field, sourceBefore[i]);
           }
         }
-        if (snapshot) this.#sourceRowEditSnapshots.set(this.#activeEditRow, snapshot);
+        if (snapshot) this.#sourceRowEditSnapshot = snapshot;
       }
     }
     grid.__rowDataRevision = (grid.__rowDataRevision ?? 0) + 1;
@@ -971,8 +972,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     // validation/abortion, dirty tracking, history via cell-edit-committed,
     // cascade). #commitCellValue leaves the value unchanged when a handler
     // vetoes, so compare to detect abortion.
-    this.#commitCellValue(ctx.rowIndex, column, ctx.newValue, rowData, ctx.source, { value: ctx.oldValue });
-    return readCellField(rowData, ctx.field) === ctx.newValue;
+    return this.#commitCellValue(ctx.rowIndex, column, ctx.newValue, rowData, ctx.source, { value: ctx.oldValue });
   }
 
   // #endregion
@@ -1845,14 +1845,15 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   /** Re-snapshot baseline from current data (call after a successful save). */
   markAsPristine(rowId: string): void {
     if (!this.config.dirtyTracking) return;
+    const internalGrid = this.#internalGrid;
     const row = this.grid.getRow(rowId) as T | undefined;
     if (!row) return;
-    this.#dirty.markPristine(rowId, row);
-    // After mark-pristine, original === current — emit row as the canonical value.
+    const sourceRow = internalGrid._getSourceRowEntry(rowId)?.row as T | undefined;
+    this.#dirty.markPristine(rowId, sourceRow ?? row, row);
     this.emit<DirtyChangeDetail<T>>('dirty-change', {
       rowId,
       row,
-      original: row,
+      original: this.#dirty.getOriginalRow(rowId),
       type: 'pristine',
     });
   }
@@ -1886,7 +1887,10 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   markAllPristine(): void {
     if (!this.config.dirtyTracking) return;
     const internalGrid = this.#internalGrid;
-    this.#dirty.markAllPristine((rowId) => internalGrid._getRowEntry(rowId)?.row as T | undefined);
+    this.#dirty.markAllPristine(
+      (rowId) => internalGrid._getRowEntry(rowId)?.row as T | undefined,
+      (rowId) => internalGrid._getSourceRowEntry(rowId)?.row as T | undefined,
+    );
   }
 
   /** Get a deep clone of the original (baseline) row data. Returns `undefined` for new rows. */
@@ -1926,16 +1930,12 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   revertRow(rowId: string): void {
     if (!this.config.dirtyTracking) return;
     const internalGrid = this.#internalGrid;
-    const row = internalGrid._getRowEntry(rowId)?.row as T | undefined;
+    const displayRow = internalGrid._getRowEntry(rowId)?.row as T | undefined;
+    const sourceRow = internalGrid._getSourceRowEntry(rowId)?.row as T | undefined;
+    const row = displayRow ?? sourceRow;
     if (!row) return;
     this.#internalGrid.__sortEpoch = undefined;
-    const sourceRow = internalGrid._getSourceRowEntry(rowId)?.row;
-    const baseline = this.#dirty.getOriginalRow(rowId);
-    if (this.#dirty.revertRow(rowId, row)) {
-      if (sourceRow && sourceRow !== row && baseline) {
-        Object.assign(sourceRow as object, baseline as object);
-        invalidateAccessorCache(sourceRow as object);
-      }
+    if (this.#dirty.revertRow(rowId, row, sourceRow)) {
       this.#emitDirtyChange(rowId, row, 'reverted');
       this.emitPluginEvent('cell-edit-reverted', { rowId });
       this.requestRender();
@@ -1949,19 +1949,10 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (!this.config.dirtyTracking) return;
     const internalGrid = this.#internalGrid;
     internalGrid.__sortEpoch = undefined;
-    const dirtySourceRows = this.#dirty
-      .getDirtyRowIds((rowId) => internalGrid._getRowEntry(rowId)?.row as T | undefined)
-      .map((rowId) => ({
-        row: internalGrid._getSourceRowEntry(rowId)?.row,
-        baseline: this.#dirty.getOriginalRow(rowId),
-      }));
-    this.#dirty.revertAll((rowId) => internalGrid._getRowEntry(rowId)?.row as T | undefined);
-    for (const { row, baseline } of dirtySourceRows) {
-      if (row && baseline) {
-        Object.assign(row as object, baseline as object);
-        invalidateAccessorCache(row as object);
-      }
-    }
+    this.#dirty.revertAll(
+      (rowId) => internalGrid._getRowEntry(rowId)?.row as T | undefined,
+      (rowId) => internalGrid._getSourceRowEntry(rowId)?.row as T | undefined,
+    );
     this.emitPluginEvent('cell-edit-reverted', {});
     this.requestRender();
   }
@@ -2238,16 +2229,18 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       const value = readCellField(snapshot, field);
       if (!Object.is(readCellField(current, field), value)) changes[field] = value;
     }
-    const sourceSnapshot = this.#sourceRowEditSnapshots.get(this.#activeEditRow);
+    const sourceSnapshot = this.#sourceRowEditSnapshot;
     this.#applyEditUpdate(
       current,
-      rowId,
+      undefined,
       (row) => Object.assign(row as object, changes),
-      sourceSnapshot ? [...sourceSnapshot.keys()] : [],
-      (row) => {
-        sourceSnapshot?.forEach((value, field) => writeCellField(row, field, value));
-      },
     );
+    if (sourceSnapshot) {
+      sourceSnapshot.fields.forEach((value, field) =>
+        writeCellField(sourceSnapshot.row, field, value),
+      );
+      invalidateAccessorCache(sourceSnapshot.row as object);
+    }
     if (rowId) {
       this.#dirty.changedRowIds.delete(rowId);
       this.#dirty.committedDirtyRowIds.delete(rowId);
@@ -2333,12 +2326,6 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       this.#rowEditSnapshots.delete(oldIndex);
       this.#rowEditSnapshots.set(newIndex, snapshot);
     }
-    const sourceSnapshot = this.#sourceRowEditSnapshots.get(oldIndex);
-    if (sourceSnapshot !== undefined) {
-      this.#sourceRowEditSnapshots.delete(oldIndex);
-      this.#sourceRowEditSnapshots.set(newIndex, sourceSnapshot);
-    }
-
     // Migrate #editorValueCallbacks keys ("rowIndex:field")
     const updates: [string, (newValue: unknown) => void][] = [];
     for (const [key, cb] of this.#editorValueCallbacks) {
@@ -2591,7 +2578,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
       // Store stable row ID for resilience against _rows replacement during editing
       this.#activeEditRowId = this.#safeGetRowId(rowData);
-      this.#sourceRowEditSnapshots.delete(rowIndex);
+      this.#sourceRowEditSnapshot = undefined;
 
       this.#syncGridEditState();
 
@@ -2781,7 +2768,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    */
   #clearRowEditState(rowIndex: number): void {
     this.#rowEditSnapshots.delete(rowIndex);
-    this.#sourceRowEditSnapshots.delete(rowIndex);
+    this.#sourceRowEditSnapshot = undefined;
     this.#activeEditRow = -1;
     this.#activeEditRowId = undefined;
     this.#activeEditRowRef = undefined;
@@ -2850,16 +2837,20 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     rowData: T,
     source: UpdateSource = 'user',
     oldValueOverride?: { value: unknown },
-  ): void {
+  ): boolean {
     const field = column.field;
-    if (!isSafePropertyKey(field)) return;
+    if (!isSafePropertyKey(field)) return false;
     const oldValue = oldValueOverride ? oldValueOverride.value : readCellField(rowData, field);
-    if (oldValue === newValue) return;
+    if (oldValue === newValue) return false;
 
     const internalGrid = this.#internalGrid;
 
     // Get row ID for change tracking (may not exist if getRowId not configured)
     const rowId = this.#safeGetRowId(rowData);
+    const displayOldValue = readCellField(rowData, field);
+    const sourceOldValue = rowId
+      ? readCellField(internalGrid._getSourceRowEntry(rowId)?.row ?? rowData, field)
+      : oldValue;
 
     const firstTime = rowId ? !this.#dirty.changedRowIds.has(rowId) : true;
 
@@ -2898,7 +2889,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     // emit normally, and the set is keyed per (row, field) so distinct fields
     // can never form an unbounded chain.
     const commitKey = `${rowId ?? rowIndex}\u0000${field}`;
-    if (this.#committingCells.has(commitKey)) return;
+    if (this.#committingCells.has(commitKey)) return false;
 
     let cancelled = false;
     this.#committingCells.add(commitKey);
@@ -2922,7 +2913,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     }
 
     // If consumer called preventDefault(), abort the commit
-    if (cancelled) return;
+    if (cancelled) return false;
 
     // Clear any previous invalid state for this cell ONLY if setInvalid wasn't called
     // (if setInvalid was called, the handler wants it to remain invalid)
@@ -2953,6 +2944,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       rowId,
       field,
       oldValue,
+      oldValues: [sourceOldValue, displayOldValue],
       newValue,
     });
 
@@ -2961,6 +2953,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (rowEl) {
       rowEl.classList.add('changed');
     }
+    return true;
   }
 
   /**

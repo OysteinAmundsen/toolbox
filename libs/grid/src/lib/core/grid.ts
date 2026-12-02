@@ -2220,13 +2220,14 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     // Apply initialSort on first data load (no active sort and config specifies one)
     const initialSort = this.#effectiveConfig.initialSort;
     const attempted = this.#initialSortAttempted;
+    const dataRevision = this.__rowDataRevision ?? 0;
     if (
       !this._sortState &&
       !this.#initialSortCleared &&
       initialSort &&
       (!attempted ||
         attempted[0] !== this.#rows ||
-        attempted[1] !== (this.__rowDataRevision ?? 0) ||
+        attempted[1] !== dataRevision ||
         attempted[2] !== this.#effectiveConfig ||
         attempted[3] !== initialSort.field ||
         attempted[4] !== initialSort.direction)
@@ -2234,7 +2235,7 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
       const { field, direction } = initialSort;
       const col = (this._columns as ColumnConfig<T>[]).find((c) => c.field === field);
       if (col) {
-        this.#initialSortAttempted = [this.#rows, this.__rowDataRevision ?? 0, this.#effectiveConfig, field, direction];
+        this.#initialSortAttempted = [this.#rows, dataRevision, this.#effectiveConfig, field, direction];
         this._sortState = { field, direction: direction === 'desc' ? -1 : 1 };
       }
     }
@@ -2245,7 +2246,6 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     // Re-apply core sort before plugins so sorted order is maintained on data refresh.
     // This runs BEFORE processRows so grouping/filtering work on sorted data.
     const sortState = this._sortState;
-    const dataRevision = this.__rowDataRevision ?? 0;
     const sortedRows = reapplyCoreSort(this, originalRows);
     if (this._sortState !== sortState || this.#rows !== baseRows || (this.__rowDataRevision ?? 0) !== dataRevision) {
       return;

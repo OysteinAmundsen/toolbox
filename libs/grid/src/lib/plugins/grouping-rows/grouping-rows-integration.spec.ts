@@ -124,4 +124,28 @@ describe('grouping-rows plugin integration', () => {
       expect(grid.querySelector('.rows-body')?.getAttribute('role')).toBe('grid');
     });
   });
+
+  describe('rows whose group path ends early (#783)', () => {
+    it('renders shorter-path rows under their group and ungrouped rows without a header', async () => {
+      const grid = document.createElement('tbw-grid') as GridElement;
+      document.body.appendChild(grid);
+
+      const plugin = new GroupingRowsPlugin({
+        groupOn: (r: any) => (r.region == null ? null : r.dept ? [r.region, r.dept] : [r.region]),
+        defaultExpanded: ['EU', 'EU||Eng'],
+      });
+      grid.gridConfig = { columns: [{ field: 'name', header: 'Name' }], plugins: [plugin] };
+      grid.rows = [
+        { id: 1, name: 'eu-eng', region: 'EU', dept: 'Eng' },
+        { id: 2, name: 'eu-no-dept', region: 'EU', dept: null },
+        { id: 3, name: 'us-eng', region: 'US', dept: 'Eng' },
+        { id: 4, name: 'loose', region: null, dept: null },
+      ];
+      await waitUpgrade(grid);
+
+      const rendered = plugin.getFlattenedRows().map((r) => (r.kind === 'group' ? `G:${r.key}` : `D:${r.row.name}`));
+      expect(rendered).toEqual(['D:loose', 'G:EU', 'D:eu-no-dept', 'G:EU||Eng', 'D:eu-eng', 'G:US']);
+      expect(grid.textContent).not.toContain('__ungrouped__');
+    });
+  });
 });

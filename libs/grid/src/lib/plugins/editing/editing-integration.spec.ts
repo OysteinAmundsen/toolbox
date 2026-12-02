@@ -16,6 +16,7 @@ import type { DataGridElement } from '../../core/grid';
 import { ShellPlugin } from '../shell/shell-plugin';
 import { UndoRedoPlugin } from '../undo-redo/undo-redo-plugin';
 import { VisibilityPlugin } from '../visibility/visibility-plugin';
+import { FilteringPlugin } from '../filtering/filtering-plugin';
 import { EditingPlugin } from './editing-plugin';
 
 describe('EditingPlugin', () => {
@@ -2933,6 +2934,53 @@ describe('EditingPlugin', () => {
       expect(grid.rows[0].name).toBe('Alice');
     });
 
+    it('markAsPristine keeps source and transformed display baselines separate', async () => {
+      const editingPlugin = new EditingPlugin({ dirtyTracking: true });
+      const source = [{ id: 1, name: 'Alice', age: 30 }];
+      grid.gridConfig = {
+        columns: [{ field: 'name', editable: true }, { field: 'age', editable: true }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+        sortHandler: (rows: any[]) => rows.map((row) => ({ ...row, age: 40 })),
+      };
+      grid.rows = source;
+      await waitUpgrade(grid);
+      grid.sort('name', 'asc');
+      await waitUpgrade(grid);
+
+      grid.updateRow('1', { name: 'Bob' });
+      editingPlugin.markAsPristine('1');
+      grid.updateRow('1', { name: 'Carol' });
+      editingPlugin.revertRow('1');
+
+      expect(source[0]).toEqual({ id: 1, name: 'Bob', age: 30 });
+      expect(grid.rows[0]).toEqual({ id: 1, name: 'Bob', age: 40 });
+    });
+
+    it('revertAll restores dirty source rows even when filtering hides them', async () => {
+      const editingPlugin = new EditingPlugin({ dirtyTracking: true });
+      const filteringPlugin = new FilteringPlugin();
+      const source = [
+        { id: 1, name: 'Alice', visible: true },
+        { id: 2, name: 'Bob', visible: false },
+      ];
+      grid.gridConfig = {
+        columns: [{ field: 'name', editable: true }, { field: 'visible' }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin, filteringPlugin],
+      };
+      grid.rows = source;
+      await waitUpgrade(grid);
+      filteringPlugin.setFilter('visible', { type: 'boolean', operator: 'equals', value: true });
+      await waitUpgrade(grid);
+      expect(grid.rows.map((row: { id: number }) => row.id)).toEqual([1]);
+
+      grid.updateRow('2', { name: 'Changed' });
+      editingPlugin.revertAll();
+
+      expect(source[1].name).toBe('Bob');
+    });
+
     it('revertAll restores both copied display rows and their source rows', async () => {
       const editingPlugin = new EditingPlugin({ dirtyTracking: true });
       const source = [
@@ -2982,6 +3030,62 @@ describe('EditingPlugin', () => {
 
       expect(source[0]).toEqual({ id: 1, name: 'Alice', age: 31 });
       expect(grid.rows[0]).toEqual({ id: 1, name: 'Alice', age: 30 });
+    });
+
+    it('does not restore a copied row snapshot onto a replacement source object', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click' });
+      const source = [{ id: 1, name: 'Alice' }];
+      grid.gridConfig = {
+        columns: [{ field: 'name', editable: true }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+        sortHandler: (rows: any[]) => rows.map((row) => ({ ...row })),
+      };
+      grid.rows = source;
+      await waitUpgrade(grid);
+      grid.sort('name', 'asc');
+      await waitUpgrade(grid);
+
+      editingPlugin.beginBulkEdit(0);
+      grid.updateRow('1', { name: 'Edited' });
+      const replacement = [{ id: 1, name: 'Fresh' }];
+      grid.rows = replacement;
+      await waitUpgrade(grid);
+      editingPlugin.cancelActiveRowEdit();
+
+      expect(source[0].name).toBe('Alice');
+      expect(replacement[0].name).toBe('Fresh');
+    });
+
+    it('undo restores the source value separately from a transformed display value', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'dblclick' });
+      const undoPlugin = new UndoRedoPlugin();
+      const source = [{ id: 1, value: 10 }];
+      grid.gridConfig = {
+        columns: [{ field: 'value', type: 'number', editable: true, sortable: true }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin, undoPlugin],
+        sortHandler: (rows: any[]) => rows.map((row) => ({ ...row, value: 20 })),
+      };
+      grid.rows = source;
+      await waitUpgrade(grid);
+      grid.sort('value', 'asc');
+      await waitUpgrade(grid);
+
+      editingPlugin.beginCellEdit(0, 'value');
+      await nextFrame();
+      const input = grid.querySelector('.cell.editing input') as HTMLInputElement;
+      input.value = '30';
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      input.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+      await nextFrame();
+
+      expect(source[0].value).toBe(30);
+      undoPlugin.undo();
+      await waitUpgrade(grid);
+
+      expect(source[0].value).toBe(10);
+      expect(grid.rows[0].value).toBe(20);
     });
 
     it('restores a copied row edit from the source baseline, not the display baseline', async () => {
@@ -3706,6 +3810,34 @@ describe('EditingPlugin', () => {
       await nextFrame();
 
       expect(grid._rows[0].name).toBe('Alice');
+    });
+
+    it('does not report a vetoed source-only update as a committed change', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click' });
+      const undoPlugin = new UndoRedoPlugin();
+      const source = [{ id: 1, value: 10 }];
+      grid.gridConfig = {
+        columns: [{ field: 'value', type: 'number', editable: true, sortable: true }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin, undoPlugin],
+        sortHandler: (rows: any[]) => rows.map((row) => ({ ...row, value: 20 })),
+      };
+      grid.rows = source;
+      await waitUpgrade(grid);
+      grid.sort('value', 'asc');
+      await waitUpgrade(grid);
+      const cellChange = vi.fn();
+      const dataChange = vi.fn();
+      grid.addEventListener('cell-change', cellChange);
+      grid.addEventListener('data-change', dataChange);
+      grid.addEventListener('cell-commit', (event: Event) => event.preventDefault());
+
+      grid.updateRow('1', { value: 20 });
+
+      expect(source[0].value).toBe(10);
+      expect(cellChange).not.toHaveBeenCalled();
+      expect(dataChange).not.toHaveBeenCalled();
+      expect(undoPlugin.canUndo()).toBe(false);
     });
 
     it('does not recurse when a cell-commit listener calls updateRow for the same cell', async () => {

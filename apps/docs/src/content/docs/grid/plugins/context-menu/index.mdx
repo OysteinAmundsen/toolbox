@@ -226,7 +226,7 @@ Label each section of the menu with what it acts on. Right-click a single row, t
   <PluginContributedItemsDemo />
 </ShowSource>
 
-Plugins like FilteringPlugin, VisibilityPlugin, and PinnedColumnsPlugin can contribute their own items to the context menu automatically.
+Plugins like FilteringPlugin, VisibilityPlugin, and PinnedColumnsPlugin can contribute their own items to the context menu automatically. Each plugin takes **one** slot; see [Plugin Contributions](#plugin-contributions).
 
 
 
@@ -235,10 +235,13 @@ Plugins like FilteringPlugin, VisibilityPlugin, and PinnedColumnsPlugin can cont
 | Option  | Type         | Default | Description           |
 | ------- | ------------ | ------- | --------------------- |
 | `items` | `ContextMenuItem[]` | Copy + Export CSV | Menu items to display |
+| `pluginItemLayout` | `'nested' \| 'flat'` | `'nested'` | How other plugins' items are laid out. See [Plugin Contributions](#plugin-contributions) |
 
 ## TypeScript Interfaces
 
 - [`ContextMenuItem`](/grid/plugins/context-menu/interfaces/contextmenuitem/) — Menu item definition (id, label, icon, action, submenus, etc.)
+- [`HeaderContextMenuItem`](/grid/plugins/context-menu/interfaces/headercontextmenuitem/) — Item a plugin contributes (see [Plugin Contributions](#plugin-contributions))
+- [`ContextMenuSubPanelContext`](/grid/plugins/context-menu/interfaces/contextmenusubpanelcontext/) — `close()` / `back()` handed to a `subPanel` renderer
 - [`ContextMenuParams`](/grid/plugins/context-menu/interfaces/contextmenuparams/) — Context passed to action callbacks (row, column, value, selection, etc.)
 - [`ContextMenuConfig`](/grid/plugins/context-menu/interfaces/contextmenuconfig/) — Plugin configuration options
 
@@ -321,6 +324,119 @@ features: {
 - `hidden` (static or a function) works on headers like any other item, and headers work inside
   `subMenu` as well.
 
+## Rich Flyouts (`subPanel`)
+
+`subMenu` opens a list. When an item needs a small form instead — a text input, a set of
+checkboxes — give it a `subPanel` renderer. The menu opens a flyout next to the item and hands you
+an empty container plus two controls:
+
+```ts
+features: {
+  contextMenu: {
+    items: [
+      {
+        id: 'rename',
+        name: 'Rename column',
+        subPanel: (container, ctx) => {
+          const input = document.createElement('input');
+          input.addEventListener('change', () => {
+            renameColumn(input.value);
+            ctx.close(); // close the whole menu
+          });
+          container.appendChild(input);
+          return () => input.remove(); // optional cleanup
+        },
+      },
+    ],
+  },
+},
+```
+
+- `ctx.close()` closes the whole menu; `ctx.back()` closes only the flyout and returns focus to the
+  item that opened it.
+- The cleanup you return runs once whenever the flyout closes, whether the pointer moved to another
+  item, the user pressed <kbd>Esc</kbd>, or the menu closed.
+- The flyout container (`.tbw-context-menu-subpanel`) has no background, border or padding of its
+  own, so your content controls its appearance.
+- Clicking or scrolling inside the flyout does not close the menu. While focus is inside it (for
+  example while typing), the flyout stays open even if the pointer leaves it. Hovering a different
+  item closes it.
+- `action` is not called for an item with a `subPanel` or `subMenu`. Clicking it opens the flyout.
+
+## Plugin Contributions
+
+Other plugins add their actions to this menu through the `getContextMenuItems` query, without
+importing this plugin. With the built-in plugins, a header menu looks like this:
+
+```
+Clear Filter                      ← Filtering (only when a filter is active)
+Hide Column                       ← Visibility
+Pin Column      ▸  Pin Left · Pin Right · Unpin Column
+Move Column     ▸  Move left · Move right · Move to start · Move to end
+```
+
+**Each plugin gets one top-level slot per menu.** A plugin with more than one action nests them in
+a flyout (`subMenu` for a list, `subPanel` for rich content), so the menu stays short however many
+plugins you install. Plugin items are ordered by their `order` band (sort 10s, filter 20s,
+visibility 30s, pinning 40s, column move 50s, selection 60s) and render as one block, separated
+from your own `items` by a single divider.
+
+### Flat layout
+
+Prefer every action directly in the menu, as before? Set `pluginItemLayout: 'flat'`:
+
+```ts
+features: {
+  contextMenu: { pluginItemLayout: 'flat' },
+},
+```
+
+```
+Clear Filter
+───────────────
+Hide Column
+───────────────
+Pin Left
+Pin Right
+Unpin Column
+───────────────
+Move left
+Move right
+Move to start
+Move to end
+```
+
+Every plugin's `subMenu` is expanded in place, and a divider separates each plugin group (each
+`order` band). Items that render rich content (`subPanel`) cannot be shown as a list, so they still
+open as a flyout. Your own `items` are never rearranged in either layout.
+
+### Contributing from a plugin
+
+Writing a plugin? Return at most one item from the query:
+
+```ts
+override handleQuery(query: PluginQuery): unknown {
+  if (query.type !== 'getContextMenuItems') return undefined;
+  const params = query.context as ContextMenuParams;
+  if (!params.isHeader) return undefined;
+  return [
+    {
+      id: 'my-plugin/export',
+      label: 'Export column',
+      order: 70,
+      action: () => undefined, // not called: the item opens its subMenu
+      subMenu: [
+        { id: 'my-plugin/export-csv', label: 'As CSV', action: () => exportCsv(params.field) },
+        { id: 'my-plugin/export-json', label: 'As JSON', action: () => exportJson(params.field) },
+      ],
+    },
+  ] satisfies HeaderContextMenuItem[];
+}
+```
+
+A plugin that returns more than one top-level item still has all of them rendered, but logs a
+development warning ([TBW026](/grid/errors/#tbw026)) naming the item ids.
+
 ## Events
 
 <ShowSource>
@@ -381,6 +497,9 @@ The menu uses these class names for advanced customization:
 | `.tbw-context-menu-separator` | Divider line |
 | `.tbw-context-menu-separator.tbw-context-menu-group-header` | Group header (labelled divider) |
 | `.tbw-context-menu-group-label` | Group header label text |
+| `.tbw-context-submenu` | List flyout opened from a `subMenu` item |
+| `.tbw-context-menu-subpanel` | Rich flyout container opened from a `subPanel` item |
+| `.tbw-context-menu-item[aria-expanded="true"]` | Item whose flyout is open |
 
 ## Accessibility
 
@@ -391,9 +510,17 @@ The popup follows the
   focus moved between them by the keyboard), dividers are `role="separator"`,
   group headers are `role="separator"` named by `aria-label` (the visible label),
   and disabled items carry `aria-disabled="true"` and are skipped.
-- <kbd>↑</kbd> / <kbd>↓</kbd> move between items (wrapping),
-  <kbd>Enter</kbd> / <kbd>Space</kbd> activates, and <kbd>Esc</kbd> closes.
-  Clicking outside or scrolling also closes it (see
+- An item that opens a flyout carries `aria-haspopup` (`"menu"` for a `subMenu`,
+  `"dialog"` for a `subPanel`) and `aria-expanded`. A list flyout is another
+  `role="menu"`; a `subPanel` flyout is `role="dialog"`, named by the item's label.
+- <kbd>↑</kbd> / <kbd>↓</kbd> move between the items of the menu that has focus (wrapping),
+  <kbd>Enter</kbd> / <kbd>Space</kbd> activates an item.
+  On an item with a flyout, <kbd>→</kbd>, <kbd>Enter</kbd> or <kbd>Space</kbd> opens
+  it and moves focus into it: the first item of a list, or the first control of a panel.
+  <kbd>←</kbd> closes a list flyout.
+- <kbd>Esc</kbd> closes the innermost flyout first and returns focus to the item that opened it,
+  then closes the menu. Inside a `subPanel` every other key belongs to the panel's content.
+  Clicking outside or scrolling the page also closes the menu (see
   [Accessibility guide](/grid/guides/accessibility/)).
 
 The plugin also respects the keyboard-open path: <kbd>Shift</kbd> +

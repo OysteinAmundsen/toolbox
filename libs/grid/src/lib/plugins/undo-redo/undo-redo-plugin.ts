@@ -8,7 +8,7 @@
 import { GridClasses } from '../../core/constants';
 import { NO_TRANSACTION, throwDiagnostic } from '../../core/internal/diagnostics';
 import { FOCUSABLE_EDITOR_SELECTOR } from '../../core/internal/rows';
-import { writeCellField } from '../../core/internal/value-accessor';
+import { invalidateAccessorCache, writeCellField } from '../../core/internal/value-accessor';
 import { BaseGridPlugin, type GridElement, type PluginDependency } from '../../core/plugin/base-plugin';
 import type { GridHost } from '../../core/types';
 import {
@@ -102,6 +102,7 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
 
   /** Accumulates edits during a transaction; `null` when no transaction is active. */
   #transactionBuffer: EditAction[] | null = null;
+  #displayValues = new WeakMap<EditAction, { oldValue: unknown; newValue: unknown }>();
 
   /**
    * Open-transaction nesting depth. `beginTransaction` increments, `endTransaction`
@@ -141,7 +142,7 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
    * exists, because the display index goes stale once the view is sorted or
    * filtered (#526).
    */
-  #applyValue(action: EditAction, value: unknown): void {
+  #applyValue(action: EditAction, value: unknown, displayValue: unknown = value): void {
     // Prefer updateRow() — it emits `cell-change` events which notify active
     // editors via their `onValueChange` callbacks. Without this, undo/redo
     // during row-edit mode is invisible because the render pipeline skips
@@ -155,6 +156,15 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
       // updateRow resolves the id against the full source data (filtered-out rows
       // included); a row deleted since the edit is a silent no-op for 'history'.
       this.grid.updateRow(action.rowId, { [action.field]: value }, 'history');
+      if (!Object.is(value, displayValue)) {
+        const grid = this.grid as GridHost;
+        const sourceRow = grid._getSourceRowEntry(action.rowId)?.row;
+        const displayRow = grid._getRowEntry(action.rowId)?.row;
+        if (displayRow && displayRow !== sourceRow) {
+          writeCellField(displayRow, action.field, displayValue);
+          invalidateAccessorCache(displayRow as object);
+        }
+      }
       return;
     }
 
@@ -206,12 +216,23 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
     if (action.type === 'compound') {
       const subActions = direction === 'undo' ? [...action.actions].reverse() : action.actions;
       for (const sub of subActions) {
-        this.#applyValue(sub, direction === 'undo' ? sub.oldValue : sub.newValue);
+        this.#applyHistoryValue(sub, direction);
       }
     } else {
-      this.#applyValue(action, direction === 'undo' ? action.oldValue : action.newValue);
+      this.#applyHistoryValue(action, direction);
     }
     this.#suppressRecording = false;
+  }
+
+  #applyHistoryValue(action: EditAction, direction: 'undo' | 'redo'): void {
+    const sourceValue = direction === 'undo' ? action.oldValue : action.newValue;
+    const displayValues = this.#displayValues.get(action);
+    const displayValue = displayValues
+      ? direction === 'undo'
+        ? displayValues.oldValue
+        : displayValues.newValue
+      : sourceValue;
+    this.#applyValue(action, sourceValue, displayValue);
   }
 
   /**
@@ -252,14 +273,25 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
     // Auto-record edits via Event Bus
     this.on(
       'cell-edit-committed',
-      (detail: { rowIndex: number; rowId?: string; field: string; oldValue: unknown; newValue: unknown }) => {
+      (detail: {
+        rowIndex: number;
+        rowId?: string;
+        field: string;
+        oldValue: unknown;
+        oldValues?: [source: unknown, display: unknown];
+        newValue: unknown;
+      }) => {
         // Skip recording during undo/redo operations. When undo/redo applies a
         // value via updateRow, two things can cause re-entry:
         // 1. updateRow → cell-change → onValueChange → editor triggers commit
         // 2. Browser native undo (if not fully suppressed) fires input event → commit
         // The suppress flag prevents these from corrupting the history stacks.
         if (this.#suppressRecording) return;
-        this.recordEdit(detail.rowIndex, detail.field, detail.oldValue, detail.newValue, detail.rowId);
+        const [sourceOldValue, displayOldValue] = detail.oldValues ?? [detail.oldValue, detail.oldValue];
+        this.#recordEdit(detail.rowIndex, detail.field, sourceOldValue, detail.newValue, detail.rowId, {
+          oldValue: displayOldValue,
+          newValue: detail.newValue,
+        });
       },
     );
   }
@@ -273,6 +305,7 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
     this.redoStack = [];
     this.#transactionBuffer = null;
     this.#transactionDepth = 0;
+    this.#displayValues = new WeakMap();
     this.#pendingFocus = null;
   }
 
@@ -392,7 +425,19 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
    * @param rowId - Stable ID of the edited row; resolved from `rowIndex` when omitted (since 3.9.2)
    */
   recordEdit(rowIndex: number, field: string, oldValue: unknown, newValue: unknown, rowId?: string): void {
+    this.#recordEdit(rowIndex, field, oldValue, newValue, rowId);
+  }
+
+  #recordEdit(
+    rowIndex: number,
+    field: string,
+    oldValue: unknown,
+    newValue: unknown,
+    rowId?: string,
+    displayValues?: { oldValue: unknown; newValue: unknown },
+  ): void {
     const action = createEditAction(rowIndex, field, oldValue, newValue, rowId || this.#resolveRowId(rowIndex));
+    if (displayValues) this.#displayValues.set(action, displayValues);
 
     // Buffer during transactions instead of pushing to undo stack
     if (this.#transactionBuffer) {
@@ -537,6 +582,7 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
     this.redoStack = newState.redoStack;
     this.#transactionBuffer = null;
     this.#transactionDepth = 0;
+    this.#displayValues = new WeakMap();
     if (hadHistory) this.#emitHistoryChange();
   }
 

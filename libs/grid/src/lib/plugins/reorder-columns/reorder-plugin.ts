@@ -127,13 +127,25 @@ export class ReorderPlugin extends BaseGridPlugin<ReorderConfig> {
     if (query.type === QUERY_GET_CONTEXT_MENU_ITEMS) {
       const params = query.context as ContextMenuParams | undefined;
       if (!params?.isHeader) return undefined;
-      return this.#moveActions(params.field)?.map((action, i): HeaderContextMenuItem => ({
-        id: `reorder-${i}`,
-        label: action.label,
-        disabled: action.disabled,
-        action: action.run,
-        order: MOVE_ITEM_ORDER + i,
-      }));
+      const actions = this.#moveActions(params.field);
+      if (!actions) return undefined;
+      // One slot (#922): the four moves live in a flyout.
+      return [
+        {
+          id: 'reorder/move',
+          label: this.t('reorderColumns.moveColumn', 'Move Column'),
+          order: MOVE_ITEM_ORDER,
+          action: () => undefined,
+          subMenu: actions.map(
+            (action, i): HeaderContextMenuItem => ({
+              id: `reorder-${i}`,
+              label: action.label,
+              disabled: action.disabled,
+              action: action.run,
+            }),
+          ),
+        },
+      ] satisfies HeaderContextMenuItem[];
     }
     return undefined;
   }

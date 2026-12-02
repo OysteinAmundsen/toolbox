@@ -163,6 +163,35 @@ plugins: [
 ]
 ```
 
+<div id="tbw026" />
+
+### TBW026 — Context Menu Slot Overflow
+
+*Development only.* A plugin answered the `getContextMenuItems` query with more than one top-level item. Each plugin gets **one** slot per context menu, so the menu stays short however many plugins are installed. Every item is still rendered; the warning lists their ids so you can find the plugin.
+
+**Fix:** Return a single item and nest the other actions in its `subMenu` (a list flyout) or `subPanel` (rich content). See [Plugin Contributions](/grid/plugins/context-menu/#plugin-contributions).
+
+```ts
+// ❌ Two top-level items
+return [
+  { id: 'my/csv', label: 'Export CSV', action: exportCsv },
+  { id: 'my/json', label: 'Export JSON', action: exportJson },
+];
+
+// ✅ One slot, actions nested
+return [
+  {
+    id: 'my/export',
+    label: 'Export',
+    action: () => undefined,
+    subMenu: [
+      { id: 'my/csv', label: 'As CSV', action: exportCsv },
+      { id: 'my/json', label: 'As JSON', action: exportJson },
+    ],
+  },
+];
+```
+
 ---
 
 ## Feature Registry

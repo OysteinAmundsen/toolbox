@@ -113,7 +113,8 @@ Implicit groups (auto-generated for ungrouped column spans) are not draggable.
 Conforms to WCAG 2.2 SC 2.5.7 Dragging Movements: every move available by dragging is also
 available from the header's context menu (right-click, long-press, or <kbd>Shift</kbd> +
 <kbd>F10</kbd>) as **Move left**, **Move right**, **Move to start** and **Move to end**. The
-entries merge into the `ContextMenuPlugin` when it is registered, otherwise the plugin opens its
+entries merge into the `ContextMenuPlugin` when it is registered, nested under a single **Move Column**
+item (one slot per plugin), otherwise the plugin opens its
 own `role="group"` menu. No header width is reserved; set `a11y.dragAlternatives: 'inline'` to
 also render a hover-revealed move button per header (hover-less pointers always get it).
 

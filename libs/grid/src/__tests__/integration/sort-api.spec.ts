@@ -1391,6 +1391,38 @@ describe('async sorting data and state regressions', () => {
     expect(grid.rows.map((row) => row.id)).toEqual([2, 1]);
   });
 
+  it('passes the sorted input through when an async filter caches the source array', async () => {
+    const source = [
+      { id: 1, value: 2, keep: true },
+      { id: 2, value: 1, keep: true },
+    ];
+    const filtering = new FilteringPlugin({ filterHandler: async () => source });
+    const grid = document.createElement('tbw-grid');
+    grid.gridConfig = {
+      columns: [{ field: 'value', type: 'number', sortable: true }, { field: 'keep' }],
+      plugins: [filtering],
+    };
+    grid.rows = source;
+    document.body.appendChild(grid);
+    await waitUpgrade(grid);
+
+    filtering.setFilter('keep', { type: 'boolean', operator: 'equals', value: true });
+    Reflect.apply(Reflect.get(filtering, 'applyFiltersInternal'), filtering, []);
+    await vi.waitFor(() => expect(grid.hasAttribute('aria-busy')).toBe(false));
+    await waitUpgrade(grid);
+    expect(Reflect.get(filtering, 'cachedResult')).toBe(grid.sourceRows);
+    expect(grid.rows).toBe(grid.sourceRows);
+
+    grid.sort('value', 'asc');
+    await waitUpgrade(grid);
+
+    expect(grid.rows.map((row) => row.id)).toEqual([2, 1]);
+    expect(filtering.processRows([source[1], source[0]]).map((row: any) => row.id)).toEqual([2, 1]);
+    grid.requestRender();
+    await waitUpgrade(grid);
+    expect(grid.rows.map((row) => row.id)).toEqual([2, 1]);
+  });
+
   it('restores the previous sort state after row data changes and a new sort rejects', async () => {
     const grid = document.createElement('tbw-grid');
     grid.gridConfig = {
@@ -1483,7 +1515,6 @@ describe('async sorting data and state regressions', () => {
     grid.rows = source;
     document.body.appendChild(grid);
     await waitUpgrade(grid);
-    getRowId.mockClear();
 
     grid.updateRows(source.slice(20).map(({ id }) => ({ id: String(id), changes: { value: id + 1 } })));
 

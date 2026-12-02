@@ -38,11 +38,6 @@ export type FormatCsvParams = Pick<ExportParams, 'columns' | 'includeHeaders' | 
  */
 export type FormatExcelParams = FormatCsvParams & Pick<ExportParams, 'excelStyles'>;
 
-/** Selection plugin state interface for type safety */
-interface SelectionPluginState {
-  selected: Set<number>;
-}
-
 /**
  * Export Plugin for tbw-grid
  *
@@ -178,9 +173,9 @@ export class ExportPlugin extends BaseGridPlugin<ExportConfig> {
     if (params?.rowIndices) {
       rows = resolveRows(this.rows as Record<string, unknown>[], params.rowIndices);
     } else if (config.onlySelected) {
-      const selectionState = this.getSelectionState();
-      if (selectionState?.selected?.size) {
-        rows = resolveRows(this.rows as Record<string, unknown>[], [...selectionState.selected]);
+      const selected = this.getSelectedRowIndices();
+      if (selected.length) {
+        rows = resolveRows(this.rows as Record<string, unknown>[], selected);
       } else {
         rows = [...this.rows] as Record<string, unknown>[];
       }
@@ -431,12 +426,9 @@ export class ExportPlugin extends BaseGridPlugin<ExportConfig> {
     });
   }
 
-  private getSelectionState(): SelectionPluginState | null {
-    try {
-      return (this.grid?.getPluginState?.('selection') as SelectionPluginState | null) ?? null;
-    } catch {
-      return null;
-    }
+  /** Selected row indices (processed-row space) from SelectionPlugin; `[]` when it is absent. */
+  private getSelectedRowIndices(): number[] {
+    return this.grid?.query?.<number[]>('getSelectedRowIndices', null)?.[0] ?? [];
   }
   // #endregion
 

@@ -31,6 +31,49 @@ describe('row-grouping (buildGroupedRowModel)', () => {
     expect(buildGroupedRowModel({ rows, config, expanded: new Set() })).toEqual([]);
   });
 
+  // #783
+  it('renders rows with a shorter path directly under their last group, ahead of its sub-groups', () => {
+    const rows = [
+      { name: 'A', region: 'EU', dept: 'Eng' },
+      { name: 'B', region: 'EU', dept: null },
+      { name: 'C', region: 'US', dept: 'Eng' },
+    ];
+    const config: GroupingRowsConfig = { groupOn: (r) => (r.dept ? [r.region, r.dept] : [r.region]) };
+    const result = buildGroupedRowModel({ rows, config, expanded: new Set(['EU', 'EU||Eng']) });
+
+    expect(result.map((r) => (r.kind === 'group' ? `G:${r.key}` : `D:${r.row.name}`))).toEqual([
+      'G:EU',
+      'D:B',
+      'G:EU||Eng',
+      'D:A',
+      'G:US',
+    ]);
+    expect((result[0] as any).rows).toHaveLength(2);
+  });
+
+  it('renders ungrouped rows (null, false, []) without a group header, ahead of the groups', () => {
+    const rows = [
+      { name: 'A', dept: 'Eng' },
+      { name: 'B', dept: null },
+      { name: 'C', dept: false },
+      { name: 'D', dept: [] },
+    ];
+    const config: GroupingRowsConfig = { groupOn: (r) => r.dept };
+    const result = buildGroupedRowModel({ rows, config, expanded: new Set() });
+
+    expect(result.map((r) => (r.kind === 'group' ? `G:${r.key}` : `D:${r.row.name}`))).toEqual([
+      'D:B',
+      'D:C',
+      'D:D',
+      'G:Eng',
+    ]);
+  });
+
+  it('returns empty when every path is empty', () => {
+    const config: GroupingRowsConfig = { groupOn: () => [] };
+    expect(buildGroupedRowModel({ rows: [{ a: 1 }], config, expanded: new Set() })).toEqual([]);
+  });
+
   it('builds basic group structure', () => {
     const rows = [
       { name: 'Alice', dept: 'Engineering' },
@@ -325,7 +368,14 @@ describe('row-grouping (buildGroupedRowModel)', () => {
     const result = buildGroupedRowModel({
       rows,
       config,
-      expanded: new Set(['Germany', 'France', 'Germany||Engineering', 'Germany||Sales', 'France||Engineering', 'France||Sales']),
+      expanded: new Set([
+        'Germany',
+        'France',
+        'Germany||Engineering',
+        'Germany||Sales',
+        'France||Engineering',
+        'France||Sales',
+      ]),
       groupSortDirections: directions,
     });
 
@@ -336,7 +386,9 @@ describe('row-grouping (buildGroupedRowModel)', () => {
     expect((topGroups[1] as any).key).toBe('France');
 
     // Within each country, dept ascending: Engineering before Sales
-    const germanySubgroups = result.filter((r) => r.kind === 'group' && (r as any).depth === 1 && (r as any).key.startsWith('Germany'));
+    const germanySubgroups = result.filter(
+      (r) => r.kind === 'group' && (r as any).depth === 1 && (r as any).key.startsWith('Germany'),
+    );
     expect((germanySubgroups[0] as any).key).toBe('Germany||Engineering');
     expect((germanySubgroups[1] as any).key).toBe('Germany||Sales');
   });

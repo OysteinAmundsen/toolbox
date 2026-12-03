@@ -1,0 +1,108 @@
+/**
+ * Integration tests: dismissing the header filter panel (#952).
+ *
+ * A right-click outside the panel fires `contextmenu`, never `click`, so it must close the panel
+ * in state too. A header re-render while the panel is open must keep it anchored to its button.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+
+import '../../index';
+import '../../lib/features/context-menu';
+import '../../lib/features/filtering';
+import { nextFrame, waitUpgrade } from '../../../test/helpers';
+
+async function createGrid() {
+  const grid = document.createElement('tbw-grid') as any;
+  grid.gridConfig = {
+    columns: [
+      { field: 'id', header: 'Id', filterable: false },
+      { field: 'name', header: 'Name' },
+    ],
+    features: { filtering: true, contextMenu: true },
+  };
+  grid.rows = [
+    { id: 1, name: 'Oslo' },
+    { id: 2, name: 'Bergen' },
+  ];
+  document.body.appendChild(grid);
+  await waitUpgrade(grid);
+  return grid;
+}
+
+const filterButton = (grid: HTMLElement) =>
+  grid.querySelector('[part~="header-cell"][data-col="1"] .tbw-filter-btn') as HTMLButtonElement;
+const openPanel = () => document.body.querySelector(':scope > .tbw-filter-panel');
+
+async function openNamePanel(grid: HTMLElement) {
+  filterButton(grid).click();
+  expect(openPanel()).not.toBeNull();
+  // The outside-press listeners are installed on the next tick.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function rightClick(target: Element) {
+  target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+}
+
+describe('Header filter panel dismissal (#952)', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('closes on a right-click outside the panel', async () => {
+    const grid = await createGrid();
+    await openNamePanel(grid);
+
+    rightClick(grid.querySelector('[part~="cell"]') as Element);
+
+    expect(openPanel()).toBeNull();
+    expect(filterButton(grid).classList.contains('active')).toBe(false);
+
+    // Hovering/re-rendering the header must not bring it back.
+    grid.requestColumnsRender();
+    await nextFrame(2);
+    expect(openPanel()).toBeNull();
+  });
+
+  it('stays open on a right-click inside the panel or on its button', async () => {
+    const grid = await createGrid();
+    await openNamePanel(grid);
+
+    rightClick(openPanel()!.firstElementChild ?? openPanel()!);
+    rightClick(filterButton(grid));
+
+    expect(openPanel()).not.toBeNull();
+  });
+
+  it('keeps the open panel anchored to its button across a header re-render', async () => {
+    const grid = await createGrid();
+    await openNamePanel(grid);
+
+    grid.requestColumnsRender();
+    await nextFrame(2);
+
+    const button = filterButton(grid);
+    expect(openPanel()).not.toBeNull();
+    expect(button.classList.contains('active')).toBe(true);
+    expect(button.isConnected).toBe(true);
+
+    // A left click on the (possibly rebuilt) button still toggles the panel closed.
+    button.click();
+    expect(openPanel()).toBeNull();
+    expect(filterButton(grid).classList.contains('active')).toBe(false);
+  });
+
+  it("ignores a nested grid's header cells when re-anchoring (grid-pitfalls #13)", async () => {
+    const grid = await createGrid();
+    const nested = await createGrid();
+    grid.appendChild(nested);
+    await waitUpgrade(nested);
+    await openNamePanel(grid);
+
+    grid.requestColumnsRender();
+    await nextFrame(2);
+
+    expect(filterButton(grid).classList.contains('active')).toBe(true);
+    expect(nested.querySelector('.tbw-filter-btn.active')).toBeNull();
+  });
+});

@@ -1482,7 +1482,8 @@ describe('FilteringPlugin class', () => {
 
     it("uses the grid's filter icon, like the header button (#934)", () => {
       const { plugin, grid } = setup();
-      const icons = () => [headerMenu(plugin)![0], cellMenu(plugin, rows[0])![0]].map((i) => (i as { icon?: string }).icon);
+      const icons = () =>
+        [headerMenu(plugin)![0], cellMenu(plugin, rows[0])![0]].map((i) => (i as { icon?: string }).icon);
       expect(icons()).toEqual(['<span data-icon="filter"></span>', '<span data-icon="filter"></span>']);
 
       Object.assign(grid.gridConfig, { icons: { filter: '<span class="material-icons">filter_alt</span>' } });
@@ -2907,24 +2908,28 @@ describe('FilteringPlugin class', () => {
       const grid = createGridMock([{ name: 'A' }], [{ field: 'name', header: 'Name' }]);
       plugin.attach(grid as any);
 
-      // Call the private method via bracket notation to simulate opening a filter panel
-      const panel = document.createElement('div');
+      // Open a header filter panel (its outside-press listeners attach on the next tick).
+      // Spy first: the listener binds closeFilterPanel when the panel opens.
+      const closeSpy = vi.spyOn(plugin as any, 'closeFilterPanel');
       const button = document.createElement('button');
-      document.body.appendChild(panel);
-      (plugin as any).setupPanelCloseHandler(panel, button);
+      document.body.appendChild(button);
+      (plugin as any).toggleFilterPanel('name', { field: 'name' }, button);
+      const panel = document.body.querySelector(':scope > .tbw-filter-panel') as HTMLElement;
+      expect(panel).not.toBeNull();
 
       // Detach BEFORE the setTimeout fires — this is the race condition
       plugin.detach();
+      const callsAfterDetach = closeSpy.mock.calls.length;
 
       // Now let the setTimeout fire
       vi.advanceTimersByTime(1);
 
       // Simulate a click on document — should NOT throw or call closeFilterPanel
-      const clickSpy = vi.spyOn(plugin as any, 'closeFilterPanel');
       document.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
-      expect(clickSpy).not.toHaveBeenCalled();
+      expect(closeSpy).toHaveBeenCalledTimes(callsAfterDetach);
 
+      button.remove();
       panel.remove();
       grid._cleanup();
       vi.useRealTimers();

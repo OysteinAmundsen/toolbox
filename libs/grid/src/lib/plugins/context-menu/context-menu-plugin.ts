@@ -318,6 +318,9 @@ export class ContextMenuPlugin extends BaseGridPlugin<ContextMenuConfig> {
     '--tbw-context-menu-group-header-size',
     // Icon variables for context menu icons rendered outside tbw-grid
     '--tbw-icon-submenu-arrow',
+    // Filtering's menu slots render its `filter` icon (#934)
+    '--tbw-icon-filter',
+    '--tbw-icon-filter-mask',
   ];
 
   /**

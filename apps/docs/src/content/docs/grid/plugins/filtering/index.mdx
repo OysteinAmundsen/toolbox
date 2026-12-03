@@ -478,6 +478,8 @@ The quick filters produce the same filter the panel would:
 | Blank cell | `in [BLANK_FILTER_VALUE]` (number/date: `blank`) | `notIn [BLANK_FILTER_VALUE]` (number/date: `notBlank`) |
 
 Cells whose `filterValue` returns several values (an array) offer only the clear actions.
+Both items show the grid's `filter` icon, so an override (`gridConfig.icons.filter`, an adapter
+icon registry, or the `--tbw-icon-filter[-mask]` theme variables) applies to the menu as well.
 Without `showInContextMenu`, the header menu still lists the applicable clear actions.
 Setting `showInContextMenu` without the context menu logs a development warning (`TBW021`).
 

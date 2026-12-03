@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.6.8](https://github.com/OysteinAmundsen/toolbox/compare/grid-vue-2.6.7...grid-vue-2.6.8) (2026-12-03)
+
+
+### Bug Fixes
+
+* **grid-vue:** preserve feature plugin identities across re-renders ([#833](https://github.com/OysteinAmundsen/toolbox/issues/833)) ([#906](https://github.com/OysteinAmundsen/toolbox/issues/906)) ([4fc6c35](https://github.com/OysteinAmundsen/toolbox/commit/4fc6c350fb113aa8b1826ddffa4d7c0768919296))
+* **grid:** format and infer ISO date-only values correctly ([#737](https://github.com/OysteinAmundsen/toolbox/issues/737)) ([#912](https://github.com/OysteinAmundsen/toolbox/issues/912)) ([fa7ec60](https://github.com/OysteinAmundsen/toolbox/commit/fa7ec608bc5b0d0501d129beb82710d2eb5dc748))
+
 ## [2.6.7](https://github.com/OysteinAmundsen/toolbox/compare/grid-vue-2.6.6...grid-vue-2.6.7) (2026-11-27)
 
 

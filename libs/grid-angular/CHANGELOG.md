@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.6.5](https://github.com/OysteinAmundsen/toolbox/compare/grid-angular-2.6.4...grid-angular-2.6.5) (2026-12-03)
+
+
+### Bug Fixes
+
+* **grid-angular:** destroy recycled renderer views and components ([#813](https://github.com/OysteinAmundsen/toolbox/issues/813)) ([#905](https://github.com/OysteinAmundsen/toolbox/issues/905)) ([34ba478](https://github.com/OysteinAmundsen/toolbox/commit/34ba4783ae007e0454d10a340179c91cba949cd9))
+* **grid-angular:** isolate per-grid template adapters ([#812](https://github.com/OysteinAmundsen/toolbox/issues/812)) ([#908](https://github.com/OysteinAmundsen/toolbox/issues/908)) ([a87941c](https://github.com/OysteinAmundsen/toolbox/commit/a87941c0dca695c3ccbc8203a5f13c727a2c8e01))
+* **grid-angular:** map FormArray rows by identity ([#814](https://github.com/OysteinAmundsen/toolbox/issues/814)) ([#902](https://github.com/OysteinAmundsen/toolbox/issues/902)) ([2cac932](https://github.com/OysteinAmundsen/toolbox/commit/2cac932057a389cf22d6fee6ed2153686d0d377d))
+
 ## [2.6.4](https://github.com/OysteinAmundsen/toolbox/compare/grid-angular-2.6.3...grid-angular-2.6.4) (2026-11-27)
 
 

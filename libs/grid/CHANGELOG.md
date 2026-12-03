@@ -6,6 +6,46 @@
 
 * **grid:** keep equal single-column sort values in source order instead of inheriting the previous sort order ([#711](https://github.com/OysteinAmundsen/toolbox/issues/711)).
 
+## [3.13.0](https://github.com/OysteinAmundsen/toolbox/compare/grid-3.12.5...grid-3.13.0) (2026-12-03)
+
+
+### Features
+
+* **context-menu:** one top-level slot per plugin, nested flyouts for the rest ([#922](https://github.com/OysteinAmundsen/toolbox/issues/922)) ([#924](https://github.com/OysteinAmundsen/toolbox/issues/924)) ([6cd870d](https://github.com/OysteinAmundsen/toolbox/commit/6cd870d83a2dd626f11638fcfb3b01d0525b3fb5))
+* **grid/context-menu/filtering:** opt-in filtering slots in the context menu ([#919](https://github.com/OysteinAmundsen/toolbox/issues/919)) ([#927](https://github.com/OysteinAmundsen/toolbox/issues/927)) ([3857de9](https://github.com/OysteinAmundsen/toolbox/commit/3857de909d2d97325079ba6b85edb32ef5c7af79))
+
+
+### Bug Fixes
+
+* **clipboard/selection:** guard nested grid events ([#773](https://github.com/OysteinAmundsen/toolbox/issues/773)) ([#916](https://github.com/OysteinAmundsen/toolbox/issues/916)) ([d5573e7](https://github.com/OysteinAmundsen/toolbox/commit/d5573e7d245675b1ec4793c1da57c0f2316240a6))
+* **clipboard:** preserve source rows during paste ([#772](https://github.com/OysteinAmundsen/toolbox/issues/772)) ([#897](https://github.com/OysteinAmundsen/toolbox/issues/897)) ([00011da](https://github.com/OysteinAmundsen/toolbox/commit/00011da0b2aef81b08a61c8979802bb430649771))
+* **editing:** preserve built-in editor value types ([#754](https://github.com/OysteinAmundsen/toolbox/issues/754)) ([#909](https://github.com/OysteinAmundsen/toolbox/issues/909)) ([0b60b29](https://github.com/OysteinAmundsen/toolbox/commit/0b60b2963d4c62bb9bc2fa6d12e78870ebc1e23d))
+* **editing:** preserve dates during row editing ([#753](https://github.com/OysteinAmundsen/toolbox/issues/753)) ([#899](https://github.com/OysteinAmundsen/toolbox/issues/899)) ([e3a9200](https://github.com/OysteinAmundsen/toolbox/commit/e3a92009d608a98d05c5ed04d9fbc352da101afe))
+* **grid-angular:** destroy recycled renderer views and components ([#813](https://github.com/OysteinAmundsen/toolbox/issues/813)) ([#905](https://github.com/OysteinAmundsen/toolbox/issues/905)) ([34ba478](https://github.com/OysteinAmundsen/toolbox/commit/34ba4783ae007e0454d10a340179c91cba949cd9))
+* **grid-angular:** isolate per-grid template adapters ([#812](https://github.com/OysteinAmundsen/toolbox/issues/812)) ([#908](https://github.com/OysteinAmundsen/toolbox/issues/908)) ([a87941c](https://github.com/OysteinAmundsen/toolbox/commit/a87941c0dca695c3ccbc8203a5f13c727a2c8e01))
+* **grid/export/pinned-rows:** read selection via the query bus, drop phantom getPluginState ([#747](https://github.com/OysteinAmundsen/toolbox/issues/747)) ([#926](https://github.com/OysteinAmundsen/toolbox/issues/926)) ([394219c](https://github.com/OysteinAmundsen/toolbox/commit/394219cdb121fed584d58fd5219e78a26e5d37d4))
+* **grid/shell:** remove shell document listeners on grid disconnect ([#723](https://github.com/OysteinAmundsen/toolbox/issues/723)) ([#876](https://github.com/OysteinAmundsen/toolbox/issues/876)) ([85b952c](https://github.com/OysteinAmundsen/toolbox/commit/85b952c0f31ba0944d80d7f6a9e4809e032197da))
+* **grid:** announce into the grid's own live region, not the select-all label ([#745](https://github.com/OysteinAmundsen/toolbox/issues/745)) ([#880](https://github.com/OysteinAmundsen/toolbox/issues/880)) ([ec7da0a](https://github.com/OysteinAmundsen/toolbox/commit/ec7da0afbbcceb03627d2ebf005f8a7019f98b0c))
+* **grid:** block SVG SMIL javascript URL injection ([#842](https://github.com/OysteinAmundsen/toolbox/issues/842)) ([#884](https://github.com/OysteinAmundsen/toolbox/issues/884)) ([1b1ceed](https://github.com/OysteinAmundsen/toolbox/commit/1b1ceed33697fc39b8225f0f38d0c2e4e199ff3e))
+* **grid:** drop stale PublicGrid tool-panel types and guard shell tree-shaking ([#721](https://github.com/OysteinAmundsen/toolbox/issues/721)) ([#724](https://github.com/OysteinAmundsen/toolbox/issues/724)) ([ab07b53](https://github.com/OysteinAmundsen/toolbox/commit/ab07b53b1cbc168f222e32920a42968afa67021c))
+* **grid:** format and infer ISO date-only values correctly ([#737](https://github.com/OysteinAmundsen/toolbox/issues/737)) ([#912](https://github.com/OysteinAmundsen/toolbox/issues/912)) ([fa7ec60](https://github.com/OysteinAmundsen/toolbox/commit/fa7ec608bc5b0d0501d129beb82710d2eb5dc748))
+* **grid:** handle incomparable built-in sort values ([#738](https://github.com/OysteinAmundsen/toolbox/issues/738)) ([#911](https://github.com/OysteinAmundsen/toolbox/issues/911)) ([d0fdb4a](https://github.com/OysteinAmundsen/toolbox/commit/d0fdb4ae882d5628c026fb59d6be7dc4f934f8cc))
+* **grid:** infer columns when rows arrive after the first render ([#735](https://github.com/OysteinAmundsen/toolbox/issues/735)) ([#877](https://github.com/OysteinAmundsen/toolbox/issues/877)) ([7a94767](https://github.com/OysteinAmundsen/toolbox/commit/7a9476734152a68ef7ee562cdebca59d5ef27376))
+* **grid:** keep single-column ties in source order ([#711](https://github.com/OysteinAmundsen/toolbox/issues/711)) ([#712](https://github.com/OysteinAmundsen/toolbox/issues/712)) ([4d1cdfd](https://github.com/OysteinAmundsen/toolbox/commit/4d1cdfdeaa15e2a54702087075369435bb40af3b))
+* **grid:** let Tab leave the grid at its edges and when empty ([#746](https://github.com/OysteinAmundsen/toolbox/issues/746)) ([#883](https://github.com/OysteinAmundsen/toolbox/issues/883)) ([2ec7a55](https://github.com/OysteinAmundsen/toolbox/commit/2ec7a550d6c5e73f735d2617ba9ec17732c98cab))
+* **grid:** never mutate or freeze source columns during config merge ([#736](https://github.com/OysteinAmundsen/toolbox/issues/736)) ([#878](https://github.com/OysteinAmundsen/toolbox/issues/878)) ([1181b36](https://github.com/OysteinAmundsen/toolbox/commit/1181b3645a56d72ce25149f41ff55f0618a5b3e7))
+* **grid:** never write through a plugin's userConfig on feature re-resolution ([#744](https://github.com/OysteinAmundsen/toolbox/issues/744)) ([#879](https://github.com/OysteinAmundsen/toolbox/issues/879)) ([dbd7a5d](https://github.com/OysteinAmundsen/toolbox/commit/dbd7a5dafe37dbe078bd428c9c804bd30bb79e59))
+* **grid:** preserve CSS track widths in column state ([#742](https://github.com/OysteinAmundsen/toolbox/issues/742)) ([#913](https://github.com/OysteinAmundsen/toolbox/issues/913)) ([b27b3b9](https://github.com/OysteinAmundsen/toolbox/commit/b27b3b9cfadddcbff8f38b4db9a8e6d3c3cd029a))
+* **grid:** preserve header focus across rebuilds ([#726](https://github.com/OysteinAmundsen/toolbox/issues/726)) ([#910](https://github.com/OysteinAmundsen/toolbox/issues/910)) ([d2fcaf6](https://github.com/OysteinAmundsen/toolbox/commit/d2fcaf6053e11068846a8f52819f87fb36d8d1ef))
+* **grouping-rows:** render rows with a shorter or empty groupOn path ([#783](https://github.com/OysteinAmundsen/toolbox/issues/783)) ([#929](https://github.com/OysteinAmundsen/toolbox/issues/929)) ([32e39b8](https://github.com/OysteinAmundsen/toolbox/commit/32e39b82be1640f2a88f9745fc4c447d15914efc))
+* **row-drag-drop:** scroll the real viewport for edge auto-scroll ([#792](https://github.com/OysteinAmundsen/toolbox/issues/792)) ([#900](https://github.com/OysteinAmundsen/toolbox/issues/900)) ([61ed138](https://github.com/OysteinAmundsen/toolbox/commit/61ed13852c303f05bc07eda8798324db7e6518cb))
+
+
+### Performance Improvements
+
+* **grid:** cut core bundle gzip by ~3 kB (post-minify, CSS cleanup, dedupe) ([#923](https://github.com/OysteinAmundsen/toolbox/issues/923)) ([93bf5be](https://github.com/OysteinAmundsen/toolbox/commit/93bf5be796fe9356787fed220a803a8962412af8))
+* **grid:** reuse the row model on same-content gridConfig reassignment ([#710](https://github.com/OysteinAmundsen/toolbox/issues/710)) ([#714](https://github.com/OysteinAmundsen/toolbox/issues/714)) ([8f1a725](https://github.com/OysteinAmundsen/toolbox/commit/8f1a725494be6494a6872a271b85fdc8367607a2))
+
 ## [3.12.5](https://github.com/OysteinAmundsen/toolbox/compare/grid-3.12.4...grid-3.12.5) (2026-11-27)
 
 

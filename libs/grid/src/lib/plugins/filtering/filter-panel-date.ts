@@ -5,17 +5,19 @@
  * min/max constraints, a blank-value checkbox, and apply/clear buttons.
  */
 
+import { formatLocalDate } from '../shared/local-date';
+import { toFilterDateTime } from './filter-model';
 import { createUnchangedApplyGuard } from './filter-panel-shared';
 import type { FilterModel, FilterPanelParams } from './types';
 
 // #region Helpers
 
 /**
- * Format a Date as YYYY-MM-DD for `<input type="date">`.
+ * Format a Date as its local calendar day for `<input type="date">` — the day
+ * core displays; the UTC day would be off by one on either side of UTC (#762).
  */
 function formatDateForInput(date: Date | null): string {
-  if (!date) return '';
-  return date.toISOString().split('T')[0];
+  return date ? formatLocalDate(date) : '';
 }
 
 /**
@@ -55,14 +57,12 @@ export function renderDateFilterPanel(
   const filterParams = column.filterParams;
   const editorParams = column.editorParams as { min?: string; max?: string } | undefined;
 
-  // Compute min/max from data if not specified
-  const dateValues = uniqueValues
-    .filter((v) => v instanceof Date || (typeof v === 'string' && !isNaN(Date.parse(v))))
-    .map((v) => (v instanceof Date ? v : new Date(v as string)))
-    .filter((d) => !isNaN(d.getTime()));
+  // Compute min/max from data if not specified. Date-only strings map to their
+  // local day so the pre-filled bounds show the same day the cells display.
+  const times = uniqueValues.map(toFilterDateTime).filter((t) => !isNaN(t));
 
-  const dataMin = dateValues.length > 0 ? new Date(Math.min(...dateValues.map((d) => d.getTime()))) : null;
-  const dataMax = dateValues.length > 0 ? new Date(Math.max(...dateValues.map((d) => d.getTime()))) : null;
+  const dataMin = times.length > 0 ? new Date(Math.min(...times)) : null;
+  const dataMax = times.length > 0 ? new Date(Math.max(...times)) : null;
 
   // `inputMin` / `inputMax` constrain what the user can enter (the HTML
   // `<input type="date">` min/max attributes). `filterParams` wins here so

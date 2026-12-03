@@ -7,7 +7,7 @@ import { createFieldReader } from '../../core/internal/value-accessor';
 import type { ColumnConfig, Translate } from '../../core/types';
 import type { HeaderContextMenuItem } from '../context-menu/types';
 import { tryFormat } from '../shared/format-value';
-import { BLANK_FILTER_VALUE } from './filter-model';
+import { BLANK_FILTER_VALUE, toFilterDateTime } from './filter-model';
 import type { FilterModel } from './types';
 
 /** Longest value label shown in the quick-filter flyout; longer ones are truncated (full text in `title`). */
@@ -101,8 +101,9 @@ function conditionFilters(type: FilterModel['type'], value: unknown, blank: bool
     return { showOnly: { type, operator: 'blank', value: '' }, exclude: { type, operator: 'notBlank', value: '' } };
   }
   const isDate = value instanceof Date;
-  // Same precedence as the predicate's `toNumeric`: numeric strings stay numbers, others parse as dates.
-  const parsed = type === 'date' && typeof value === 'string' && isNaN(Number(value)) ? Date.parse(value) : NaN;
+  // Same precedence as the predicate's `toNumeric`: numeric strings stay numbers, others parse as dates
+  // (a `YYYY-MM-DD` cell resolves to its local midnight, exactly as the predicate reads it — #762).
+  const parsed = type === 'date' && typeof value === 'string' && isNaN(Number(value)) ? toFilterDateTime(value) : NaN;
   const bound = isDate ? value.getTime() : isNaN(parsed) ? value : parsed;
   return {
     showOnly: { type, operator: 'between', value: bound, valueTo: bound },

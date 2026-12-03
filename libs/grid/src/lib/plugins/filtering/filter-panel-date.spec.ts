@@ -91,7 +91,7 @@ describe('renderDateFilterPanel', () => {
 
   describe('min/max auto-computation', () => {
     it('should set min/max from date values in data', () => {
-      const values = [new Date('2024-01-01'), new Date('2024-06-15'), new Date('2024-12-31')];
+      const values = [new Date(2024, 0, 1), new Date(2024, 5, 15), new Date(2024, 11, 31)];
       renderDateFilterPanel(panel, createParams(), values, new Map());
 
       const inputs = panel.querySelectorAll('input[type="date"]') as NodeListOf<HTMLInputElement>;
@@ -110,6 +110,23 @@ describe('renderDateFilterPanel', () => {
       expect(inputs[0].max).toBe('2024-09-20');
     });
 
+    // #762: the inputs must show the local day the grid displays, not the UTC day.
+    it.each(['Europe/Oslo', 'America/New_York'])('should derive bounds from local calendar days (%s)', (tz) => {
+      const previousTz = process.env.TZ;
+      process.env.TZ = tz;
+      try {
+        const values = [new Date(2024, 0, 10), '2024-01-15', new Date(2024, 0, 20, 23, 30)];
+        renderDateFilterPanel(panel, createParams(), values, new Map());
+
+        const inputs = panel.querySelectorAll('input[type="date"]') as NodeListOf<HTMLInputElement>;
+        expect([inputs[0].value, inputs[1].value]).toEqual(['2024-01-10', '2024-01-20']);
+        expect([inputs[0].min, inputs[0].max]).toEqual(['2024-01-10', '2024-01-20']);
+      } finally {
+        if (previousTz === undefined) delete process.env.TZ;
+        else process.env.TZ = previousTz;
+      }
+    });
+
     it('should use filterParams min/max over data-derived values', () => {
       const params = createParams({
         column: {
@@ -119,7 +136,7 @@ describe('renderDateFilterPanel', () => {
           filterParams: { min: '2020-01-01', max: '2030-12-31' },
         },
       });
-      const values = [new Date('2024-01-01'), new Date('2024-12-31')];
+      const values = [new Date(2024, 0, 1), new Date(2024, 11, 31)];
       renderDateFilterPanel(panel, params, values, new Map());
 
       const inputs = panel.querySelectorAll('input[type="date"]') as NodeListOf<HTMLInputElement>;
@@ -157,7 +174,7 @@ describe('renderDateFilterPanel', () => {
         operator: 'greaterThanOrEqual',
         value: '2024-05-01',
       });
-      const values = [new Date('2024-01-01'), new Date('2024-12-31')];
+      const values = [new Date(2024, 0, 1), new Date(2024, 11, 31)];
       renderDateFilterPanel(panel, createParams(), values, filters);
 
       const inputs = panel.querySelectorAll('input[type="date"]') as NodeListOf<HTMLInputElement>;
@@ -175,7 +192,7 @@ describe('renderDateFilterPanel', () => {
         operator: 'lessThanOrEqual',
         value: '2024-11-30',
       });
-      const values = [new Date('2024-01-01'), new Date('2024-12-31')];
+      const values = [new Date(2024, 0, 1), new Date(2024, 11, 31)];
       renderDateFilterPanel(panel, createParams(), values, filters);
 
       const inputs = panel.querySelectorAll('input[type="date"]') as NodeListOf<HTMLInputElement>;
@@ -347,7 +364,7 @@ describe('renderDateFilterPanel', () => {
 
   describe('auto-populate from data range', () => {
     it('should pre-populate from/to inputs with data min/max when no filter is active', () => {
-      const values = [new Date('2024-01-01'), new Date('2024-06-15'), new Date('2024-12-31')];
+      const values = [new Date(2024, 0, 1), new Date(2024, 5, 15), new Date(2024, 11, 31)];
       renderDateFilterPanel(panel, createParams(), values, new Map());
 
       const inputs = panel.querySelectorAll('input[type="date"]') as NodeListOf<HTMLInputElement>;
@@ -372,7 +389,7 @@ describe('renderDateFilterPanel', () => {
           filterParams: { min: '2020-01-01', max: '2030-12-31' },
         },
       });
-      const values = [new Date('2024-01-01'), new Date('2024-12-31')];
+      const values = [new Date(2024, 0, 1), new Date(2024, 11, 31)];
       renderDateFilterPanel(panel, params, values, new Map());
 
       const inputs = panel.querySelectorAll('input[type="date"]') as NodeListOf<HTMLInputElement>;
@@ -403,7 +420,7 @@ describe('renderDateFilterPanel', () => {
 
     it('should clearFilter when Apply is clicked with unchanged data range defaults', () => {
       const params = createParams();
-      const values = [new Date('2024-01-01'), new Date('2024-12-31')];
+      const values = [new Date(2024, 0, 1), new Date(2024, 11, 31)];
       renderDateFilterPanel(panel, params, values, new Map());
 
       const applyBtn = panel.querySelector('.tbw-filter-apply-btn') as HTMLButtonElement;
@@ -428,7 +445,7 @@ describe('renderDateFilterPanel', () => {
       ],
     ])('should keep an active %s filter on unchanged Apply (#930)', (_name, filter) => {
       const params = createParams();
-      const values = [new Date('2024-01-01'), new Date('2024-12-31')];
+      const values = [new Date(2024, 0, 1), new Date(2024, 11, 31)];
       renderDateFilterPanel(panel, params, values, new Map([['date', filter]]));
 
       (panel.querySelector('.tbw-filter-apply-btn') as HTMLButtonElement).click();
@@ -440,7 +457,7 @@ describe('renderDateFilterPanel', () => {
 
     it('should replace an unrepresentable filter once the user edits the panel (#930)', () => {
       const params = createParams();
-      const values = [new Date('2024-01-01'), new Date('2024-12-31')];
+      const values = [new Date(2024, 0, 1), new Date(2024, 11, 31)];
       const filters = new Map<string, FilterModel>([
         ['date', { field: 'date', type: 'date', operator: 'notBlank', value: '' }],
       ]);
@@ -456,7 +473,7 @@ describe('renderDateFilterPanel', () => {
 
     it('should apply "between" when user narrows below the data range', () => {
       const params = createParams();
-      const values = [new Date('2024-01-01'), new Date('2024-12-31')];
+      const values = [new Date(2024, 0, 1), new Date(2024, 11, 31)];
       renderDateFilterPanel(panel, params, values, new Map());
 
       const inputs = panel.querySelectorAll('input[type="date"]') as NodeListOf<HTMLInputElement>;
@@ -477,7 +494,7 @@ describe('renderDateFilterPanel', () => {
       // bound only — and the panel restores To to the user's value with From
       // back at the default min.
       const params = createParams();
-      const values = [new Date('2024-01-01'), new Date('2024-12-31')];
+      const values = [new Date(2024, 0, 1), new Date(2024, 11, 31)];
       renderDateFilterPanel(panel, params, values, new Map());
 
       const inputs = panel.querySelectorAll('input[type="date"]') as NodeListOf<HTMLInputElement>;
@@ -495,7 +512,7 @@ describe('renderDateFilterPanel', () => {
 
     it('should apply "greaterThanOrEqual" when only From is narrowed (To left at default max)', () => {
       const params = createParams();
-      const values = [new Date('2024-01-01'), new Date('2024-12-31')];
+      const values = [new Date(2024, 0, 1), new Date(2024, 11, 31)];
       renderDateFilterPanel(panel, params, values, new Map());
 
       const inputs = panel.querySelectorAll('input[type="date"]') as NodeListOf<HTMLInputElement>;
@@ -518,7 +535,7 @@ describe('renderDateFilterPanel', () => {
         operator: 'lessThanOrEqual',
         value: '2024-10-31',
       });
-      const values = [new Date('2024-01-01'), new Date('2024-12-31')];
+      const values = [new Date(2024, 0, 1), new Date(2024, 11, 31)];
       renderDateFilterPanel(panel, createParams(), values, filters);
 
       const inputs = panel.querySelectorAll('input[type="date"]') as NodeListOf<HTMLInputElement>;

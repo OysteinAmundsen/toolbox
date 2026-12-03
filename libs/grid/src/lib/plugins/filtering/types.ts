@@ -242,7 +242,10 @@ export type FilterType = 'text' | 'number' | 'date' | 'set' | 'boolean';
  * Compare values numerically. An internal `toNumeric()` conversion handles:
  * - Numbers → used directly
  * - `Date` objects → converted via `.getTime()` (milliseconds since epoch)
- * - ISO date strings (e.g. `"2025-03-11"`) → parsed as `Date`, then `.getTime()`
+ * - Date-only strings (`"2025-03-11"`) → that calendar day in the user's local time zone.
+ *   As a bound, the day is whole: `<=`, `>` and the `valueTo` of `between` use its last
+ *   millisecond; `>=`, `<` and the `value` of `between` use its first
+ * - Other ISO date strings (e.g. `"2025-03-11T09:30:00Z"`) → parsed as `Date`, then `.getTime()`
  * - Unparseable values → `NaN`, which fails all comparisons (row excluded)
  *
  * | Operator | Matches when (`cell` vs `filter.value`) |

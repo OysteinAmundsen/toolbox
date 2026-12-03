@@ -5,8 +5,9 @@
  *
  * Each TbwGrid instance registers its own TeleportManager via
  * `setTeleportManager(gridEl, handle)`. The bridge resolves the correct
- * manager for a given container using `container.closest('tbw-grid, [data-tbw-grid]')`
- * or the explicit `gridEl` parameter.
+ * manager for a given container from the explicit `gridEl` parameter, the
+ * grid a key was first rendered into, or `container.closest('tbw-grid, [data-tbw-grid]')`.
+ * Detached containers are re-resolved one microtask later when that is ambiguous.
  *
  * When no TeleportManager is available (e.g., adapter used standalone),
  * the bridge falls back to `createApp()`.
@@ -37,6 +38,13 @@ const keyToGrid = new Map<string, HTMLElement>();
 /** Fallback Vue apps for when no TeleportManager is available. */
 const fallbackApps = new Map<string, FallbackEntry>();
 
+/**
+ * Renders whose owning grid could not be resolved yet (detached container while
+ * several grids are registered). Flushed one microtask later, once the grid has
+ * attached the container, so the render lands in the correct TeleportManager.
+ */
+const pendingRenders = new Map<string, { container: HTMLElement; vnode: VNode }>();
+
 let nextKey = 0;
 
 // #endregion
@@ -55,6 +63,7 @@ export function setTeleportManager(gridEl: HTMLElement, tm: TeleportManagerHandl
     teleportManagers.set(gridEl, tm);
   } else {
     teleportManagers.delete(gridEl);
+    cleanupOrphanedFallbackApps(gridEl);
   }
 }
 
@@ -102,6 +111,58 @@ function cleanupFallbackApp(key: string): void {
   }
 }
 
+/**
+ * Unmount fallback apps that live inside an unregistering grid or have left the
+ * DOM, and cancel renders parked inside that grid (they would otherwise flush
+ * into an isolated app after teardown). Nothing else ever unmounts these
+ * isolated apps. The grid's own containers must be matched by containment:
+ * TbwGrid unregisters in `onBeforeUnmount`, while its DOM is still connected.
+ */
+function cleanupOrphanedFallbackApps(gridEl: HTMLElement): void {
+  for (const [key, entry] of pendingRenders) {
+    if (gridEl.contains(entry.container)) pendingRenders.delete(key);
+  }
+  for (const [key, entry] of fallbackApps) {
+    if (!entry.container.isConnected || gridEl.contains(entry.container)) cleanupFallbackApp(key);
+  }
+}
+
+function mountIntoContainer(key: string, container: HTMLElement, vnode: VNode, grid: HTMLElement | undefined): void {
+  const tm = grid ? teleportManagers.get(grid) : undefined;
+
+  if (tm && grid) {
+    // Transitioning from fallback → TeleportManager: clean up old app
+    cleanupFallbackApp(key);
+    keyToGrid.set(key, grid);
+    tm.renderTeleport(key, container, vnode);
+    return;
+  }
+
+  const existing = fallbackApps.get(key);
+  if (existing) {
+    // Update: unmount old, mount new
+    try {
+      existing.app.unmount();
+    } catch {
+      // Ignore
+    }
+  }
+  const app = createApp({
+    render() {
+      return vnode;
+    },
+  });
+  app.mount(container);
+  fallbackApps.set(key, { app, container });
+}
+
+function flushPendingRender(key: string): void {
+  const entry = pendingRenders.get(key);
+  if (!entry) return;
+  pendingRenders.delete(key);
+  mountIntoContainer(key, entry.container, entry.vnode, resolveGrid(entry.container));
+}
+
 // #endregion
 
 // #region Render helpers
@@ -111,6 +172,9 @@ function cleanupFallbackApp(key: string): void {
  *
  * - If a TeleportManager is available for the owning grid, creates a teleport
  *   (context-preserving).
+ * - If several grids are registered and the owner cannot be resolved yet (the
+ *   container is still detached), defers one microtask and re-resolves from the
+ *   attached container, so multi-grid pages keep the host app context.
  * - Otherwise, falls back to `createApp()` (isolated tree, no context).
  *
  * @param container - The DOM element to render into.
@@ -126,42 +190,16 @@ export function renderToContainer(
   gridEl?: HTMLElement,
 ): string {
   const key = existingKey ?? `t-${nextKey++}`;
-  const grid = resolveGrid(container, gridEl);
-  const tm = grid ? teleportManagers.get(grid) : undefined;
+  const grid = resolveGrid(container, gridEl ?? (existingKey ? keyToGrid.get(existingKey) : undefined));
 
-  if (tm) {
-    // Transitioning from fallback → TeleportManager: clean up old app
-    cleanupFallbackApp(key);
-    if (grid) keyToGrid.set(key, grid);
-    tm.renderTeleport(key, container, vnode);
-  } else {
-    let entry = fallbackApps.get(key);
-    if (!entry) {
-      const app = createApp({
-        render() {
-          return vnode;
-        },
-      });
-      app.mount(container);
-      entry = { app, container };
-      fallbackApps.set(key, entry);
-    } else {
-      // Update: unmount old, mount new
-      try {
-        entry.app.unmount();
-      } catch {
-        // Ignore
-      }
-      const app = createApp({
-        render() {
-          return vnode;
-        },
-      });
-      app.mount(container);
-      entry.app = app;
-    }
+  if (!grid && teleportManagers.size > 1) {
+    if (!pendingRenders.has(key)) queueMicrotask(() => flushPendingRender(key));
+    pendingRenders.set(key, { container, vnode });
+    return key;
   }
 
+  pendingRenders.delete(key);
+  mountIntoContainer(key, container, vnode, grid);
   return key;
 }
 
@@ -169,6 +207,8 @@ export function renderToContainer(
  * Remove a teleport (or fallback app) by key.
  */
 export function removeFromContainer(key: string): void {
+  pendingRenders.delete(key);
+
   // Find the correct TeleportManager via reverse lookup
   const grid = keyToGrid.get(key);
   const tm = grid ? teleportManagers.get(grid) : undefined;
@@ -200,6 +240,7 @@ export function clearContainersForGrid(gridEl: HTMLElement): void {
  * Use `clearContainersForGrid()` in multi-grid scenarios instead.
  */
 export function clearAllContainers(): void {
+  pendingRenders.clear();
   for (const tm of teleportManagers.values()) {
     tm.clear();
   }

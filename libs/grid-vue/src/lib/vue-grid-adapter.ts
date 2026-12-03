@@ -587,7 +587,7 @@ export class GridAdapter implements FrameworkAdapter {
    * FrameworkAdapter.processConfig implementation.
    * Called automatically by the grid's `set gridConfig` setter.
    */
-  processConfig<TRow = unknown>(config: BaseGridConfig<TRow>): BaseGridConfig<TRow> {
+  processConfig<TRow = unknown>(config: BaseGridConfig<TRow>, gridEl?: HTMLElement): BaseGridConfig<TRow> {
     // Cast to Vue's extended GridConfig since the config may contain
     // Vue component classes or VNode-returning functions at runtime
     const vueConfig = config as unknown as GridConfig<TRow>;
@@ -600,10 +600,10 @@ export class GridAdapter implements FrameworkAdapter {
 
     // Process typeDefaults
     if (vueConfig.typeDefaults) {
-      result.typeDefaults = this.processTypeDefaults(vueConfig.typeDefaults as Record<string, TypeDefault>) as Record<
-        string,
-        BaseTypeDefault<TRow>
-      >;
+      result.typeDefaults = this.processTypeDefaults(
+        vueConfig.typeDefaults as Record<string, TypeDefault>,
+        gridEl,
+      ) as Record<string, BaseTypeDefault<TRow>>;
     }
 
     // Process loadingRenderer - convert Vue component/VNode to DOM-returning function
@@ -643,10 +643,12 @@ export class GridAdapter implements FrameworkAdapter {
    * to DOM-returning functions.
    *
    * @param typeDefaults - Vue type defaults with possible component references
+   * @param gridEl - Owning grid, so filter panels (attached to `document.body`) keep its app context
    * @returns Processed TypeDefault record
    */
   processTypeDefaults<TRow = unknown>(
     typeDefaults: Record<string, TypeDefault<TRow>>,
+    gridEl?: HTMLElement,
   ): Record<string, BaseTypeDefault<TRow>> {
     const processed: Record<string, BaseTypeDefault<TRow>> = {};
 
@@ -680,7 +682,7 @@ export class GridAdapter implements FrameworkAdapter {
       if (config.filterPanelRenderer && filterPanelTypeDefaultBridge) {
         processedConfig.filterPanelRenderer = filterPanelTypeDefaultBridge(
           config.filterPanelRenderer,
-          undefined,
+          gridEl,
           this.bridgeContext,
         );
       }
@@ -1139,6 +1141,7 @@ export class GridAdapter implements FrameworkAdapter {
 
     // Cell cache for this field - maps cell element to its teleport key
     const cellCache = new WeakMap<HTMLElement, CellTeleportCache>();
+    const gridEl = resolveOwningGrid(element);
 
     return (ctx: CellRenderContext<TRow, TValue>) => {
       const cellEl = (ctx as any).cellEl as HTMLElement | undefined;
@@ -1158,7 +1161,7 @@ export class GridAdapter implements FrameworkAdapter {
         // Create reactive context that can be updated
         let currentCtx = ctx as CellRenderContext<unknown, unknown>;
 
-        const teleportKey = renderToContainer(container, renderFn(currentCtx));
+        const teleportKey = renderToContainer(container, renderFn(currentCtx), undefined, gridEl);
 
         // Store in cache with update function
         cellCache.set(cellEl, {
@@ -1176,7 +1179,12 @@ export class GridAdapter implements FrameworkAdapter {
       // Fallback: create container without caching
       const container = createTeleportContainer('vue-cell-renderer');
 
-      const teleportKey = renderToContainer(container, renderFn(ctx as CellRenderContext<unknown, unknown>));
+      const teleportKey = renderToContainer(
+        container,
+        renderFn(ctx as CellRenderContext<unknown, unknown>),
+        undefined,
+        gridEl,
+      );
       this.teleportKeys.push(teleportKey);
 
       return container;
@@ -1200,13 +1208,18 @@ export class GridAdapter implements FrameworkAdapter {
     // attached). This lets us install the `before-edit-close` listener
     // eagerly so synchronous dispatches (e.g. from tests or programmatic
     // row-exit calls during the same task) are captured.
-    const gridEl = (element.closest('tbw-grid, [data-tbw-grid]') as HTMLElement | null) ?? undefined;
+    const gridEl = resolveOwningGrid(element);
 
     // Return a function that creates the editor element
     return (ctx: ColumnEditorContext<TRow, TValue>): HTMLElement => {
       const container = createTeleportContainer('vue-cell-editor');
 
-      const teleportKey = renderToContainer(container, editorFn(ctx as ColumnEditorContext<unknown, unknown>));
+      const teleportKey = renderToContainer(
+        container,
+        editorFn(ctx as ColumnEditorContext<unknown, unknown>),
+        undefined,
+        gridEl,
+      );
       // Track for per-cell cleanup via releaseCell
       this.editorTeleportKeys.set(container, teleportKey);
 

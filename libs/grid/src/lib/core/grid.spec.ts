@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGrid, queryGrid } from '../../public';
 import { DataGridElement } from './grid';
 
@@ -267,6 +267,21 @@ describe('DataGridElement', () => {
       expect(calls.filter((c) => c === 'begin').length).toBe(1);
       expect(calls.filter((c) => c === 'end').length).toBe(1);
       expect(grid._rowPool.length).toBe(0);
+    });
+
+    it('passes itself to adapter.processConfig so adapters can bind out-of-grid renderers (#832)', () => {
+      const grid = document.createElement('tbw-grid') as DataGridElement;
+      const processConfig = vi.fn((config: object) => config);
+      grid.__frameworkAdapter = {
+        canHandle: () => false,
+        createRenderer: () => () => null,
+        createEditor: () => () => document.createElement('input'),
+        processConfig,
+      };
+
+      grid.gridConfig = { columns: [] };
+
+      expect(processConfig).toHaveBeenCalledWith(expect.anything(), grid);
     });
 
     it('unmounts loading overlays when the adapter has no releaseCell hook', () => {

@@ -1,7 +1,7 @@
 /**
  * Tests for GridAdapter registration and lookup
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, onUnmounted } from 'vue';
 
 // Side-effect imports: install detail / responsive / editing / filtering
@@ -16,6 +16,7 @@ import '../features/responsive';
 
 import { detailRegistry } from './detail-panel-registry';
 import { cardRegistry } from './responsive-card-registry';
+import { resetBridge, setTeleportManager } from './teleport-bridge';
 import {
   clearFieldRegistries,
   getColumnEditor,
@@ -1660,6 +1661,32 @@ describe('GridAdapter', () => {
       const params = { column: { field: 'name' }, currentFilter: null };
       (result.typeDefaults!['custom'].filterPanelRenderer as (...args: unknown[]) => void)(container, params);
       expect(container.children.length).toBeGreaterThan(0);
+    });
+
+    // #832: the panel is attached to document.body, so only the explicit owner can route it.
+    it('should route a typeDefaults filterPanelRenderer to the owning grid when several grids are mounted', async () => {
+      const [grid1, grid2] = [document.createElement('tbw-grid'), document.createElement('tbw-grid')];
+      const managers = [grid1, grid2].map((grid) => {
+        document.body.appendChild(grid);
+        const tm = { renderTeleport: vi.fn(), removeTeleport: vi.fn(), clear: vi.fn() };
+        setTeleportManager(grid, tm);
+        return tm;
+      });
+      try {
+        const result = new GridAdapter().processConfig(
+          { typeDefaults: { custom: { filterPanelRenderer: () => h('div', 'panel') } } } as never,
+          grid2,
+        );
+        const panel = document.createElement('div');
+        document.body.appendChild(panel);
+        (result.typeDefaults!['custom'].filterPanelRenderer as (...args: unknown[]) => void)(panel, {});
+        await Promise.resolve();
+
+        expect(managers[0].renderTeleport).not.toHaveBeenCalled();
+        expect(managers[1].renderTeleport).toHaveBeenCalledTimes(1);
+      } finally {
+        resetBridge();
+      }
     });
 
     it('should produce working DOM from typeDefaults component editor via processGridConfig', () => {

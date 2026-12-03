@@ -297,6 +297,8 @@ or cached state.
      `bun .github/skills/qa/scripts/mutation-check.ts --file <src> --spec <filter> --find <fixed> --replace <broken>`.
      It must print `KILLED`. `--spec` takes space-separated patterns; runs bypass the Nx cache (a replayed
      verdict for an identical mutant reported a false `SURVIVED` in PR #639), and a filter matching no file exits 2.
+     It runs in `--project grid` by default: pass `--project grid-vue` (etc.) for adapter specs, or every filter
+     "matches no test files".
      A fix with several guards (e.g. "window moved" OR "width changed") needs one mutant
      per guard, and each test must use an input that ONLY its guard catches. In the #598 release QA, the first
      resize test survived because its scroll also moved the window.

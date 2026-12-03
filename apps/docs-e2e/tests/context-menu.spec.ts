@@ -28,6 +28,33 @@ test.describe('Context Menu Demos', () => {
     }
   });
 
+  test('ContextMenuWithSubmenusDemo — submenu arrow is vertically centered with the label (#935)', async ({ page }) => {
+    await openDemo(page, 'context-menu/ContextMenuWithSubmenusDemo');
+    await rightClickCell(page, 0, 0);
+
+    const item = page.locator('.tbw-context-menu [role="menuitem"][aria-haspopup]').first();
+    await expect(item).toBeVisible({ timeout: 3000 });
+    const label = await item.locator('.tbw-context-menu-label').boundingBox();
+    expect(label).not.toBeNull();
+
+    // The default arrow is a `::before` glyph, which has no DOM rect — read its box via CDP.
+    const cdp = await page.context().newCDPSession(page);
+    const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
+    const { nodeId } = await cdp.send('DOM.querySelector', {
+      nodeId: root.nodeId,
+      selector: '.tbw-context-menu [role="menuitem"][aria-haspopup] .tbw-context-menu-arrow',
+    });
+    const { node } = await cdp.send('DOM.describeNode', { nodeId, depth: 1 });
+    const before = node.pseudoElements?.find((p) => p.pseudoType === 'before');
+    expect(before).toBeDefined();
+    const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: before!.backendNodeId });
+    const ys = [model.border[1], model.border[3], model.border[5], model.border[7]];
+    const arrowCenter = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const labelCenter = label!.y + label!.height / 2;
+
+    expect(Math.abs(arrowCenter - labelCenter)).toBeLessThanOrEqual(0.5);
+  });
+
   test('ContextMenuEventsDemo — right-click fires events to log', async ({ page }) => {
     await openDemo(page, 'context-menu/ContextMenuEventsDemo');
 

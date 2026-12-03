@@ -28,6 +28,8 @@ On a local failure Playwright serves the HTML report on :9323 and waits for Ctrl
 
 **Quick visual check of a demo** (e.g. new CSS): drop a throwaway `apps/docs-e2e/tests/tmp-*.spec.ts` with `test.use({ deviceScaleFactor: 3 })` and `locator.screenshot({ path: '<ABSOLUTE path>/tmp/x.png' })`, run it with the command above, view the PNG, then delete the spec. Relative screenshot paths do not resolve against the spec or the repo root — use an absolute path.
 
+**Asserting a pseudo-element's geometry** (e.g. a `[data-icon]::before` glyph's alignment): `::before` has no DOM rect, and its host span's rect can be centred while the glyph isn't. Read the box via CDP: `newCDPSession(page)` → `DOM.getDocument({ depth: -1, pierce: true })` → `DOM.querySelector` → `DOM.describeNode({ nodeId, depth: 1 })` → `pseudoElements.find(p => p.pseudoType === 'before')` → `DOM.getBoxModel({ backendNodeId })`. Example: `context-menu.spec.ts` (#935).
+
 ## Promo recording (`@promo`)
 
 The `@promo` tests in `apps/docs-e2e/tests/promo/` are **normal CI tests** that also double as

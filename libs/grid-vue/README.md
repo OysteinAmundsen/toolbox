@@ -370,7 +370,7 @@ const plugins = markRaw([new SelectionPlugin({ mode: 'range' })]);
 
 ### useGrid
 
-Access grid methods and state programmatically:
+Access grid methods and state programmatically. Call it in the component that renders `<TbwGrid>` or in any component nested inside it:
 
 ```vue
 <script setup lang="ts">

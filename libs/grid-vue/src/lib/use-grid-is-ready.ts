@@ -12,7 +12,43 @@
  */
 
 import type { DataGridElement } from '@toolbox-web/grid';
-import { onBeforeUnmount, onMounted, ref, type Ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
+
+/**
+ * Run `bind` for the grid `getGrid` resolves once the calling component has
+ * mounted, and again whenever that grid changes. That happens when a `<TbwGrid>`
+ * rendered by the calling component mounts or unmounts later (`v-if`). The cleanup
+ * returned by `bind` runs before each rebind and on unmount.
+ *
+ * @internal
+ */
+export function watchGrid<G extends object = DataGridElement>(
+  getGrid: () => G | null,
+  bind: (grid: G | null) => (() => void) | void,
+): void {
+  let mounted = false;
+  let current: G | null = null;
+  let cleanup: (() => void) | void;
+  const rebind = (grid: G | null): void => {
+    cleanup?.();
+    current = grid;
+    cleanup = bind(grid);
+  };
+
+  onMounted(() => {
+    mounted = true;
+    rebind(getGrid());
+  });
+  // Only the injected/owner ref is reactive; selector lookups never re-trigger.
+  watch(getGrid, (grid) => {
+    if (mounted && grid !== current) rebind(grid);
+  });
+  onBeforeUnmount(() => {
+    mounted = false;
+    cleanup?.();
+    cleanup = undefined;
+  });
+}
 
 /**
  * Resolve `true` once the grid element returned by `getGrid` has completed
@@ -22,20 +58,19 @@ import { onBeforeUnmount, onMounted, ref, type Ref } from 'vue';
  */
 export function useGridIsReady(getGrid: () => DataGridElement | null): Ref<boolean> {
   const isReady = ref(false) as Ref<boolean>;
-  let disposed = false;
 
-  onMounted(() => {
-    const grid = getGrid();
+  watchGrid(getGrid, (grid) => {
+    isReady.value = false;
     if (!grid) return;
+    let live = true;
     // `ready` is optional on the element type and genuinely absent until the
     // custom element upgrades, so unwrap through `Promise.resolve`.
     Promise.resolve(grid.ready?.()).then(() => {
-      if (!disposed) isReady.value = true;
+      if (live) isReady.value = true;
     });
-  });
-
-  onBeforeUnmount(() => {
-    disposed = true;
+    return () => {
+      live = false;
+    };
   });
 
   return isReady;

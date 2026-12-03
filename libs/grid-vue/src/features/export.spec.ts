@@ -143,6 +143,17 @@ describe('@toolbox-web/grid-vue/features/export', () => {
     cleanup();
   });
 
+  it('warns that no grid resolved (not that the plugin is missing) when there is no grid', () => {
+    const { api, cleanup } = mountComposable(undefined, null);
+
+    api().exportToCsv();
+
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('No grid resolved for useGridExport()'));
+    expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('ExportPlugin not found'));
+
+    cleanup();
+  });
+
   it('returns safe defaults for readers when the plugin is absent', () => {
     const { api, cleanup } = mountComposable(undefined, makeGridEl(undefined));
 

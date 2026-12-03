@@ -13,6 +13,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GridElementContext } from '../lib/grid-element-context';
+import { resetBridge, setPortalManager } from '../lib/portal-bridge';
 import { useGridFiltering, type FilteringMethods } from './filtering';
 
 // ---------------------------------------------------------------------------
@@ -95,6 +96,12 @@ function renderHook(selector?: string, gridEl?: HTMLElement | null) {
 // ---------------------------------------------------------------------------
 
 describe('@toolbox-web/grid-react/features/filtering', () => {
+  /** Attach a factory-created plugin to a bare grid element (only the owner tracking matters). */
+  const attachTo = (plugin: unknown, grid: HTMLElement): void =>
+    (plugin as { attach(g: HTMLElement): void }).attach(grid);
+  const userConfigOf = (plugin: unknown) =>
+    (plugin as { userConfig: { filterPanelRenderer: (c: HTMLElement, p: unknown) => void } }).userConfig;
+
   let warnSpy: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
     warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -140,6 +147,36 @@ describe('@toolbox-web/grid-react/features/filtering', () => {
       // result and then poking at the public surface: just verifying the
       // factory accepts the input is enough for branch coverage.
       expect(plugin).toBeDefined();
+    });
+
+    it('portals a React filter panel into the owning grid while several grids are mounted (#826)', () => {
+      const mockManager = () => ({
+        renderPortal: vi.fn(),
+        removePortal: vi.fn(),
+        beginBatch: vi.fn(),
+        endBatch: vi.fn(),
+        clear: vi.fn(),
+      });
+      const [gridA, gridB] = [document.createElement('tbw-grid'), document.createElement('tbw-grid')];
+      const [pmA, pmB] = [mockManager(), mockManager()];
+      setPortalManager(gridA, pmA);
+      setPortalManager(gridB, pmB);
+      try {
+        const plugin = createPluginFromFeature('filtering', {
+          filterPanelRenderer: (params: { field: string }) => createElement('span', null, params.field),
+        });
+        attachTo(plugin, gridB);
+        const { filterPanelRenderer } = userConfigOf(plugin);
+
+        // The panel lives in document.body, outside both grids.
+        const panel = document.body.appendChild(document.createElement('div'));
+        filterPanelRenderer(panel, { field: 'name' });
+
+        expect(pmB.renderPortal).toHaveBeenCalledTimes(1);
+        expect(pmA.renderPortal).not.toHaveBeenCalled();
+      } finally {
+        resetBridge();
+      }
     });
   });
 

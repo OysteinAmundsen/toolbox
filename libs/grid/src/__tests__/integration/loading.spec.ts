@@ -166,6 +166,24 @@ describe('Loading State', () => {
       expect(loader).toBeTruthy();
       expect(loader?.textContent).toBe('Please wait');
     });
+
+    it('releases adapter content on hide and re-renders the overlay on the next show (#826)', async () => {
+      const renderer = vi.fn(() => document.createElement('div'));
+      grid.gridConfig = { ...grid.gridConfig, loadingRenderer: renderer };
+      await grid.ready();
+      const unmount = vi.fn();
+      grid.__frameworkAdapter = { unmount };
+
+      grid.loading = true;
+      const first = grid.querySelector('.tbw-loading-overlay');
+      grid.loading = false;
+
+      expect(unmount).toHaveBeenCalledWith(first);
+      // Adapters drop the portals of detached containers, so a re-shown cached overlay would be empty.
+      grid.loading = true;
+      expect(grid.querySelector('.tbw-loading-overlay')).not.toBe(first);
+      expect(renderer).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe('Row-level loading', () => {

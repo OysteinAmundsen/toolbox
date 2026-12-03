@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../features/editing';
 
 import type { GridConfig } from './react-column-config';
+import { resetBridge, setPortalManager } from './portal-bridge';
 import {
   cleanupConfigRootsIn,
   processGridConfig,
@@ -265,6 +266,44 @@ describe('react-column-config', () => {
   // #region processGridConfig
 
   describe('processGridConfig', () => {
+    it('portals loading and empty renderers into the grid from getGrid while several grids are mounted (#826)', () => {
+      const { createElement } = require('react');
+      const gridA = document.createElement('tbw-grid');
+      const gridB = document.createElement('tbw-grid');
+      const pmA = {
+        renderPortal: vi.fn(),
+        removePortal: vi.fn(),
+        beginBatch: vi.fn(),
+        endBatch: vi.fn(),
+        clear: vi.fn(),
+      };
+      const pmB = {
+        renderPortal: vi.fn(),
+        removePortal: vi.fn(),
+        beginBatch: vi.fn(),
+        endBatch: vi.fn(),
+        clear: vi.fn(),
+      };
+      setPortalManager(gridA, pmA);
+      setPortalManager(gridB, pmB);
+      try {
+        const processed = processGridConfig(
+          {
+            loadingRenderer: () => createElement('span', null, 'loading'),
+            emptyRenderer: () => createElement('span', null, 'empty'),
+          },
+          () => gridB,
+        );
+        (processed!.loadingRenderer as (ctx: unknown) => unknown)({ size: 'large' });
+        (processed!.emptyRenderer as (ctx: unknown) => unknown)({ sourceRowCount: 0, filteredOut: false });
+
+        expect(pmB.renderPortal).toHaveBeenCalledTimes(2);
+        expect(pmA.renderPortal).not.toHaveBeenCalled();
+      } finally {
+        resetBridge();
+      }
+    });
+
     it('should return undefined for undefined config', () => {
       expect(processGridConfig(undefined)).toBeUndefined();
     });

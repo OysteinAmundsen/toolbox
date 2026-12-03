@@ -2498,8 +2498,13 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
         this.#loadingOverlayEl = createLoadingOverlay(this.#effectiveConfig?.loadingRenderer);
       }
       showLoadingOverlay(gridRoot, this.#loadingOverlayEl);
-    } else {
+    } else if (this.#loadingOverlayEl) {
+      // Recreate on the next show (like the empty overlay): framework adapters
+      // drop the portals of detached containers, so a re-shown cached overlay
+      // would come back empty. Release adapter content while still connected.
+      this.__frameworkAdapter?.unmount?.(this.#loadingOverlayEl);
       hideLoadingOverlay(this.#loadingOverlayEl);
+      this.#loadingOverlayEl = undefined;
     }
   }
 

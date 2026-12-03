@@ -43,7 +43,7 @@ import type { ReactNode } from 'react';
 import { useCallback, useContext } from 'react';
 import { registerFeature } from '../lib/feature-registry';
 import { GridElementContext } from '../lib/grid-element-context';
-import { removeFromContainer, renderToContainer } from '../lib/portal-bridge';
+import { createGridResolver, removeFromContainer, renderToContainer } from '../lib/portal-bridge';
 import { registerFilterPanelTypeDefaultBridge } from '../lib/react-grid-adapter';
 import { useGridIsReady } from '../lib/use-grid-is-ready';
 
@@ -61,8 +61,8 @@ export type { _Augmentation as _FilteringAugmentation } from '@toolbox-web/grid/
 registerFeature(
   'filtering',
   (rawConfig) => {
-    if (typeof rawConfig === 'boolean') return new FilteringPlugin();
-    if (!rawConfig) return new FilteringPlugin();
+    const owner = createGridResolver();
+    if (typeof rawConfig === 'boolean' || !rawConfig) return owner.track(new FilteringPlugin());
 
     const config = rawConfig as FilterConfig & { filterPanelRenderer?: unknown };
     const options = { ...config } as FilterConfig;
@@ -79,13 +79,14 @@ registerFeature(
 
         const wrapper = document.createElement('div');
         wrapper.style.display = 'contents';
-        const key = renderToContainer(wrapper, reactFn(params) as React.ReactElement);
+        // The panel usually lives in `document.body`, outside the grid.
+        const key = renderToContainer(wrapper, reactFn(params) as React.ReactElement, undefined, owner.resolve());
         containerKeys.set(container, key);
         container.appendChild(wrapper);
       };
     }
 
-    return new FilteringPlugin(options);
+    return owner.track(new FilteringPlugin(options));
   },
   { override: true },
 );

@@ -572,6 +572,7 @@ export class GridAdapter implements FrameworkAdapter {
               cached.container,
               currentRenderFn(ctx as CellRenderContext<unknown, unknown>),
               cached.portalKey,
+              gridEl ?? undefined,
             );
             return cached.container;
           }

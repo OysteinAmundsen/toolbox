@@ -38,7 +38,7 @@ import type { ReactNode } from 'react';
 import type { MasterDetailConfig as ReactMasterDetailConfig } from '../lib/feature-props';
 import { registerFeature } from '../lib/feature-registry';
 import { getDetailRenderer, type DetailPanelContext } from '../lib/grid-detail-panel';
-import { removeFromContainer, renderToContainer } from '../lib/portal-bridge';
+import { createGridResolver, removeFromContainer, renderToContainer } from '../lib/portal-bridge';
 import { registerPostMountRefresh } from '../lib/post-mount-refresh-hooks';
 import { registerDetailRendererBridge } from '../lib/react-grid-adapter';
 
@@ -111,8 +111,9 @@ registerFeature(
   (rawConfig) => {
     const options = rawConfig == null || typeof rawConfig === 'boolean' ? {} : (rawConfig as ReactMasterDetailConfig);
     const userRenderer = options.detailRenderer;
+    const owner = createGridResolver();
     if (typeof userRenderer !== 'function') {
-      return new MasterDetailPlugin(options as MasterDetailConfig);
+      return owner.track(new MasterDetailPlugin(options as MasterDetailConfig));
     }
 
     const portalKeys = new Set<string>();
@@ -126,14 +127,13 @@ registerFeature(
       if (result instanceof HTMLElement) return result;
       const host = document.createElement('div');
       host.className = 'react-detail-panel';
-      const key = renderToContainer(host, result as ReactNode);
+      const key = renderToContainer(host, result as ReactNode, undefined, owner.resolve());
       portalKeys.add(key);
       return host;
     };
 
-    return new MasterDetailPluginWithCleanup(
-      { ...(options as MasterDetailConfig), detailRenderer: bridged },
-      portalKeys,
+    return owner.track(
+      new MasterDetailPluginWithCleanup({ ...(options as MasterDetailConfig), detailRenderer: bridged }, portalKeys),
     );
   },
   { override: true },

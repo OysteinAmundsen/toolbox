@@ -32,6 +32,7 @@ const keyToGrid = new Map<string, HTMLElement>();
 const fallbackRoots = new Map<string, Root>();
 
 let nextKey = 0;
+let warnedOrphanFallback = false;
 const stableCallbackPaths = Symbol.for('@toolbox-web/grid-react:stable-callback-paths/v1');
 
 type CallbackFactory = { [stableCallbackPaths]?: Array<readonly string[]> };
@@ -148,6 +149,14 @@ export function renderToContainer(
   } else {
     let root = fallbackRoots.get(key);
     if (!root) {
+      if (!grid && portalManagers.size > 1 && !warnedOrphanFallback) {
+        warnedOrphanFallback = true;
+        console.warn(
+          '[tbw-grid:react] A renderer mounted outside every DataGrid React tree: its owning grid could not be ' +
+            'resolved while several DataGrids are mounted, so React context (router, theme, query client) is ' +
+            'unavailable to it. Please report this with the renderer type.',
+        );
+      }
       root = createRoot(container);
       fallbackRoots.set(key, root);
     }
@@ -249,8 +258,15 @@ export function clearAllContainers(): void {
  * The wrapper is a `<div style="display:contents">` so it imposes no layout.
  * Each call mounts a fresh portal — call sites that need to update the same
  * container instead should use `renderToContainer` directly with `existingKey`.
+ *
+ * @param getGrid - Resolves the owning grid. The wrapper is still detached when
+ *   it mounts, so without it the bridge cannot find the grid's PortalManager
+ *   once two or more grids are mounted.
  */
-export function createNodeBridge<TCtx>(reactFn: (ctx: TCtx) => ReactNode): (ctx: TCtx) => HTMLElement | null {
+export function createNodeBridge<TCtx>(
+  reactFn: (ctx: TCtx) => ReactNode,
+  getGrid?: (ctx: TCtx) => HTMLElement | undefined,
+): (ctx: TCtx) => HTMLElement | null {
   return (ctx) => {
     const node = reactFn(ctx);
     if (node == null || node === false) return null;
@@ -262,10 +278,63 @@ export function createNodeBridge<TCtx>(reactFn: (ctx: TCtx) => ReactNode): (ctx:
     if (node instanceof HTMLElement) return node;
     const wrapper = document.createElement('div');
     wrapper.style.display = 'contents';
-    renderToContainer(wrapper, node);
+    renderToContainer(wrapper, node, undefined, getGrid?.(ctx));
     return wrapper;
   };
 }
+
+/**
+ * Captures the grid a feature plugin attaches to. Feature factories only see
+ * the raw config, and their renderer contexts (filter panel params, group
+ * header params, detail/card rows) carry no grid reference, so the bridged
+ * renderers read the owning grid from here to portal into its React tree.
+ *
+ * A changed `gridConfig.features` value re-runs the factory, but core keeps
+ * the cached instance and adopts the fresh one's config through
+ * `refreshUserConfigFrom`. The fresh instance is never attached, so its
+ * resolver then follows the adopting instance's grid. Factories must track
+ * every instance they return, so any cached instance can hand its grid on.
+ */
+export function createGridResolver(): {
+  resolve: () => HTMLElement | undefined;
+  track: <TPlugin extends { attach(grid: HTMLElement): void }>(plugin: TPlugin) => TPlugin;
+} {
+  const state: OwnerState = {};
+  return {
+    resolve: () => state.grid ?? state.adoptedBy?.grid,
+    track: (plugin) => {
+      ownerStates.set(plugin, state);
+      const tracked: AdoptingPlugin = plugin;
+      const attach = tracked.attach;
+      tracked.attach = function (this: AdoptingPlugin, gridEl: HTMLElement) {
+        state.grid = gridEl;
+        attach.call(this, gridEl);
+      };
+      const refresh = tracked.refreshUserConfigFrom;
+      if (refresh) {
+        tracked.refreshUserConfigFrom = function (this: AdoptingPlugin, other: object) {
+          refresh.call(this, other);
+          const adopted = ownerStates.get(other);
+          if (adopted && adopted !== state) adopted.adoptedBy = state;
+        };
+      }
+      return plugin;
+    },
+  };
+}
+
+interface OwnerState {
+  grid?: HTMLElement;
+  adoptedBy?: OwnerState;
+}
+
+type AdoptingPlugin = {
+  attach(grid: HTMLElement): void;
+  refreshUserConfigFrom?(other: object): void;
+};
+
+/** Plugin instance → resolver state, so an adopting instance can find the adopted one's. */
+const ownerStates = new WeakMap<object, OwnerState>();
 
 /**
  * Reset the key counter. Only use in tests.
@@ -285,6 +354,7 @@ export function resetBridge(): void {
   portalManagers.clear();
   keyToGrid.clear();
   nextKey = 0;
+  warnedOrphanFallback = false;
 }
 
 // #endregion

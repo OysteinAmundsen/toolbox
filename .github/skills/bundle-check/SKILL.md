@@ -27,7 +27,7 @@ Verify that the grid library build stays within its budget constraints.
 bun nx build grid
 ```
 
-The Vite `bundleBudget` plugin (`tools/vite-bundle-budget.ts`) runs during this build and **exits non-zero** if `index.js` exceeds the hard limits (170 kB raw / 51 kB gzipped). A clean build means the hard budget already passed; a failed build prints the exact offending size.
+The Vite `bundleBudget` plugin (`tools/vite-bundle-budget.mts`) runs during this build and **exits non-zero** if `index.js` exceeds the hard limits (170 kB raw / 51 kB gzipped). A clean build means the hard budget already passed; a failed build prints the exact offending size.
 
 ### 2. Print Exact Sizes
 
@@ -141,7 +141,7 @@ Individual plugins are separate entry points. The `tools/build-size-report.ts` t
 
 ## Bundle Composition (build-enforced + runtime smoke)
 
-Where code lives is a global rule (`development-principles.instructions.md` → "Bundle Composition"). The build enforces the structural half via `tools/vite-core-imports.ts`, which runs in the per-plugin ESM and UMD builds:
+Where code lives is a global rule (`development-principles.instructions.md` → "Bundle Composition"). The build enforces the structural half via `tools/vite-core-imports.mts`, which runs in the per-plugin ESM and UMD builds:
 
 | Build failure                                           | Meaning                                                                           | Fix                                                                                       |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -150,7 +150,7 @@ Where code lives is a global rule (`development-principles.instructions.md` → 
 | `[core-imports] … which the built core does not export` | A plugin imports a public name that `index.js` doesn't export                     | Check `src/index.ts` re-exports                                                           |
 | `[core-imports] … unexpected external import`           | Something other than `@toolbox-web/grid` (or a plugin dep, ESM) went external     | Find the import; plugin-shared code belongs in `plugins/shared/`                          |
 
-A green build does not prove the bundles **run**. After touching `vite.config.ts`, `tools/vite-core-imports.ts`, `public.ts`, or a plugin's core imports, run the dist smoke test. It loads core and every plugin bundle (ESM and UMD) in happy-dom and drives a real grid:
+A green build does not prove the bundles **run**. After touching `vite.config.ts`, `tools/vite-core-imports.mts`, `public.ts`, or a plugin's core imports, run the dist smoke test. It loads core and every plugin bundle (ESM and UMD) in happy-dom and drives a real grid:
 
 ```bash
 bun nx build grid

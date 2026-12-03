@@ -568,7 +568,7 @@ export function sortPivotMulti(rows: PivotRow[], configs: PivotSortConfig[], val
     for (let i = 0; i < configs.length; i++) {
       const cfg = configs[i];
       const dir = cfg.direction === 'desc' ? -1 : 1;
-      let cmp = 0;
+      let cmp: number;
 
       if (cfg.by === 'value') {
         const accessor = accessors[i] as (row: PivotRow) => number;

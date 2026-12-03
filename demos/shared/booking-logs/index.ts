@@ -5,7 +5,7 @@
  * imports from `./vite-plugin` directly because it needs Node-only APIs.
  */
 
-export { DATASET_SIZE, NEWEST_TIMESTAMP_MS, ROW_INTERVAL_MS, SEED, generateRow } from './generator';
+export { DATASET_SIZE, NEWEST_TIMESTAMP_MS, ROW_INTERVAL_MS, SEED, generateRow } from './generator.mts';
 export { buildHttpTrace, type HttpTrace } from './http-trace';
 export * from './types';
-export { LEVELS, METHODS, REGIONS, SERVICES, STATUS_CODES } from './vocab';
+export { LEVELS, METHODS, REGIONS, SERVICES, STATUS_CODES } from './vocab.mts';

@@ -5,7 +5,7 @@ import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping';
 import MagicString from 'magic-string';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 // eslint-disable-next-line @nx/enforce-module-boundaries -- Test the shared build helper through its grid consumer.
-import { rewriteDtsSpecifiers } from '../../../tools/vite-dts-esm-specifiers';
+import { rewriteDtsSpecifiers } from '../../../tools/vite-dts-esm-specifiers.mts';
 
 describe('rewriteDtsSpecifiers', () => {
   let tempDirectory: string;

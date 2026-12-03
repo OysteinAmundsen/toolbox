@@ -64,7 +64,7 @@ USE_DIST=true bun nx serve demo-react
 ## Adding a new demo
 
 1. Create `demos/shared/<demo-name>/` with data, types, styles. Add `<demo-name>` to the
-   `demoNames` array in [`demos/shared/resolve-aliases.ts`](./shared/resolve-aliases.ts).
+   `demoNames` array in [`demos/shared/resolve-aliases.mts`](./shared/resolve-aliases.mts).
 2. For each framework, add a route module under `src/demos/<demo-name>/` and register it
    in the framework's shell (`shell/App.tsx`, `shell/router.ts`, `shell/App.vue`,
    or `app.routes.ts`).

@@ -1,13 +1,13 @@
 import { resolve } from 'path';
 import { defineConfig } from 'vite';
-import { bookingLogsApiPlugin } from '../shared/booking-logs/vite-plugin';
-import { getResolveAliases } from '../shared/resolve-aliases';
+import { bookingLogsApiPlugin } from '../shared/booking-logs/vite-plugin.mts';
+import { getResolveAliases } from '../shared/resolve-aliases.mts';
 import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
 
 export default defineConfig({
-  root: resolve(__dirname),
+  root: resolve(import.meta.dirname),
   resolve: {
-    alias: getResolveAliases(__dirname),
+    alias: getResolveAliases(import.meta.dirname),
   },
   plugins: [bookingLogsApiPlugin(), nxReadySignal()],
   server: {
@@ -15,7 +15,7 @@ export default defineConfig({
     open: false,
   },
   build: {
-    outDir: resolve(__dirname, '../../dist/demos/vanilla'),
+    outDir: resolve(import.meta.dirname, '../../dist/demos/vanilla'),
     emptyOutDir: true,
   },
 });

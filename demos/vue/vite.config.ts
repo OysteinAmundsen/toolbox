@@ -1,11 +1,11 @@
 import vue from '@vitejs/plugin-vue';
 import { resolve } from 'path';
 import { defineConfig } from 'vite';
-import { getResolveAliases } from '../shared/resolve-aliases';
+import { getResolveAliases } from '../shared/resolve-aliases.mts';
 import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
 
 export default defineConfig({
-  root: resolve(__dirname),
+  root: resolve(import.meta.dirname),
   plugins: [
     vue({
       template: {
@@ -18,14 +18,14 @@ export default defineConfig({
     nxReadySignal(),
   ],
   resolve: {
-    alias: getResolveAliases(__dirname, { includeVue: true }),
+    alias: getResolveAliases(import.meta.dirname, { includeVue: true }),
   },
   server: {
     port: 4100,
     open: false,
   },
   build: {
-    outDir: resolve(__dirname, '../../dist/demos/vue'),
+    outDir: resolve(import.meta.dirname, '../../dist/demos/vue'),
     emptyOutDir: true,
   },
 });

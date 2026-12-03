@@ -16,8 +16,8 @@
       "inputs": [
         "production",
         "^production",
-        "{workspaceRoot}/tools/vite-dts-esm-specifiers.ts",
-        "{workspaceRoot}/tools/vite-post-minify.ts"
+        "{workspaceRoot}/tools/vite-dts-esm-specifiers.mts",
+        "{workspaceRoot}/tools/vite-post-minify.mts"
       ],
       "defaultConfiguration": "production",
       "dependsOn": ["typecheck"],
@@ -41,8 +41,8 @@
         {
           "externalDependencies": ["vitest"]
         },
-        "{workspaceRoot}/tools/vite-dts-esm-specifiers.ts",
-        "{workspaceRoot}/tools/vite-post-minify.ts"
+        "{workspaceRoot}/tools/vite-dts-esm-specifiers.mts",
+        "{workspaceRoot}/tools/vite-post-minify.mts"
       ],
       "outputs": ["{projectRoot}/{options.coverage.reportsDirectory}", "{workspaceRoot}/coverage/libs/grid"],
       "options": {

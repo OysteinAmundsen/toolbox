@@ -60,7 +60,7 @@
     "@swc-node/register",
     "@swc/helpers",
     "eslint-config-prettier",
-    "eslint-plugin-import",
+    "eslint-plugin-import-x",
     "eslint-plugin-playwright",
     "pagefind",
     // Resolved by Vite/Astro internally, never imported by name.

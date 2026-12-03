@@ -11,9 +11,9 @@ import type { Alias } from 'vite';
  *
  * Usage in vite.config.ts:
  * ```typescript
- * import { getResolveAliases } from '../../shared/resolve-aliases';
+ * import { getResolveAliases } from '../../shared/resolve-aliases.mts';
  * export default defineConfig({
- *   resolve: { alias: getResolveAliases(__dirname) }
+ *   resolve: { alias: getResolveAliases(import.meta.dirname) }
  * });
  * ```
  *
@@ -34,7 +34,7 @@ export const USE_DIST = process.env.USE_DIST === 'true';
 /**
  * Get Vite resolve aliases for a demo application.
  *
- * @param demoDir - The __dirname of the demo's vite.config.ts
+ * @param demoDir - The directory (`import.meta.dirname`) of the demo's vite.config.ts
  * @param options - Configuration options
  * @returns Array of Vite alias configurations
  */

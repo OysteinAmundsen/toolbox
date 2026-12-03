@@ -92,7 +92,7 @@ export type { <PluginName>Config } from './types';
 
 Make the plugin discoverable as both an individual entry point and via the all-plugins barrel:
 
-1. **`libs/grid/vite.config.ts`** — Add a new key to the `entry` map of the form `'plugins/<plugin-name>': resolve(__dirname, 'src/lib/plugins/<plugin-name>/index.ts')`. This produces a tree-shakeable subpath import (`@toolbox-web/grid/plugins/<plugin-name>`).
+1. **`libs/grid/vite.config.ts`** — Add a new key to the `entry` map of the form `'plugins/<plugin-name>': resolve(import.meta.dirname, 'src/lib/plugins/<plugin-name>/index.ts')`. This produces a tree-shakeable subpath import (`@toolbox-web/grid/plugins/<plugin-name>`).
 2. **`libs/grid/src/all.ts`** — Add `export * from './lib/plugins/<plugin-name>';` so consumers who import from `@toolbox-web/grid/all` receive the new plugin alongside every other built-in plugin.
 
 ## 6. Register the Feature Module (mandatory)
@@ -136,7 +136,7 @@ export type _Augmentation = true;
 
 Then wire it up:
 
-1. **`libs/grid/vite.config.ts`** — Add `'features/<plugin-name>': resolve(__dirname, 'src/lib/features/<plugin-name>.ts')` to the `entry` map.
+1. **`libs/grid/vite.config.ts`** — Add `'features/<plugin-name>': resolve(import.meta.dirname, 'src/lib/features/<plugin-name>.ts')` to the `entry` map.
 2. **`libs/grid/src/lib/features/index.ts`** (if a barrel exists) — Re-export the new feature module so `@toolbox-web/grid/features` pulls it in alongside the others.
 3. **`libs/grid/src/lib/features/registry.spec.ts`** — Add a test confirming the feature factory returns a `<PluginName>Plugin` instance for both the boolean and object config shapes.
 

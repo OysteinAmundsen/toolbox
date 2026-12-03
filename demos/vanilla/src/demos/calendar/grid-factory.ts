@@ -128,7 +128,7 @@ export function createCalendarGrid(): CalendarGridHandle {
     applyRowHeight();
     if (!focusTarget) return;
 
-    let pos: { rowIndex: number; colIndex: number } | null = null;
+    let pos: { rowIndex: number; colIndex: number } | null;
     if ('day' in focusTarget) {
       // Resolve the position from the freshly-built row data, NOT from
       // `grid.rows`. The grid setter triggers async processing (sort /

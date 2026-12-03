@@ -3,13 +3,13 @@ import { copyFileSync, mkdirSync, readdirSync, readFileSync } from 'fs';
 import { browserslistToTargets, Features } from 'lightningcss';
 import { dirname, resolve } from 'path';
 import cleanup from 'rollup-plugin-cleanup';
-import { build, BuildOptions, defineConfig, LibraryOptions, Plugin } from 'vite';
+import { build, type BuildOptions, defineConfig, type LibraryOptions, type Plugin } from 'vite';
 import dts from 'vite-plugin-dts';
 import { gzipSync } from 'zlib';
-import { bundleBudget } from '../../tools/vite-bundle-budget';
-import { assertSingleStateCopy, coreImports } from '../../tools/vite-core-imports';
-import { rewriteDtsSpecifiers } from '../../tools/vite-dts-esm-specifiers';
-import { hoistCoreStyles, oxcPostMinify } from '../../tools/vite-post-minify';
+import { bundleBudget } from '../../tools/vite-bundle-budget.mts';
+import { assertSingleStateCopy, coreImports } from '../../tools/vite-core-imports.mts';
+import { rewriteDtsSpecifiers } from '../../tools/vite-dts-esm-specifiers.mts';
+import { hoistCoreStyles, oxcPostMinify } from '../../tools/vite-post-minify.mts';
 
 // These options were migrated by @nx/vite:convert-to-inferred from the project.json file.
 const configValues = { default: {}, development: {}, production: {} };
@@ -23,7 +23,7 @@ const options = {
 };
 
 // Read package.json version for build-time injection
-const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf-8'));
+const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, 'package.json'), 'utf-8'));
 const gridVersion = pkg.version;
 
 // Build-time defines. MUST be applied to the main config AND every nested
@@ -88,13 +88,13 @@ const terserOptions = { compress: { passes: 3 } };
 
 /**
  * Post-terser passes for EVERY build (main + nested): oxc re-minify, then lift the
- * core stylesheet string to the top of the ES module. See `tools/vite-post-minify.ts`.
+ * core stylesheet string to the top of the ES module. See `tools/vite-post-minify.mts`.
  */
 const postMinify = (): Plugin[] => [oxcPostMinify(), hoistCoreStyles()];
 
-const outDir = resolve(__dirname, '../../dist/libs/grid');
-const pluginsDir = resolve(__dirname, 'src/lib/plugins');
-const featuresDir = resolve(__dirname, 'src/lib/features');
+const outDir = resolve(import.meta.dirname, '../../dist/libs/grid');
+const pluginsDir = resolve(import.meta.dirname, 'src/lib/plugins');
+const featuresDir = resolve(import.meta.dirname, 'src/lib/features');
 
 /** Auto-discover plugin names from filesystem */
 const pluginNames = readdirSync(pluginsDir, { withFileTypes: true })
@@ -164,15 +164,15 @@ function externalizeCore(): Plugin {
 /**
  * Per-symbol core import routing for per-plugin bundles (ESM + UMD): public API
  * comes from `@toolbox-web/grid` (one shared instance), internal helpers inline.
- * See tools/vite-core-imports.ts.
+ * See tools/vite-core-imports.mts.
  */
 const pluginCoreImports = (group: string, allowedExternals?: (id: string) => boolean) =>
   coreImports({
-    publicEntry: resolve(__dirname, 'src/index.ts'),
+    publicEntry: resolve(import.meta.dirname, 'src/index.ts'),
     publicId: '@toolbox-web/grid',
-    srcRoot: resolve(__dirname, 'src'),
-    coreRoot: resolve(__dirname, 'src/lib/core'),
-    tsconfig: resolve(__dirname, 'tsconfig.lib.json'),
+    srcRoot: resolve(import.meta.dirname, 'src'),
+    coreRoot: resolve(import.meta.dirname, 'src/lib/core'),
+    tsconfig: resolve(import.meta.dirname, 'tsconfig.lib.json'),
     coreBundle: resolve(outDir, 'index.js'),
     group,
     allowedExternals,
@@ -183,7 +183,7 @@ function copyThemes(): Plugin {
   return {
     name: 'copy-themes',
     writeBundle() {
-      const src = resolve(__dirname, '../../libs/themes');
+      const src = resolve(import.meta.dirname, '../../libs/themes');
       const dest = resolve(outDir, 'themes');
       try {
         mkdirSync(dest, { recursive: true });
@@ -203,7 +203,7 @@ function copyReadme(): Plugin {
     name: 'copy-readme',
     writeBundle() {
       try {
-        copyFileSync(resolve(__dirname, 'README.md'), resolve(outDir, 'README.md'));
+        copyFileSync(resolve(import.meta.dirname, 'README.md'), resolve(outDir, 'README.md'));
       } catch {
         /* ignore */
       }
@@ -216,7 +216,7 @@ function copyLicense(): Plugin {
   return {
     name: 'copy-license',
     writeBundle() {
-      copyFileSync(resolve(__dirname, 'LICENSE'), resolve(outDir, 'LICENSE'));
+      copyFileSync(resolve(import.meta.dirname, 'LICENSE'), resolve(outDir, 'LICENSE'));
     },
   };
 }
@@ -231,7 +231,7 @@ function copyPackageJson(): Plugin {
     name: 'copy-package-json',
     writeBundle() {
       try {
-        copyFileSync(resolve(__dirname, 'package.json'), resolve(outDir, 'package.json'));
+        copyFileSync(resolve(import.meta.dirname, 'package.json'), resolve(outDir, 'package.json'));
       } catch {
         /* ignore */
       }
@@ -428,7 +428,7 @@ function buildUmdBundles(): Plugin {
         cssTarget: cssBrowserTargets,
         entry: '',
         lib: {
-          entry: resolve(__dirname, 'src/index.ts'),
+          entry: resolve(import.meta.dirname, 'src/index.ts'),
           name: 'TbwGrid',
           formats: ['umd'],
           fileName: () => 'grid.umd.js',
@@ -441,7 +441,7 @@ function buildUmdBundles(): Plugin {
         cssTarget: cssBrowserTargets,
         entry: '',
         lib: {
-          entry: resolve(__dirname, 'src/all.ts'),
+          entry: resolve(import.meta.dirname, 'src/all.ts'),
           name: 'TbwGrid',
           formats: ['umd'],
           fileName: () => 'grid.all.umd.js',
@@ -505,7 +505,7 @@ function buildUmdBundles(): Plugin {
       }
 
       // Copy CDN usage README
-      copyFileSync(resolve(__dirname, 'src/umd-readme.md'), resolve(umd, 'README.md'));
+      copyFileSync(resolve(import.meta.dirname, 'src/umd-readme.md'), resolve(umd, 'README.md'));
     },
   };
 }
@@ -540,7 +540,7 @@ function buildAllBundle(): Plugin {
           terserOptions,
           cssTarget: cssBrowserTargets,
           lib: {
-            entry: resolve(__dirname, 'src/all.ts'),
+            entry: resolve(import.meta.dirname, 'src/all.ts'),
             formats: ['es'],
             fileName: () => 'all.js',
           },
@@ -562,14 +562,14 @@ function buildAllBundle(): Plugin {
 }
 
 export default defineConfig(({ command }) => ({
-  root: __dirname,
+  root: import.meta.dirname,
   cacheDir: '../../node_modules/.vite/libs/grid',
   define: gridDefine,
   css: cssConfig,
   plugins: [
     dts({
       entryRoot: 'src',
-      tsconfigPath: resolve(__dirname, 'tsconfig.lib.json'),
+      tsconfigPath: resolve(import.meta.dirname, 'tsconfig.lib.json'),
       rollupTypes: false, // Disable type bundling to avoid import() resolution errors
       skipDiagnostics: false, // Fail build on TypeScript errors
       afterBuild: rewriteDtsSpecifiers, // ESM-valid `.js` specifiers for node16/nodenext consumers (#659)
@@ -646,7 +646,7 @@ export default defineConfig(({ command }) => ({
       // symbol checks on it stay meaningful. The `all` bundle is built separately
       // (buildAllBundle) for the same self-containment reason.
       entry: {
-        index: resolve(__dirname, 'src/index.ts'),
+        index: resolve(import.meta.dirname, 'src/index.ts'),
       },
       formats: ['es'],
       fileName: (_format, name) => `${name}.js`,

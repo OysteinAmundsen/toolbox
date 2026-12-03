@@ -109,7 +109,7 @@ function buildCellMouseEvent(
 ): CellMouseEvent {
   // For document-level events (mousemove/mouseup during drag), e.target won't be inside shadow DOM.
   // Use composedPath to find elements inside shadow roots, or fall back to elementFromPoint.
-  let target: Element | null = null;
+  let target: Element | null;
 
   // composedPath gives us the full path including shadow DOM elements
   const path = e.composedPath?.() as Element[] | undefined;

@@ -13,7 +13,7 @@ When the constraints below conflict, resolve them in this order. A higher-priori
 | Rank  | Concern                      | Why it sits here                                                                                 |
 | ----- | ---------------------------- | ------------------------------------------------------------------------------------------------ |
 | **1** | Correctness                  | A wrong answer faster, smaller, or cleaner is still wrong. Never trade correctness for anything. |
-| **2** | Bundle size (hard budgets)   | Hard budgets in `tools/vite-bundle-budget.ts` fail the build. Non-negotiable.                    |
+| **2** | Bundle size (hard budgets)   | Hard budgets in `tools/vite-bundle-budget.mts` fail the build. Non-negotiable.                   |
 | **3** | Hot-path runtime performance | Scroll, cell rendering, and virtualization paths gate the library's value proposition.           |
 | **4** | Maintainability              | Default tiebreaker for everything not on a hot path or near a budget ceiling.                    |
 | **5** | Developer convenience        | Last. Never justification for shortcuts that hurt 1–4.                                           |
@@ -53,7 +53,7 @@ Avoid shortcuts and quick hacks. Prefer correct, maintainable solutions even whe
 - **Core budget**: `index.js` must stay ≤170 kB raw and ≤51 kB gzipped (build fails); a warning fires at 45 kB gzipped — treat that as the design target, not the limit
 - **Plugin budget**: Each plugin ≤50 kB
 - **Adapter budgets**: `grid-react/index.js` ≤50 kB, `grid-vue/index.js` ≤50 kB
-- **Enforced automatically**: Vite `bundleBudget` plugin fails the build on violations (see `tools/vite-bundle-budget.ts`)
+- **Enforced automatically**: Vite `bundleBudget` plugin fails the build on violations (see `tools/vite-bundle-budget.mts`)
 - **Tree-shakeable**: Features and plugins are separate entry points, not bundled in core
 - **No dead code**: Remove unused functions, imports, and types immediately
 - **Minimize abstraction overhead**: Prefer inline code over creating classes/wrappers for simple operations
@@ -67,7 +67,7 @@ The build output must be as small, fast and correct as possible. These rules gov
 - **Code shared by plugins only** lives in `libs/grid/src/lib/plugins/shared/`. It is inlined into each plugin bundle that imports it. Never move plugin-only code into `core/` to share it.
 - **Code goes in core only** when core itself uses it, or its byte cost in `index.js` is negligible.
 - **No source duplication.** Extract a shared helper instead of copying code between plugins. Duplication in _build output_ (an inlined helper) is acceptable; duplication in the _repo_ is not.
-- **Plugins import core freely by relative path.** `tools/vite-core-imports.ts` routes every imported symbol: public API (value exports of `src/index.ts`) comes from `@toolbox-web/grid` (the `TbwGrid` global in UMD), internal helpers are inlined, and literal-only constants (`GridClasses`, …) stay inlined because terser folds them.
+- **Plugins import core freely by relative path.** `tools/vite-core-imports.mts` routes every imported symbol: public API (value exports of `src/index.ts`) comes from `@toolbox-web/grid` (the `TbwGrid` global in UMD), internal helpers are inlined, and literal-only constants (`GridClasses`, …) stay inlined because terser folds them.
 - **Module-level state exists once at runtime.** If a plugin needs a function from a core module that holds module-level state (caches, registries, `let` bindings), export that function from `public.ts` (`@internal` when it is not consumer API). Otherwise the plugin carries its own copy of the state. The build fails on violations: `[core-imports] … inlines module state`.
 
 ## Performance

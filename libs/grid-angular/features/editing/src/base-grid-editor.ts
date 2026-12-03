@@ -1,6 +1,7 @@
 import { afterNextRender, computed, DestroyRef, Directive, ElementRef, inject, input, output } from '@angular/core';
 import type { AbstractControl } from '@angular/forms';
 import type { ColumnConfig } from '@toolbox-web/grid';
+import { EDITOR_CANCEL_EVENT, EDITOR_COMMIT_EVENT } from '@toolbox-web/grid-angular';
 
 /**
  * Base class for grid cell editors.
@@ -197,8 +198,7 @@ export abstract class BaseGridEditor<TRow = unknown, TValue = unknown> {
 
   private _initEditCloseListener(): void {
     const grid = this.elementRef.nativeElement.closest('tbw-grid, [data-tbw-grid]') as
-      | import('@toolbox-web/grid').DataGridElement
-      | null;
+      import('@toolbox-web/grid').DataGridElement | null;
     if (!grid) return;
 
     let unsubBefore: (() => void) | undefined;
@@ -284,29 +284,28 @@ export abstract class BaseGridEditor<TRow = unknown, TValue = unknown> {
   }
 
   /**
-   * Commit a new value. Emits the commit output AND dispatches a DOM event.
-   * The DOM event enables the grid's auto-wiring to catch the commit.
-   * Call this when the user confirms their edit.
+   * Commit a new value. Emits the `commit` output AND dispatches a bubbling
+   * `tbw-editor-commit` DOM event (detail = the value) that the grid's auto-wiring
+   * catches, so no explicit `(commit)` binding is needed. Binding `(commit)` anyway
+   * still commits once. Call this when the user confirms their edit.
    */
   commitValue(newValue: TValue | null): void {
-    // Emit Angular output for template bindings
     this.commit.emit(newValue);
 
-    // Dispatch DOM CustomEvent for grid's auto-wiring
-    // This allows the adapter to catch commits without explicit (commit)="..." bindings
-    this.elementRef.nativeElement.dispatchEvent(new CustomEvent('commit', { detail: newValue, bubbles: true }));
+    // Not named `commit`: Angular's `(commit)` binding would also receive the raw event (#817).
+    this.elementRef.nativeElement.dispatchEvent(
+      new CustomEvent(EDITOR_COMMIT_EVENT, { detail: newValue, bubbles: true }),
+    );
   }
 
   /**
-   * Cancel editing. Emits the cancel output AND dispatches a DOM event.
+   * Cancel editing. Emits the `cancel` output AND dispatches a bubbling
+   * `tbw-editor-cancel` DOM event for the grid's auto-wiring.
    * Call this when the user cancels (e.g., presses Escape).
    */
   cancelEdit(): void {
-    // Emit Angular output for template bindings
     this.cancel.emit();
-
-    // Dispatch DOM CustomEvent for grid's auto-wiring
-    this.elementRef.nativeElement.dispatchEvent(new CustomEvent('cancel', { bubbles: true }));
+    this.elementRef.nativeElement.dispatchEvent(new CustomEvent(EDITOR_CANCEL_EVENT, { bubbles: true }));
   }
 
   /**

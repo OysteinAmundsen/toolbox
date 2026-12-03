@@ -115,18 +115,22 @@ describe('BaseGridEditor', () => {
       expect(instance.commit.emit).toHaveBeenCalledWith(null);
     });
 
-    it('should dispatch a DOM CustomEvent with detail and bubbles', () => {
+    it('should dispatch the private tbw-editor-commit DOM event, not "commit" (#817)', () => {
       const { instance, el } = createMockInstance();
       let received: CustomEvent | null = null;
-      el.addEventListener('commit', (e) => {
+      const plain = vi.fn();
+      el.addEventListener('tbw-editor-commit', (e) => {
         received = e as CustomEvent;
       });
+      el.addEventListener('commit', plain);
 
       instance.commitValue(42);
 
       expect(received).not.toBeNull();
       expect(received!.detail).toBe(42);
       expect(received!.bubbles).toBe(true);
+      // A `commit` DOM event would also reach Angular's `(commit)` template binding.
+      expect(plain).not.toHaveBeenCalled();
     });
   });
 
@@ -137,17 +141,20 @@ describe('BaseGridEditor', () => {
       expect(instance.cancel.emit).toHaveBeenCalledOnce();
     });
 
-    it('should dispatch a DOM CustomEvent with bubbles', () => {
+    it('should dispatch the private tbw-editor-cancel DOM event, not "cancel"', () => {
       const { instance, el } = createMockInstance();
       let received: CustomEvent | null = null;
-      el.addEventListener('cancel', (e) => {
+      const plain = vi.fn();
+      el.addEventListener('tbw-editor-cancel', (e) => {
         received = e as CustomEvent;
       });
+      el.addEventListener('cancel', plain);
 
       instance.cancelEdit();
 
       expect(received).not.toBeNull();
       expect(received!.bubbles).toBe(true);
+      expect(plain).not.toHaveBeenCalled();
     });
   });
 

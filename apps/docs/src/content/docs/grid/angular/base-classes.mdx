@@ -38,7 +38,8 @@ The class exposes four inputs (`value`, `row`, `column`, `control`), two outputs
 value) when no `control` is bound, so an editor works unchanged outside a `FormArray`.
 
 Commit through `commitValue(v)` and abort through `cancelEdit()` — both emit the Angular output
-*and* the DOM `CustomEvent` the grid listens for. Override `getErrorMessage(key, value?)` to
+*and* a private `tbw-editor-commit` / `tbw-editor-cancel` DOM event the grid listens for, so an
+explicit `(commit)` binding is optional and never commits twice. Override `getErrorMessage(key, value?)` to
 customise validation text, and the `onBeforeEditClose()` / `onEditClose()` /
 `onExternalValueChange(v)` hooks to flush pending values, tear down overlays, or react to
 cascading edits.

@@ -21,6 +21,7 @@
 
 import type { ColumnEditorContext, ColumnEditorSpec } from '@toolbox-web/grid';
 import {
+  createEditorWiring,
   type GridAdapter,
   makeFlushFocusedInput,
   registerEditorMountHook,
@@ -85,8 +86,13 @@ registerEditorSpecBridge(
     const gridElement = element.closest('tbw-grid, [data-tbw-grid]') as HTMLElement | null;
 
     return (ctx: ColumnEditorContext<TRow, TValue>) => {
-      const onCommit = (value: TValue) => ctx.commit(value);
-      const onCancel = () => ctx.cancel();
+      // `onCommit`/`onCancel` suppress the auto-wiring event `BaseGridEditor` dispatches
+      // in the same turn, so an explicit `(commit)="onCommit($event)"` binding commits once (#817).
+      const wiring = createEditorWiring<TValue>(
+        (value) => ctx.commit(value),
+        () => ctx.cancel(),
+      );
+      const { onCommit, onCancel } = wiring;
 
       // Resolve the FormControl from the FormArrayContext, if available.
       // Both GridFormArray and GridLazyForm expose a FormArrayContext, but each
@@ -129,15 +135,9 @@ registerEditorSpecBridge(
       // stable `display:contents` span, and runs editor-mount hooks).
       const { container, viewRef } = adapter.createEditorTemplateView(template, context);
 
-      // Auto-wire: listen for commit/cancel events on the rendered component so
-      // components can just emit `(commit)` / `(cancel)` without explicit
-      // template bindings.
-      container.addEventListener('commit', (e: Event) => {
-        ctx.commit((e as CustomEvent<TValue>).detail);
-      });
-      container.addEventListener('cancel', () => {
-        ctx.cancel();
-      });
+      // Auto-wire: `BaseGridEditor` subclasses commit/cancel without explicit
+      // template bindings via the DOM events this listens for.
+      wiring.listen(container);
 
       // Auto-update the editor when the value changes externally (e.g. updateRow
       // cascade or Escape-revert). Angular's own bindings/control flow handle the

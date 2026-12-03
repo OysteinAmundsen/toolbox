@@ -191,7 +191,7 @@ Two properties exist only in the Angular adapter:
 | `$implicit` | `TValue` | Cell value, bound by `*tbwEditor="let value"` |
 | `control`   | [`AbstractControl`](https://angular.dev/api/forms/AbstractControl) \| `undefined` | Cell `FormControl`, present only when bound to a `FormArray` + `FormGroup` |
 
-> **Auto-wiring:** the adapter listens for native `commit` / `cancel` `CustomEvent`s on the rendered component. If your editor dispatches them (or extends [`BaseGridEditor`](/grid/angular/base-classes/) which does), you can omit the `(commit)="onCommit($event)"` binding entirely.
+> **Auto-wiring:** components that extend [`BaseGridEditor`](/grid/angular/base-classes/) are wired automatically — `commitValue()` / `cancelEdit()` dispatch a private `tbw-editor-commit` / `tbw-editor-cancel` DOM event that the adapter listens for, so you can omit the `(commit)="onCommit($event)"` binding entirely. Keeping the binding is harmless: each commit still reaches the grid once. Other editors (e.g. third-party web components) can dispatch native `commit` / `cancel` `CustomEvent`s instead (value in `detail`).
 
 ## Automatic Validation Syncing
 

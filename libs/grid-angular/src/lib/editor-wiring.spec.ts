@@ -8,7 +8,13 @@
  * @vitest-environment jsdom
  */
 import { describe, expect, it, vi } from 'vitest';
-import { subscribeToOutput, wireEditorCallbacks } from './editor-wiring';
+import {
+  createEditorWiring,
+  EDITOR_CANCEL_EVENT,
+  EDITOR_COMMIT_EVENT,
+  subscribeToOutput,
+  wireEditorCallbacks,
+} from './editor-wiring';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -223,6 +229,150 @@ describe('wireEditorCallbacks', () => {
       expect(commitSpy).toHaveBeenCalledTimes(1);
       expect(cancelSpy).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('should commit once for the BaseGridEditor auto-wiring event pair', () => {
+    const host = document.createElement('div');
+    const commitOutput = createMockOutput<string>();
+    const commitSpy = vi.fn();
+    wireEditorCallbacks(host, { commit: commitOutput }, commitSpy, vi.fn());
+
+    commitOutput.emit('v');
+    host.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'v', bubbles: true }));
+
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    expect(commitSpy).toHaveBeenCalledWith('v');
+  });
+
+  it('commits once for a composed editor on the component path (output + two nested events)', () => {
+    const host = document.createElement('div');
+    const inner = document.createElement('span');
+    host.appendChild(inner);
+    const commitOutput = createMockOutput<string>();
+    const commitSpy = vi.fn();
+    wireEditorCallbacks(host, { commit: commitOutput }, commitSpy, vi.fn());
+
+    commitOutput.emit('x');
+    host.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'x', bubbles: true }));
+    inner.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'x', bubbles: true }));
+
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('createEditorWiring (template editor bridge, #817)', () => {
+  function setup() {
+    const commitSpy = vi.fn();
+    const cancelSpy = vi.fn();
+    const wiring = createEditorWiring<unknown>(commitSpy, cancelSpy);
+    const container = document.createElement('span');
+    const editorHost = document.createElement('app-status-editor');
+    container.appendChild(editorHost);
+    wiring.listen(container);
+    return { wiring, container, editorHost, commitSpy, cancelSpy };
+  }
+
+  it('commits once with the value when an explicit (commit) binding calls onCommit', () => {
+    const { wiring, editorHost, commitSpy } = setup();
+
+    // BaseGridEditor.commitValue('v') with `(commit)="onCommit($event)"`: output → onCommit, then the event bubbles.
+    wiring.onCommit('v');
+    editorHost.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'v', bubbles: true }));
+
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    expect(commitSpy).toHaveBeenCalledWith('v');
+  });
+
+  it('keeps the explicit binding value when it transforms the output', () => {
+    const { wiring, editorHost, commitSpy } = setup();
+
+    wiring.onCommit('V');
+    editorHost.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'v', bubbles: true }));
+
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    expect(commitSpy).toHaveBeenCalledWith('V');
+  });
+
+  it('auto-wires the event when there is no explicit binding', () => {
+    const { editorHost, commitSpy, cancelSpy } = setup();
+
+    editorHost.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'v', bubbles: true }));
+    editorHost.dispatchEvent(new CustomEvent(EDITOR_CANCEL_EVENT, { bubbles: true }));
+
+    expect(commitSpy).toHaveBeenCalledWith('v');
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels once when an explicit (cancel) binding calls onCancel', () => {
+    const { wiring, editorHost, cancelSpy } = setup();
+
+    wiring.onCancel();
+    editorHost.dispatchEvent(new CustomEvent(EDITOR_CANCEL_EVENT, { bubbles: true }));
+
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not swallow a later event after a standalone onCommit call', async () => {
+    const { wiring, editorHost, commitSpy } = setup();
+
+    wiring.onCommit('a');
+    await Promise.resolve();
+    editorHost.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'b', bubbles: true }));
+
+    expect(commitSpy).toHaveBeenCalledTimes(2);
+    expect(commitSpy).toHaveBeenNthCalledWith(2, 'b');
+  });
+
+  it('commits once for a composed editor that forwards an inner BaseGridEditor (template path)', () => {
+    const { container, commitSpy } = setup();
+    const wrapperHost = document.createElement('app-wrapper-editor');
+    const innerHost = document.createElement('app-inner-editor');
+    wrapperHost.appendChild(innerHost);
+    container.appendChild(wrapperHost);
+
+    // Inner commitValue('x'): output → wrapper commitValue('x') dispatches first, then the inner event bubbles.
+    wrapperHost.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'x', bubbles: true }));
+    innerHost.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'x', bubbles: true }));
+
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    expect(commitSpy).toHaveBeenCalledWith('x');
+  });
+
+  it('keeps a transforming wrapper value without an outer binding', () => {
+    const { container, commitSpy } = setup();
+    const wrapperHost = document.createElement('app-wrapper-editor');
+    const innerHost = document.createElement('app-inner-editor');
+    wrapperHost.appendChild(innerHost);
+    container.appendChild(wrapperHost);
+
+    // Wrapper template: `<app-inner-editor (commit)="commitValue($event.toUpperCase())" />`.
+    wrapperHost.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'X', bubbles: true }));
+    innerHost.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'x', bubbles: true }));
+
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    expect(commitSpy).toHaveBeenCalledWith('X');
+  });
+
+  it('still commits distinct event values dispatched in the same turn', () => {
+    const { editorHost, commitSpy } = setup();
+
+    editorHost.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'a', bubbles: true }));
+    editorHost.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'b', bubbles: true }));
+
+    expect(commitSpy).toHaveBeenCalledTimes(2);
+    expect(commitSpy).toHaveBeenLastCalledWith('b');
+  });
+
+  it('does not let the auto-wiring event bubble past the editor container', () => {
+    const { container, editorHost } = setup();
+    const parent = document.createElement('div');
+    parent.appendChild(container);
+    const parentSpy = vi.fn();
+    parent.addEventListener(EDITOR_COMMIT_EVENT, parentSpy);
+
+    editorHost.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'v', bubbles: true }));
+
+    expect(parentSpy).not.toHaveBeenCalled();
   });
 });
 

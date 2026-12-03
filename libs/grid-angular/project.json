@@ -55,8 +55,13 @@
     },
     "typedoc": {
       "command": "bunx typedoc --options typedoc.json && bun run scripts/typedoc-to-mdx.ts",
-      "dependsOn": ["grid:build"],
-      "inputs": ["{projectRoot}/src/**/*.ts", "{projectRoot}/typedoc.json", "{projectRoot}/scripts/typedoc-to-mdx.ts"],
+      "dependsOn": ["grid:build", "grid:typedoc"],
+      "inputs": [
+        { "dependentTasksOutputFiles": "**/api-generated/api.json" },
+        "{projectRoot}/src/**/*.ts",
+        "{projectRoot}/typedoc.json",
+        "{projectRoot}/scripts/typedoc-to-mdx.ts"
+      ],
       "outputs": ["{projectRoot}/docs/api-generated", "{workspaceRoot}/apps/docs/src/content/docs/grid/angular/api"],
       "options": {
         "cwd": "libs/grid-angular"

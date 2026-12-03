@@ -33,8 +33,8 @@
 
 import type { DataGridElement } from '@toolbox-web/grid';
 import { type PrintParams, type PrintPlugin } from '@toolbox-web/grid/plugins/print';
-import { inject, ref, type Ref } from 'vue';
-import { GRID_ELEMENT_KEY } from '../lib/use-grid';
+import { ref, type Ref } from 'vue';
+import { injectGridElement, warnNoGrid } from '../lib/use-grid';
 import { useGridIsReady } from '../lib/use-grid-is-ready';
 
 // Delegate to core feature registration
@@ -71,7 +71,8 @@ export interface PrintMethods {
 /**
  * Composable for programmatic print control.
  *
- * Must be used within a component that contains a TbwGrid with print enabled.
+ * Call it in the component that renders `<TbwGrid>` (with print enabled) or in
+ * any descendant of it.
  *
  * @example
  * ```vue
@@ -97,7 +98,7 @@ export interface PrintMethods {
  *   contains multiple grids, e.g. `'tbw-grid.primary'` or `'#my-grid'`.
  */
 export function useGridPrint(selector?: string): PrintMethods {
-  const gridElement = selector ? ref(null) : inject(GRID_ELEMENT_KEY, ref(null));
+  const gridElement = selector ? ref(null) : injectGridElement();
 
   const getGrid = (): DataGridElement | null =>
     (selector ? document.querySelector(selector) : gridElement.value) as DataGridElement | null;
@@ -106,18 +107,20 @@ export function useGridPrint(selector?: string): PrintMethods {
     return getGrid()?.getPluginByName('print');
   };
 
+  const warnMissing = (): void => {
+    if (!getGrid()) return warnNoGrid('print', 'useGridPrint');
+    console.warn(
+      `[tbw-grid:print] PrintPlugin not found.\n\n` + `  → Enable print on the grid:\n` + `    <TbwGrid print />`,
+    );
+  };
+
   const isReady = useGridIsReady(getGrid);
 
   return {
     isReady,
     print: async (params?: PrintParams) => {
       const plugin = getPlugin();
-      if (!plugin) {
-        console.warn(
-          `[tbw-grid:print] PrintPlugin not found.\n\n` + `  → Enable print on the grid:\n` + `    <TbwGrid print />`,
-        );
-        return;
-      }
+      if (!plugin) return warnMissing();
       await plugin.print(params);
     },
 

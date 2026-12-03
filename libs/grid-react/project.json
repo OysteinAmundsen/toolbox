@@ -76,8 +76,9 @@
     },
     "typedoc": {
       "command": "bunx typedoc --options typedoc.json && bun run scripts/typedoc-to-mdx.ts",
-      "dependsOn": ["grid:build"],
+      "dependsOn": ["grid:build", "grid:typedoc"],
       "inputs": [
+        { "dependentTasksOutputFiles": "**/api-generated/api.json" },
         "{projectRoot}/src/**/*.ts",
         "{projectRoot}/src/**/*.tsx",
         "{projectRoot}/typedoc.json",

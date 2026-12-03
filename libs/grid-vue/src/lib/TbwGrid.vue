@@ -85,9 +85,12 @@ import type {
 import { createPluginsFromFeatures } from '@toolbox-web/grid/features/registry';
 import {
   computed,
+  inject,
   nextTick,
+  onActivated,
   onBeforeUnmount,
   onBeforeUpdate,
+  onDeactivated,
   onMounted,
   provide,
   ref,
@@ -102,7 +105,7 @@ import { useGridIcons } from './grid-icon-registry';
 import { useGridTypeDefaults } from './grid-type-registry';
 import { setTeleportManager } from './teleport-bridge';
 import { TeleportManager, type TeleportManagerHandle } from './teleport-manager';
-import { GRID_ELEMENT_KEY } from './use-grid';
+import { GRID_ELEMENT_KEY, GRID_OWNER_KEY, registerOwnedGrid } from './use-grid';
 import { notifyPostMount } from './post-mount-refresh-hooks';
 import { computeRowDiff } from './row-diff';
 import { GridAdapter } from './vue-grid-adapter';
@@ -542,6 +545,25 @@ const teleportManagerRef = ref<TeleportManagerHandle | null>(null);
 
 // Provide grid element to descendants (for useGrid composable)
 provide(GRID_ELEMENT_KEY, gridRef);
+
+// Register with the nearest component that called a grid composable (#834);
+// shadow the key so grids placed directly in our slots never register with it.
+const gridOwner = inject(GRID_OWNER_KEY, null);
+provide(GRID_OWNER_KEY, null);
+let releaseOwner: (() => void) | undefined;
+const claimOwner = () => {
+  if (gridOwner && gridRef.value && !releaseOwner) {
+    releaseOwner = registerOwnedGrid(gridOwner, gridRef.value as DataGridElement);
+  }
+};
+const unclaimOwner = () => {
+  releaseOwner?.();
+  releaseOwner = undefined;
+};
+onMounted(claimOwner);
+onActivated(claimOwner);
+onDeactivated(unclaimOwner);
+onBeforeUnmount(unclaimOwner);
 
 // Get type defaults and icons from providers
 const typeDefaults = useGridTypeDefaults();

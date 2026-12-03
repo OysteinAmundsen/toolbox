@@ -273,6 +273,8 @@ const { exportToCsv, exportToExcel, isExporting } = useGridExport();
 
 See the **API Reference > Composables** section for detailed method signatures, return types, and examples.
 
+Call `useGrid()` and the feature composables either in the component that renders `<TbwGrid>` (as above) or in any component nested inside it. In the rendering component they resolve the first `<TbwGrid>` that component renders, once it mounts. If no grid can be resolved, the methods log a `No grid resolved for …()` warning and do nothing.
+
 All composables accept an optional `selector` parameter to target a specific grid via DOM query instead of Vue's provide/inject. Use when a component contains multiple grids:
 
 ```html

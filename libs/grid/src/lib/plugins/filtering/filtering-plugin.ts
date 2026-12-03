@@ -8,6 +8,7 @@
 
 import { announce, getA11yMessage } from '../../core/internal/aria';
 import { FORMAT_ERROR } from '../../core/internal/diagnostics';
+import { isOwnTarget } from '../../core/internal/utils';
 import { resolveCellValue } from '../../core/internal/value-accessor';
 import {
   BaseGridPlugin,
@@ -32,6 +33,7 @@ import {
 } from './filter-model';
 import { renderDateFilterPanel } from './filter-panel-date';
 import { renderDefaultFilterPanel, type FilterValueLabelSource } from './filter-panel-default';
+import { closeOnOutsidePress } from './filter-panel-dismiss';
 import { renderNumberFilterPanel } from './filter-panel-number';
 import styles from './filtering.css?inline';
 import filterPanelStyles from './FilteringPlugin.css?inline';
@@ -797,7 +799,8 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     const headerCells = gridEl.querySelectorAll('[part~="header-cell"]');
     headerCells.forEach((cell) => {
       const colIndex = cell.getAttribute('data-col');
-      if (colIndex === null) return;
+      // Own header cells only: a nested grid's cells share data-col indices (grid-pitfalls #13).
+      if (colIndex === null || !isOwnTarget(gridEl, cell)) return;
 
       // Use visibleColumns since data-col is the index within _visibleColumns
       const col = this.visibleColumns[parseInt(colIndex, 10)] as ColumnConfig;
@@ -829,6 +832,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
         if (wasActive !== hasFilter) {
           this.setIcon(filterBtn, hasFilter ? 'filterActive' : 'filter');
         }
+        this.keepPanelAnchor(field, filterBtn);
         return;
       }
 
@@ -859,7 +863,23 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       } else {
         cell.appendChild(filterBtn);
       }
+      this.keepPanelAnchor(field, filterBtn);
     });
+  }
+
+  /**
+   * Keep an open header panel anchored to its column's current filter button. A header re-render
+   * either resets the button's `.active` (which keeps it — the CSS anchor — visible) or rebuilds the
+   * button entirely; either way the panel would lose its anchor and float unpositioned (#952).
+   */
+  private keepPanelAnchor(field: string, filterBtn: HTMLElement): void {
+    const { panelElement: panel, panelButtonElement: current } = this;
+    if (!panel || !current || this.openPanelField !== field) return;
+    filterBtn.classList.add('active');
+    if (current === filterBtn) return;
+    this.panelAnchorElement?.style.removeProperty('anchor-name');
+    this.panelButtonElement = filterBtn;
+    this.positionPanel(panel, filterBtn);
   }
   // #endregion
 
@@ -1188,7 +1208,9 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       document.body.appendChild(panel);
       this.promoteToTopLayer(panel);
       this.positionPanel(panel, host);
-      this.setupPanelCloseHandler(panel, host);
+      // Close on an outside click or right-click; aborted when the panel closes or the grid disconnects.
+      const { signal } = (this.panelAbortController = new AbortController());
+      closeOnOutsidePress(panel, () => this.panelButtonElement ?? host, this.closeFilterPanel.bind(this), signal);
     }
 
     if (this.config.valuesHandler) {
@@ -1326,33 +1348,6 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
         );
       }
     }
-  }
-
-  /**
-   * Setup click-outside handler to close the panel
-   */
-  private setupPanelCloseHandler(panel: HTMLElement, buttonEl: HTMLElement): void {
-    // Create abort controller for panel-scoped listeners
-    // This allows cleanup when panel closes OR when grid disconnects
-    this.panelAbortController = new AbortController();
-    const { signal } = this.panelAbortController;
-
-    // Add global click handler to close on outside click
-    // Defer to next tick to avoid immediate close from the click that opened the panel.
-    // Capture `signal` eagerly so detach() → abort() works even if the timeout fires after
-    // panelAbortController has been nullified.
-    setTimeout(() => {
-      if (signal.aborted) return;
-      document.addEventListener(
-        'click',
-        (e: MouseEvent) => {
-          if (!panel.contains(e.target as Node) && e.target !== buttonEl) {
-            this.closeFilterPanel();
-          }
-        },
-        { signal },
-      );
-    }, 0);
   }
 
   /**

@@ -55,7 +55,7 @@ registerDetailRendererBridge((gridElement, { trackTeleportKey }) => {
     const vnodes = renderFn(ctx as DetailPanelContext<unknown>);
 
     if (vnodes && vnodes.length > 0) {
-      const teleportKey = renderToContainer(container, vnodes as unknown as VNode);
+      const teleportKey = renderToContainer(container, vnodes as unknown as VNode, undefined, gridElement);
       trackTeleportKey(teleportKey);
     }
 

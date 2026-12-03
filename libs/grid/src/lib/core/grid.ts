@@ -767,7 +767,7 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     // Let the framework adapter pre-process the config (convert component
     // classes / VNodes / JSX to DOM-returning functions) before the grid sees it.
     if (value && this.__frameworkAdapter?.processConfig) {
-      value = this.__frameworkAdapter.processConfig(value);
+      value = this.__frameworkAdapter.processConfig(value, this);
     }
     const oldValue = this.#configManager?.getGridConfig();
     this.#configManager?.setGridConfig(value);

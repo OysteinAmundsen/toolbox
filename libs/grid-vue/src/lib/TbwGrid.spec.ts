@@ -281,6 +281,35 @@ describe('TbwGrid integration', () => {
     expect(target.querySelector('.child')?.textContent).toBe('context-preserved');
   });
 
+  // #832: with two grids the old "exactly one manager" heuristic failed and the
+  // detached container fell back to an isolated createApp() tree.
+  it('should preserve provide()d values for a detached container when two grids are mounted', async () => {
+    const Child = defineComponent({
+      setup() {
+        const v = inject<string>('test-key', 'MISSING');
+        return () => h('span', { class: 'child' }, v);
+      },
+    });
+
+    app = createApp({
+      setup: () => () => [h(TbwGrid, { rows: [] }), h(TbwGrid, { rows: [] })],
+    });
+    app.provide('test-key', 'FROM-HOST-APP');
+    app.mount(mountEl);
+    await nextTick();
+    await nextTick();
+
+    const grids = mountEl.querySelectorAll('tbw-grid');
+    expect(grids).toHaveLength(2);
+
+    // Renderers build the container before the grid attaches it to a cell.
+    const target = document.createElement('div');
+    renderToContainer(target, h(Child) as never);
+    grids[1].appendChild(target);
+
+    await vi.waitFor(() => expect(target.querySelector('.child')?.textContent).toBe('FROM-HOST-APP'));
+  });
+
   it('should unregister the TeleportManager when TbwGrid is unmounted', async () => {
     app = createApp({
       setup() {

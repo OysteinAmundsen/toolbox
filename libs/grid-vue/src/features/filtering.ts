@@ -100,13 +100,15 @@ registerFeature(
 // feature, not in the central adapter file. Without this import,
 // type-default filterPanelRenderer entries are dropped silently —
 // filtering itself also requires this feature import (same precondition).
-registerFilterPanelTypeDefaultBridge((rawRenderFn, _gridEl, { trackTeleportKey }) => {
+// The panel is attached to `document.body`, so the owning grid can't be found
+// from the DOM — it must come from `gridEl`.
+registerFilterPanelTypeDefaultBridge((rawRenderFn, gridEl, { trackTeleportKey }) => {
   const vueFn = rawRenderFn as (params: FilterPanelParams) => VNode;
   return (container: HTMLElement, params: FilterPanelParams) => {
     const wrapper = document.createElement('div');
     wrapper.style.display = 'contents';
 
-    const teleportKey = renderToContainer(wrapper, vueFn(params));
+    const teleportKey = renderToContainer(wrapper, vueFn(params), undefined, gridEl);
     trackTeleportKey(teleportKey);
     container.appendChild(wrapper);
   };

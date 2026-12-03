@@ -5,7 +5,7 @@
  * @vitest-environment happy-dom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { h, type VNode } from 'vue';
+import { defineComponent, h, onUnmounted, type VNode } from 'vue';
 import {
   clearAllContainers,
   clearContainersForGrid,
@@ -282,6 +282,104 @@ describe('teleport-bridge', () => {
 
       expect(manager1.renderTeleport).toHaveBeenCalledTimes(1);
       expect(manager2.renderTeleport).toHaveBeenCalledTimes(1);
+    });
+
+    // #832: renderers build their container before the grid attaches it.
+    it('should defer a detached render and route it to the grid that attaches the container', async () => {
+      const grid1 = createMockGrid();
+      const grid2 = createMockGrid();
+      const manager1 = createMockManager();
+      const manager2 = createMockManager();
+      setTeleportManager(grid1, manager1);
+      setTeleportManager(grid2, manager2);
+
+      const container = document.createElement('div');
+      const key = renderToContainer(container, testVNode());
+      grid2.appendChild(container);
+
+      expect(manager2.renderTeleport).not.toHaveBeenCalled();
+      await Promise.resolve();
+
+      expect(manager1.renderTeleport).not.toHaveBeenCalled();
+      expect(manager2.renderTeleport).toHaveBeenCalledWith(key, container, expect.anything());
+      expect(container.innerHTML).toBe('');
+    });
+
+    it('should route an update to the grid the key was first rendered into', () => {
+      const grid1 = createMockGrid();
+      const grid2 = createMockGrid();
+      const manager1 = createMockManager();
+      setTeleportManager(grid1, manager1);
+      setTeleportManager(grid2, createMockManager());
+
+      const cell = document.createElement('div');
+      grid1.appendChild(cell);
+      const key = renderToContainer(cell, testVNode());
+      cell.remove();
+
+      renderToContainer(cell, testVNode(), key);
+
+      expect(manager1.renderTeleport).toHaveBeenCalledTimes(2);
+    });
+
+    it('should drop a deferred render removed before it flushes', async () => {
+      const grid1 = createMockGrid();
+      const grid2 = createMockGrid();
+      const manager1 = createMockManager();
+      setTeleportManager(grid1, manager1);
+      setTeleportManager(grid2, createMockManager());
+
+      const container = document.createElement('div');
+      const key = renderToContainer(container, testVNode());
+      grid1.appendChild(container);
+      removeFromContainer(key);
+      await Promise.resolve();
+
+      expect(manager1.renderTeleport).not.toHaveBeenCalled();
+    });
+
+    it('should cancel a deferred render inside a grid that unregisters before it flushes', async () => {
+      const grid1 = createMockGrid();
+      const grid2 = createMockGrid();
+      setTeleportManager(grid1, createMockManager());
+      setTeleportManager(grid2, createMockManager());
+
+      const container = document.createElement('div');
+      renderToContainer(container, h('span', 'x'));
+      grid1.appendChild(container);
+      setTeleportManager(grid1, null);
+      grid1.remove();
+      await Promise.resolve();
+
+      expect(container.textContent).toBe('');
+    });
+
+    it.each([
+      ['in a disconnected container', false],
+      ['inside the unregistering grid (TbwGrid unregisters before its DOM is removed)', true],
+    ])('should unmount fallback apps %s when a grid unregisters', async (_label, attachToGrid) => {
+      const grid1 = createMockGrid();
+      const grid2 = createMockGrid();
+      setTeleportManager(grid1, createMockManager());
+      setTeleportManager(grid2, createMockManager());
+
+      const unmounted = vi.fn();
+      const Comp = defineComponent({
+        setup() {
+          onUnmounted(unmounted);
+          return () => h('span', 'x');
+        },
+      });
+      const container = document.createElement('div');
+      renderToContainer(container, h(Comp));
+      // Not attached when the microtask flushes: falls back to an isolated app.
+      await Promise.resolve();
+      expect(container.textContent).toBe('x');
+      if (attachToGrid) grid1.appendChild(container);
+
+      setTeleportManager(grid1, null);
+
+      expect(unmounted).toHaveBeenCalledTimes(1);
     });
   });
 

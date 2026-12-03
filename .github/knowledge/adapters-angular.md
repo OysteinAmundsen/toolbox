@@ -9,7 +9,7 @@ related: [adapters, adapters-react, adapters-vue, grid-core, grid-features, buil
 
 ## vitest transform (vite 8 = rolldown/oxc)
 
-- DECIDED (Jul 2026, #439): `libs/grid-angular/vitest.config.mts` MUST set `oxc: { decorator: { legacy: true } }`. WHY: vite 8 (`rolldown-vite`) transforms TS with OXC, not esbuild, and OXC ignores `experimentalDecorators` — `@Directive`/`@Component` stay INLINE in the SSR module output and vite's import rewrite mangles them into `@(0,__vite_ssr_import_0__.Directive)(...)` → `SyntaxError: Invalid or unexpected token` at load (28 suites, 0 tests). Guard: the whole suite fails to load if removed.
+- DECIDED (Jul 2026, #439): `libs/grid-angular/vitest.config.mts` MUST set `oxc: { decorator: { legacy: true } }`. WHY: vite 8 transforms TS with OXC, which ignores `experimentalDecorators` → decorators stay inline and vite's SSR import rewrite mangles them → `SyntaxError` at load (whole suite fails, so removal is self-guarding).
 - RULED OUT: `experimentalDecorators` in tsconfig (OXC ignores it; grid-angular `tsconfig.json` has `include: []`); `esbuild.tsconfigRaw` (vite 8's `convertEsbuildConfigToOxcConfig` maps only jsx/define/banner/footer).
 
 ## angular-grid-adapter
@@ -71,6 +71,11 @@ Class is `Grid<Name>Directive`; selector input is `[<name>]` — EXCEPT `export`
 - NOTE: `baselines-captured` is surfaced as `(baselinesCaptured)` on `GridEditingDirective` (React `onBaselinesCaptured`, Vue `@baselines-captured`).
 - NOTE: `CellCommitEvent`/`RowCommitEvent` interfaces are still DEFINED and exported from `grid.directive.ts` (public API consumed by `GridEditingDirective`, which owns the `(cellCommit)`/`(rowCommit)` outputs).
 
+## editor commit/cancel wiring (`editor-wiring.ts`)
+
+- DECIDED (#817): `BaseGridEditor.commitValue()`/`cancelEdit()` emit the output AND dispatch private `tbw-editor-commit`/`tbw-editor-cancel` (`EDITOR_*_EVENT`), NEVER `commit`/`cancel`. WHY: Angular `(commit)` on a component host ALSO adds a native DOM listener (same as #815) → handler got the raw `CustomEvent`, committed as the cell value (3 commits, 3 undo entries).
+- INVARIANT: both bridges (component `wireEditorCallbacks`, template `features/editing` bridge) use `createEditorWiring`. Per synchronous turn (reset by microtask): an explicit `onCommit`/output call suppresses EVERY DOM commit event (explicit value wins); a DOM event suppresses later events whose target is INSIDE its target (composed `BaseGridEditor` forwarding an inner one dispatches one event per level, outermost first; correlate structurally, NOT by value — a transforming wrapper changes it). Plain `commit`/`cancel` DOM events stay as the third-party fallback; all are `stopPropagation`'d at the host/container. RULED OUT: outer editor stopping inner events — breaks wrappers that don't forward.
+
 ## overlay editors (`BaseOverlayEditor`)
 
 - OWNS: the panel element (moved to `document.body` to escape grid overflow clipping) and `_abortCtrl: AbortController` for all listeners.
@@ -82,7 +87,7 @@ Class is `Grid<Name>Directive`; selector input is `[<name>]` — EXCEPT `export`
 ## CVA editors (`BaseGridEditorCVA`)
 
 - INVARIANT: `displayValue` precedence = `_committed` → `currentValue()` → `cvaValue()`. `commitBoth()` sets `_committed = { value }` (wrapped so a committed `null` stays distinguishable); `onExternalValueChange()` (grid) and `writeValue()` (form) clear it. Subclasses overriding `onExternalValueChange()` MUST call `super` or it is never discarded.
-- DECIDED (2026-02): an editor's own commit outranks its `value` input. WHY: `EditingPlugin`'s `cell-change` listener does `if (source === 'user') return;`, so the grid never echoes a cell's own commit back; in `editing.config.mode === 'row'` editors stay mounted and the input goes permanently stale — normalising editors (day number → full date) reverted on tab-out. `base-grid-editor-cva.ts` / `base-grid-editor-cva.spec.ts`.
+- DECIDED (2026-02): an editor's own commit outranks its `value` input. WHY: `EditingPlugin`'s `cell-change` listener skips `source === 'user'`, so a cell's own commit is never echoed back; in row mode editors stay mounted and the input goes stale — normalising editors (day → full date) reverted on tab-out.
 - RULED OUT: dropping the plugin's `source === 'user'` skip — it deliberately avoids clobbering in-progress typing in the originating editor.
 - INVARIANT: cell-cancel / cascade / undo-redo reach the editor through `EditingPlugin`'s `#editorValueCallbacks` directly (not the `cell-change` listener), so they bypass the `source === 'user'` skip and do clear `_committed`.
 - INVARIANT: precedence lives in the exported-but-not-barrelled `resolveEditorDisplayValue()` so it is unit-testable — this package avoids TestBed, so `BaseGridEditor` field initializers (`inject()`/`input()`) cannot run in specs.
@@ -144,4 +149,4 @@ Class is `Grid<Name>Directive`; selector input is `[<name>]` — EXCEPT `export`
   `import '@angular/compiler';` must come first. `injectResolver` switches on the real token identity (`token === TemplateRef`), so import the real `ElementRef`/`TemplateRef` AFTER the `vi.mock` call. Established by `inject-grid.spec.ts`; now also `grid-column-header.directive.spec.ts` and `structural-directives.spec.ts`.
 - GOTCHA: `effect(cb)` mocked as "run immediately" is sufficient for registration-style directives (`TbwRenderer`, `TbwHeader`, `TbwHeaderLabel`) because their effect body only reads the DOM, not signals. Do NOT reuse this mock for a directive whose effect depends on `input()` — `input()` values cannot be set outside TestBed, which is why `grid.directive.ts` (990 lines, 30+ inputs) is still ~1% covered.
 - INVARIANT: `bun nx test grid-angular --coverage` enforces a 70% threshold on all four metrics. `grid.directive.ts` alone holds ~180 uncovered statements / ~77 branches, so the project sits within ~1pp of the line at all times — ANY new uncovered file tips it red. This includes a file FIRST LOADED by a new spec: a spec importing `features/<name>/src/index.ts` must cover that whole file, not just the one path under test (#526: a one-test undo-redo spec loaded 98 stmts/37 branches → 69.72/68.52; fixed by covering all of `injectGridUndoRedo` — afterNextRender/MutationObserver paths via captured `afterNextRender` callbacks). Measure with `coverage/libs/grid-angular/coverage-summary.json` (per-file `total - covered`) rather than reading the truncated terminal table.
-- DECIDED (2026-09): the 70% gate was already failing on `main` at `grid-3.7.0` (69.66/69.26). It was cleared by fully covering the structural-directive family (register / walk-up through wrappers / `<tbw-grid-type>` owner / destroy-unregister / no-ancestor no-op) rather than by lowering the threshold. `grid.directive.ts` remains the standing debt.
+- DECIDED (2026-09): the 70% gate (failing at `grid-3.7.0`) was cleared by fully covering the structural-directive family, NOT by lowering the threshold; `grid.directive.ts` remains the standing debt.

@@ -37,14 +37,114 @@ export function subscribeToOutput<T>(
 
 // #endregion
 
+// #region createEditorWiring
+
+/**
+ * DOM event `BaseGridEditor.commitValue()` dispatches for the adapter's auto-wiring.
+ *
+ * Deliberately NOT `commit`: Angular's `(commit)` template binding on a component
+ * host also attaches a native DOM listener, so a `commit` CustomEvent would reach
+ * the consumer's handler as the raw event object (#817).
+ * @internal
+ */
+export const EDITOR_COMMIT_EVENT = 'tbw-editor-commit';
+
+/**
+ * DOM event `BaseGridEditor.cancelEdit()` dispatches for the adapter's auto-wiring.
+ * @internal
+ */
+export const EDITOR_CANCEL_EVENT = 'tbw-editor-cancel';
+
+/** @internal */
+export interface EditorWiring<TValue> {
+  /** Commit through an explicit callback (Angular output or template `onCommit`). */
+  onCommit: (value: TValue) => void;
+  /** Cancel through an explicit callback (Angular output or template `onCancel`). */
+  onCancel: () => void;
+  /** Listen for the auto-wiring DOM events (and plain `commit`/`cancel` from third-party editors). */
+  listen: (host: HTMLElement) => void;
+}
+
+/**
+ * Create deduplicated commit/cancel wiring for an editor.
+ *
+ * `BaseGridEditor` emits its Angular output AND dispatches a DOM event in the same
+ * synchronous turn, and a composed editor (a `BaseGridEditor` forwarding an inner one's
+ * `(commit)` through its own `commitValue`) dispatches one event per level, outermost first.
+ * Within one turn:
+ * - an explicit call (output subscription or a template binding such as
+ *   `(commit)="onCommit($event)"`) suppresses every DOM event, so the explicit value wins;
+ * - a DOM event suppresses later DOM events from editors nested inside its target, so a
+ *   forwarding (possibly transforming) wrapper's value wins.
+ *
+ * @param commit - Callback to invoke when committing a value
+ * @param cancel - Callback to invoke when cancelling the edit
+ * @internal
+ */
+export function createEditorWiring<TValue>(commit: (value: TValue) => void, cancel: () => void): EditorWiring<TValue> {
+  // Per-turn state; only events dispatched in the same turn are echoes, never later ones.
+  let explicitCommit = false;
+  const committedTargets: Node[] = [];
+  let cancelled = false;
+  let resetQueued = false;
+  const queueReset = () => {
+    if (resetQueued) return;
+    resetQueued = true;
+    queueMicrotask(() => {
+      resetQueued = false;
+      explicitCommit = false;
+      committedTargets.length = 0;
+      cancelled = false;
+    });
+  };
+
+  const onCommit = (value: TValue) => {
+    explicitCommit = true;
+    queueReset();
+    commit(value);
+  };
+  const onCancel = () => {
+    cancelled = true;
+    queueReset();
+    cancel();
+  };
+
+  const handleCommitEvent = (e: Event) => {
+    e.stopPropagation();
+    const target = e.target as Node;
+    if (explicitCommit || committedTargets.some((t) => t !== target && t.contains(target))) return;
+    committedTargets.push(target);
+    queueReset();
+    commit((e as CustomEvent<TValue>).detail);
+  };
+  const handleCancelEvent = (e: Event) => {
+    e.stopPropagation();
+    if (cancelled) return;
+    cancelled = true;
+    queueReset();
+    cancel();
+  };
+
+  const listen = (host: HTMLElement) => {
+    host.addEventListener(EDITOR_COMMIT_EVENT, handleCommitEvent);
+    host.addEventListener(EDITOR_CANCEL_EVENT, handleCancelEvent);
+    // Fallback for editors without Angular outputs (e.g. third-party web components).
+    host.addEventListener('commit', handleCommitEvent);
+    host.addEventListener('cancel', handleCancelEvent);
+  };
+
+  return { onCommit, onCancel, listen };
+}
+
+// #endregion
+
 // #region wireEditorCallbacks
 
 /**
  * Wire up commit/cancel handlers for an editor component.
  *
  * Supports both Angular outputs and DOM CustomEvents. When both fire
- * (the BaseGridEditor pattern), a per-action flag prevents the callback
- * from running twice.
+ * (the BaseGridEditor pattern), the callback runs once.
  *
  * @param hostElement - The host DOM element for the editor
  * @param instance - The component instance (as a plain record)
@@ -58,41 +158,10 @@ export function wireEditorCallbacks<TValue>(
   commit: (value: TValue) => void,
   cancel: () => void,
 ): void {
-  // Guard: when both Angular output AND DOM event fire (BaseGridEditor.commitValue
-  // emits both), only the first should call commit/cancel(). The flags prevent
-  // double-fires that cause redundant cell-commit events and extra dirty-tracking work.
-  let commitHandledByOutput = false;
-  let cancelHandledByOutput = false;
-
-  subscribeToOutput(instance, 'commit', (value: TValue) => {
-    commitHandledByOutput = true;
-    commit(value);
-  });
-  subscribeToOutput(instance, 'cancel', () => {
-    cancelHandledByOutput = true;
-    cancel();
-  });
-
-  // Also listen for DOM CustomEvents as a fallback for editors that don't
-  // have Angular commit/cancel outputs (e.g., third-party web components).
-  hostElement.addEventListener('commit', (e: Event) => {
-    e.stopPropagation();
-    if (commitHandledByOutput) {
-      // Already handled by the Angular output subscription — reset and skip.
-      commitHandledByOutput = false;
-      return;
-    }
-    const customEvent = e as CustomEvent<TValue>;
-    commit(customEvent.detail);
-  });
-  hostElement.addEventListener('cancel', (e: Event) => {
-    e.stopPropagation();
-    if (cancelHandledByOutput) {
-      cancelHandledByOutput = false;
-      return;
-    }
-    cancel();
-  });
+  const wiring = createEditorWiring(commit, cancel);
+  subscribeToOutput(instance, 'commit', wiring.onCommit);
+  subscribeToOutput(instance, 'cancel', wiring.onCancel);
+  wiring.listen(hostElement);
 }
 
 // #endregion

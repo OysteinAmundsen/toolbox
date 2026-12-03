@@ -79,7 +79,7 @@ export function getStructuralEditorTemplate(
  *   </tbw-grid-column-editor>
  * </tbw-grid-column>
  *
- * <!-- Use this cleaner syntax (with auto-wiring - no explicit bindings needed!): -->
+ * <!-- Use this cleaner syntax (auto-wired when the component extends BaseGridEditor): -->
  * <tbw-grid-column field="status">
  *   <app-status-editor *tbwEditor="let value" [value]="value" />
  * </tbw-grid-column>
@@ -91,8 +91,9 @@ export function getStructuralEditorTemplate(
  * - `$implicit` / `value`: The cell value
  * - `row`: The full row data object
  * - `column`: The column configuration
- * - `onCommit`: Callback function to commit the new value (optional - auto-wired if component emits `commit` event)
- * - `onCancel`: Callback function to cancel editing (optional - auto-wired if component emits `cancel` event)
+ * - `onCommit`: Callback function to commit the new value (optional for `BaseGridEditor` subclasses and
+ *   editors that dispatch a DOM `commit` event; binding it as well still commits once)
+ * - `onCancel`: Callback function to cancel editing (optional on the same terms)
  *
  * ## Import
  *

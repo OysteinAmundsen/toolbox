@@ -7,6 +7,9 @@
 
 // Primary export
 export {
+  createEditorWiring,
+  EDITOR_CANCEL_EVENT,
+  EDITOR_COMMIT_EVENT,
   GridAdapter,
   makeFlushFocusedInput,
   registerDetailRendererBridge,
@@ -19,6 +22,7 @@ export {
 export type {
   EditorMountHook,
   EditorSpecBridge,
+  EditorWiring,
   FilterPanelTypeDefaultBridge,
   RowRendererBridge,
   ToolPanelRendererBridge,

@@ -47,6 +47,8 @@ import { getFeatureConfigPreprocessor } from './internal/feature-extensions';
 // Re-export so feature secondary entries can install editor-mount hooks via
 // `import { registerEditorMountHook } from '@toolbox-web/grid-angular'`.
 export { makeFlushFocusedInput } from './editor-mount-hooks';
+export { createEditorWiring, EDITOR_CANCEL_EVENT, EDITOR_COMMIT_EVENT } from './editor-wiring';
+export type { EditorWiring } from './editor-wiring';
 export {
   registerDetailRendererBridge,
   registerEditorSpecBridge,

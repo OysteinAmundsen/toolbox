@@ -34,6 +34,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { isComponentClass } from './angular-column-config';
 import { GridAdapter } from './angular-grid-adapter';
 import { makeFlushFocusedInput, registerEditorMountHook } from './editor-mount-hooks';
+import { createEditorWiring, EDITOR_CANCEL_EVENT, EDITOR_COMMIT_EVENT } from './editor-wiring';
 import {
   registerDetailRendererBridge,
   registerEditorSpecBridge,
@@ -109,6 +110,10 @@ beforeAll(() => {
           }
         }
       }
+      const wiring = createEditorWiring<TValue>(
+        (v) => ctx.commit(v),
+        () => ctx.cancel(),
+      );
       const context: Record<string, unknown> = {
         $implicit: ctx.value,
         value: ctx.value,
@@ -116,15 +121,14 @@ beforeAll(() => {
         field: ctx.field as string,
         column: ctx.column,
         rowId: ctx.rowId ?? '',
-        onCommit: (v: TValue) => ctx.commit(v),
-        onCancel: () => ctx.cancel(),
+        onCommit: wiring.onCommit,
+        onCancel: wiring.onCancel,
         updateRow: ctx.updateRow,
         onValueChange: ctx.onValueChange,
         control,
       };
       const { container, viewRef } = adapter.createEditorTemplateView(template, context);
-      container.addEventListener('commit', (e: Event) => ctx.commit((e as CustomEvent<TValue>).detail));
-      container.addEventListener('cancel', () => ctx.cancel());
+      wiring.listen(container);
       ctx.onValueChange?.((newVal: unknown) => {
         context.$implicit = newVal;
         context.value = newVal;
@@ -673,10 +677,10 @@ describe('GridAdapter', () => {
       const container = editor!({ value: 'hi', row: {}, field: 'name', column: {}, commit, cancel } as never);
       expect(container).toBeInstanceOf(HTMLElement);
 
-      container!.dispatchEvent(new CustomEvent('commit', { detail: 'bye', bubbles: true }));
+      container!.dispatchEvent(new CustomEvent(EDITOR_COMMIT_EVENT, { detail: 'bye', bubbles: true }));
       expect(commit).toHaveBeenCalledWith('bye');
 
-      container!.dispatchEvent(new CustomEvent('cancel', { bubbles: true }));
+      container!.dispatchEvent(new CustomEvent(EDITOR_CANCEL_EVENT, { bubbles: true }));
       expect(cancel).toHaveBeenCalledTimes(1);
     });
 

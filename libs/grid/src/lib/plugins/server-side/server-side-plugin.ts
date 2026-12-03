@@ -44,6 +44,18 @@ import type { ServerSideConfig } from './types';
 
 /** Scroll debounce delay in ms */
 const SCROLL_DEBOUNCE_MS = 100;
+/** First retry delay for a block whose request failed; doubles per consecutive failure. */
+const FAILED_BLOCK_BACKOFF_MS = 1000;
+/** Upper bound for the failed-block retry delay. */
+const FAILED_BLOCK_MAX_BACKOFF_MS = 30_000;
+
+/** Short description of a `getRows()` result that lacks a `rows` array, for the diagnostic. */
+function describeMalformedResult(result: unknown): string {
+  if (result === null) return 'null';
+  if (Array.isArray(result)) return 'an array (expected { rows: [...] })';
+  if (typeof result === 'object') return 'an object without a rows array';
+  return typeof result;
+}
 
 /** Add the blocks covering nodes `[start, end)`, clamped to `[0, knownTotal)`. */
 function addRangeBlocks(blocks: Set<number>, start: number, end: number, blockSize: number, knownTotal: number): void {
@@ -161,6 +173,20 @@ export class ServerSidePlugin extends BaseGridPlugin<ServerSideConfig> {
   private infiniteScrollMode = false;
   private loadedBlocks = new Map<number, unknown[]>();
   private loadingBlocks = new Set<number>();
+  /**
+   * Root blocks whose last request failed: consecutive failure count and the time
+   * before which per-frame viewport checks skip them (#802). Without it a failing
+   * block in view is re-requested on every scroll frame.
+   */
+  private failedBlocks = new Map<number, { failures: number; retryAt: number }>();
+  /**
+   * Required blocks owed one scroll-stop retry: armed by the scroll-stop debounce for
+   * every unloaded required block, they may bypass their own failure backoff once.
+   * Consumed when the block is dispatched, so a throttled block keeps it until a
+   * slot frees and a block in flight at scroll stop takes it if it then fails.
+   * Cleared by the next scroll, on success, and by every discard.
+   */
+  private stopRetryBlocks = new Set<number>();
   /**
    * Per-block AbortControllers for in-flight requests. Aborted when a block
    * is superseded (sort/filter change, refresh, purgeCache, detach) so data
@@ -281,6 +307,8 @@ export class ServerSidePlugin extends BaseGridPlugin<ServerSideConfig> {
     this.pendingModelChange = false;
     this.abortAllBlocks();
     this.loadedBlocks.clear();
+    this.failedBlocks.clear();
+    this.stopRetryBlocks.clear();
     this.#generation++;
     this.managedNodes = [];
     this.pendingViewportCheck = false;
@@ -564,9 +592,12 @@ export class ServerSidePlugin extends BaseGridPlugin<ServerSideConfig> {
   }
 
   /**
-   * Check current viewport and load any missing blocks.
+   * Check current viewport and load any missing blocks. Blocks whose last request
+   * failed are skipped until their backoff elapses, unless they are owed a
+   * scroll-stop retry; `armStopRetry` (the scroll-stop debounce) owes one to every
+   * unloaded required block.
    */
-  private loadRequiredBlocks(): void {
+  private loadRequiredBlocks(armStopRetry = false): void {
     if (!this.dataSource || this.pendingInitialSource || this.pendingModelChange) return;
 
     const { _virtualization } = this.grid;
@@ -585,12 +616,12 @@ export class ServerSidePlugin extends BaseGridPlugin<ServerSideConfig> {
 
     const enrichment = this.getEnrichmentParams();
     const gridId = this.grid?.getAttribute?.('id') ?? undefined;
+    const now = Date.now();
+    this.armStopRetry(requiredBlocks, armStopRetry);
 
     // Load missing blocks
     for (const blockNum of requiredBlocks) {
-      if (this.loadedBlocks.has(blockNum) || this.loadingBlocks.has(blockNum)) {
-        continue;
-      }
+      if (!this.needsFetch(blockNum, now)) continue;
 
       // Check concurrent request limit
       if (this.loadingBlocks.size >= (this.config.maxConcurrentRequests ?? 2)) {
@@ -598,8 +629,22 @@ export class ServerSidePlugin extends BaseGridPlugin<ServerSideConfig> {
         break;
       }
 
+      this.stopRetryBlocks.delete(blockNum);
       void this.fetchBlock(this.dataSource, blockNum, blockSize, enrichment, gridId).catch(() => undefined);
     }
+  }
+
+  /** Owe every unloaded block in `requiredBlocks` one scroll-stop retry (only when `arm`). */
+  private armStopRetry(requiredBlocks: readonly number[], arm: boolean): void {
+    if (!arm) return;
+    for (const blockNum of requiredBlocks) if (!this.loadedBlocks.has(blockNum)) this.stopRetryBlocks.add(blockNum);
+  }
+
+  /** Whether `blockNum` is neither cached, in flight, nor backing off after a failure (unless owed a scroll-stop retry). */
+  private needsFetch(blockNum: number, now: number): boolean {
+    if (this.loadedBlocks.has(blockNum) || this.loadingBlocks.has(blockNum)) return false;
+    const failed = this.failedBlocks.get(blockNum);
+    return !failed || failed.retryAt <= now || this.stopRetryBlocks.has(blockNum);
   }
 
   /**
@@ -631,16 +676,26 @@ export class ServerSidePlugin extends BaseGridPlugin<ServerSideConfig> {
     const request = loadBlock(dataSource, blockNum, blockSize, enrichment, controller.signal)
       .then((result) => {
         const activeReplacement = requestContext.replacement;
-        this.releaseBlock(blockNum, controller);
         // Drop results from a request that was superseded after the await
         // resolved (data source ignored the abort signal). Without this guard
         // a stale block would land in the cache after a sort/filter change.
         if (controller.signal.aborted) {
+          this.releaseBlock(blockNum, controller);
           this.broadcastIdleIfSettled();
           return;
         }
+        // Validate before caching: a cached non-array poisons every later
+        // processRows() and marks the block loaded, so it is never refetched (#802).
+        // Rejections keep the slot registered until `.catch`, so a discard in
+        // between still aborts this request and its failure is dropped.
+        if (!Array.isArray((result as Partial<GetRowsResult> | null | undefined)?.rows)) {
+          throw new TypeError(`expected a result with a rows array, received ${describeMalformedResult(result)}`);
+        }
         if (activeReplacement) this.assertReloadResult(result, blockNum, blockSize, activeReplacement.wasCached);
+        this.releaseBlock(blockNum, controller);
         this.loadedBlocks.set(blockNum, result.rows);
+        this.failedBlocks.delete(blockNum);
+        this.stopRetryBlocks.delete(blockNum);
         // Capture pre-update length so we can detect whether processRows must
         // re-run to grow the managedNodes array (e.g. after onModelChange reset).
         const previousManagedLength = this.managedNodes.length;
@@ -735,12 +790,18 @@ export class ServerSidePlugin extends BaseGridPlugin<ServerSideConfig> {
           return;
         }
         const err = error instanceof Error ? error : new Error(String(error));
+        const failures = (this.failedBlocks.get(blockNum)?.failures ?? 0) + 1;
+        const backoff = Math.min(FAILED_BLOCK_BACKOFF_MS * 2 ** (failures - 1), FAILED_BLOCK_MAX_BACKOFF_MS);
+        this.failedBlocks.set(blockNum, { failures, retryAt: Date.now() + backoff });
         const message = activeReplacement
           ? `reloadBlocks() failed: ${err.message}`
           : `getRows() failed: ${err.message}`;
         errorDiagnostic(DATASOURCE_FETCH_ERROR, message, gridId);
         this.broadcast<DataSourceErrorDetail>('datasource:error', { error: err, blockIndex: blockNum });
         this.broadcastIdleIfSettled();
+        // Scroll-stop retries still owed (this block's if it was in flight at the
+        // stop, or one throttled behind it) can use the slot this failure freed.
+        if (this.stopRetryBlocks.size > 0) this.loadRequiredBlocks();
         throw err;
       });
     this.blockRequests.set(blockNum, request);
@@ -881,6 +942,7 @@ export class ServerSidePlugin extends BaseGridPlugin<ServerSideConfig> {
   /** @internal */
   override onScroll(_event: ScrollEvent): void {
     if (!this.dataSource) return;
+    this.stopRetryBlocks.clear();
 
     // Immediate check for blocks
     this.loadRequiredBlocks();
@@ -890,7 +952,8 @@ export class ServerSidePlugin extends BaseGridPlugin<ServerSideConfig> {
       clearTimeout(this.scrollDebounceTimer);
     }
     this.scrollDebounceTimer = setTimeout(() => {
-      this.loadRequiredBlocks();
+      this.scrollDebounceTimer = undefined;
+      this.loadRequiredBlocks(true);
     }, SCROLL_DEBOUNCE_MS);
   }
 

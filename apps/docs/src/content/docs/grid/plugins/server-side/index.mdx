@@ -347,6 +347,12 @@ A reasonable starting point is `pageSize / 2`. Values larger than `pageSize` wil
 
 A request is considered **superseded** when the sort/filter model changes mid-flight, when `refresh()` or `purgeCache()` is called, or when the plugin detaches. If a data source ignores cancellation entirely, the plugin still discards the late result so a stale block can't overwrite a freshly-loaded one.
 
+### Failed Requests
+
+A root block fails when `getRows()` rejects (or throws), or when it resolves without a `rows` array — for example an error body such as `{ "message": "rate limited" }` returned from `res.json()`. A failed block is never cached: its rows stay as loading placeholders, `datasource:error` fires with the failed `blockIndex`, and `TBW140` is logged.
+
+The plugin does not hammer a failing backend while the user scrolls. A failed block is skipped by the per-frame viewport checks for a backoff that starts at 1 s and doubles per consecutive failure (capped at 30 s). When scrolling stops, each unloaded block in view is owed one retry that ignores its backoff — taken immediately, once a request slot frees up, or (for a block still in flight at that moment) if it fails afterwards. To retry on your own schedule, call `reloadBlocks([blockIndex])` from a `datasource:error` handler or a retry button; `refresh()` and `purgeCache()` clear the backoff.
+
 ## Configuration Options
 
 See [`ServerSideConfig`](./interfaces/serversideconfig/) for the full list of options and defaults.
@@ -867,7 +873,7 @@ The Server-Side plugin **cannot** be used with:
 
 | Code | Level | Description |
 | --- | --- | --- |
-| `TBW140` | error | `getRows()` fetch failed |
+| `TBW140` | error | `getRows()` fetch failed, or resolved without a `rows` array |
 | `TBW141` | error | `getChildRows()` fetch failed |
 | `TBW142` | warn | Plugin requested children but `getChildRows()` is not implemented (the request is settled as a failure, so the requester leaves its loading state) |
 | `TBW143` | info | `datasource:data` was not claimed by any structural plugin (flat grid mode) |

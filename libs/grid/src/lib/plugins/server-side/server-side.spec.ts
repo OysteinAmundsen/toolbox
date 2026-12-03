@@ -3093,4 +3093,216 @@ describe('ServerSidePlugin', () => {
       expect((errors[0] as Error).message).toBe('child boom');
     });
   });
+
+  describe('failed and malformed blocks (#802)', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('does not cache a result without a rows array and keeps the block retryable', async () => {
+      const plugin = new ServerSidePlugin({ pageSize: 10 });
+      const grid = createServerSideMockGrid({ _virtualization: { enabled: true, start: 0, end: 5 } });
+      plugin.attach(grid as any);
+      const errors: { error: Error; blockIndex?: number }[] = [];
+      grid.addEventListener('datasource:error', (e: Event) => errors.push((e as CustomEvent).detail));
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const ds: ServerSideDataSource = {
+        getRows: vi
+          .fn()
+          .mockResolvedValueOnce({ message: 'rate limited' })
+          .mockResolvedValue({ rows: Array.from({ length: 10 }, (_, i) => ({ id: i })), totalNodeCount: 10 }),
+      };
+
+      plugin.setDataSource(ds);
+      await vi.waitFor(() => expect(errors).toHaveLength(1));
+      expect(errors[0].blockIndex).toBe(0);
+      expect(errors[0].error.message).toContain('rows array');
+      expect(consoleError.mock.calls.flat().join(' ')).toContain('without a rows array');
+      expect(plugin.getLoadedBlockCount()).toBe(0);
+      expect(plugin.isNodeLoaded(0)).toBe(false);
+      expect(() => plugin.processRows([])).not.toThrow();
+
+      vi.useFakeTimers();
+      plugin.onScroll({} as any);
+      expect(ds.getRows).toHaveBeenCalledTimes(1); // backing off
+      vi.advanceTimersByTime(200); // scroll stopped → one retry
+      expect(ds.getRows).toHaveBeenCalledTimes(2);
+      vi.useRealTimers();
+      await vi.waitFor(() => expect(plugin.getLoadedBlockCount()).toBe(1));
+    });
+
+    it('does not re-request a failing block on every scroll frame', async () => {
+      vi.useFakeTimers();
+      const plugin = new ServerSidePlugin({ pageSize: 10 });
+      const grid = createServerSideMockGrid({ _virtualization: { enabled: true, start: 30, end: 35 } });
+      plugin.attach(grid as any);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const ds: ServerSideDataSource = {
+        getRows: vi.fn(({ startNode }: GetRowsParams) =>
+          startNode === 30
+            ? Promise.reject(new Error('503'))
+            : Promise.resolve({
+                rows: Array.from({ length: 10 }, (_, i) => ({ id: startNode + i })),
+                totalNodeCount: 100,
+              }),
+        ),
+      };
+      plugin.setDataSource(ds);
+      await vi.advanceTimersByTimeAsync(0);
+      const block3Calls = () =>
+        (ds.getRows as ReturnType<typeof vi.fn>).mock.calls.filter(([p]) => p.startNode === 30).length;
+
+      for (let frame = 0; frame < 60; frame++) {
+        plugin.onScroll({} as any);
+        await vi.advanceTimersByTimeAsync(16);
+      }
+      // One failure during the frames (well under the 1 s backoff), none re-requested per frame.
+      expect(block3Calls()).toBe(1);
+
+      await vi.advanceTimersByTimeAsync(200); // scroll stopped → one retry
+      expect(block3Calls()).toBe(2);
+
+      // Backoff doubles after the second failure: frames within 2 s skip the block.
+      plugin.onScroll({} as any);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(block3Calls()).toBe(2);
+    });
+
+    it('a cache discard (purgeCache) clears the failed-block backoff', async () => {
+      const plugin = new ServerSidePlugin({ pageSize: 10 });
+      const grid = createServerSideMockGrid({ _virtualization: { enabled: true, start: 0, end: 5 } });
+      plugin.attach(grid as any);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const errors: unknown[] = [];
+      grid.addEventListener('datasource:error', (e: Event) => errors.push(e));
+      const ds: ServerSideDataSource = { getRows: vi.fn().mockRejectedValue(new Error('down')) };
+
+      plugin.setDataSource(ds);
+      await vi.waitFor(() => expect(errors).toHaveLength(1));
+      plugin.onScroll({} as any);
+      expect(ds.getRows).toHaveBeenCalledTimes(1);
+
+      plugin.refresh();
+      expect(ds.getRows).toHaveBeenCalledTimes(2);
+      await vi.waitFor(() => expect(errors).toHaveLength(2));
+      plugin.purgeCache();
+      plugin.onScroll({} as any);
+      expect(ds.getRows).toHaveBeenCalledTimes(3);
+    });
+
+    it('drops a malformed result superseded by a discard before its failure settles', async () => {
+      const plugin = new ServerSidePlugin({ pageSize: 10 });
+      const grid = createServerSideMockGrid({ _virtualization: { enabled: true, start: 0, end: 5 } });
+      plugin.attach(grid as any);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const errors: unknown[] = [];
+      grid.addEventListener('datasource:error', (e: Event) => errors.push(e));
+      const malformed = {
+        // Validation reads `rows`; purge in the microtask before the rejection settles.
+        get rows() {
+          queueMicrotask(() => plugin.purgeCache());
+          return undefined;
+        },
+      };
+      const ds: ServerSideDataSource = { getRows: vi.fn().mockResolvedValueOnce(malformed) };
+
+      plugin.setDataSource(ds);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(errors).toHaveLength(0);
+      (ds.getRows as ReturnType<typeof vi.fn>).mockReturnValue(new Promise(() => undefined));
+      plugin.onScroll({} as any); // no backoff left behind by the dropped failure
+      expect(ds.getRows).toHaveBeenCalledTimes(2);
+    });
+
+    it('retries once when a block in flight at scroll stop fails afterwards', async () => {
+      vi.useFakeTimers();
+      const plugin = new ServerSidePlugin({ pageSize: 10 });
+      const grid = createServerSideMockGrid({ _virtualization: { enabled: true, start: 0, end: 5 } });
+      plugin.attach(grid as any);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const ds: ServerSideDataSource = {
+        getRows: vi.fn(() => new Promise<never>((_, reject) => setTimeout(() => reject(new Error('503')), 500))),
+      };
+      plugin.setDataSource(ds);
+      plugin.onScroll({} as any); // block 0 already in flight
+      await vi.advanceTimersByTimeAsync(200); // scroll stopped while in flight
+      expect(ds.getRows).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(400); // fails after the debounce → missed retry is taken
+      expect(ds.getRows).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(5000); // the retry's failure arms nothing
+      expect(ds.getRows).toHaveBeenCalledTimes(2);
+    });
+
+    /** `getRows` mock whose per-block outcomes are `[delayMs, ok]` pairs, consumed per call (last one repeats). */
+    function scriptedDS(script: Record<number, Array<[number, boolean]>>) {
+      const calls: Record<number, number> = {};
+      const getRows = vi.fn(({ startNode, endNode }: GetRowsParams) => {
+        const block = startNode / 10;
+        const steps = script[block];
+        const [delay, ok] = steps[Math.min(calls[block] ?? 0, steps.length - 1)];
+        calls[block] = (calls[block] ?? 0) + 1;
+        return new Promise((resolve, reject) =>
+          setTimeout(
+            () =>
+              ok
+                ? resolve({
+                    rows: Array.from({ length: endNode - startNode }, (_, i) => ({ id: startNode + i })),
+                    totalNodeCount: 100,
+                  })
+                : reject(new Error(`block ${block} failed`)),
+            delay,
+          ),
+        );
+      });
+      return { ds: { getRows } as ServerSideDataSource, calls };
+    }
+
+    it('a staggered failure takes only its own scroll-stop retry, not other blocks still backing off', async () => {
+      vi.useFakeTimers();
+      const plugin = new ServerSidePlugin({ pageSize: 10 });
+      const grid = createServerSideMockGrid({ _virtualization: { enabled: true, start: 0, end: 15 } });
+      plugin.attach(grid as any);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { ds, calls } = scriptedDS({ 0: [[300, false]], 1: [[1000, false]] });
+      plugin.setDataSource(ds);
+      plugin.onScroll({} as any); // blocks 0 and 1 in flight at scroll stop
+      await vi.advanceTimersByTimeAsync(1100); // 0 fails → retried → fails again; then 1 fails → retried
+      expect(calls).toEqual({ 0: 2, 1: 2 });
+    });
+
+    it('keeps the scroll-stop retry of a block deferred by the concurrency limit', async () => {
+      vi.useFakeTimers();
+      const plugin = new ServerSidePlugin({ pageSize: 10, maxConcurrentRequests: 2 });
+      const grid = createServerSideMockGrid({ _virtualization: { enabled: true, start: 0, end: 25 } });
+      plugin.attach(grid as any);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { ds, calls } = scriptedDS({
+        0: [
+          [0, false],
+          [0, true],
+        ],
+        1: [[300, true]],
+        2: [[300, true]],
+      });
+      plugin.setDataSource(ds);
+      await vi.advanceTimersByTimeAsync(0); // block 0 fails → backing off for 1 s
+      plugin.onScroll({} as any); // blocks 1 and 2 take both slots
+      await vi.advanceTimersByTimeAsync(400); // scroll stop is throttled; 1 and 2 land → block 0 retried
+      expect(calls[0]).toBe(2);
+    });
+
+    it('hands the slot of a rejected scroll-stop retry to another owed block', async () => {
+      vi.useFakeTimers();
+      const plugin = new ServerSidePlugin({ pageSize: 10, maxConcurrentRequests: 1 });
+      const grid = createServerSideMockGrid({ _virtualization: { enabled: true, start: 0, end: 15 } });
+      plugin.attach(grid as any);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { ds, calls } = scriptedDS({ 0: [[0, false]], 1: [[0, false]] });
+      plugin.setDataSource(ds);
+      await vi.advanceTimersByTimeAsync(0); // block 0 fails
+      plugin.onScroll({} as any); // block 1 requested and fails
+      await vi.advanceTimersByTimeAsync(200); // scroll stop retries 0 (rejects), then 1 gets the slot
+      expect(calls).toEqual({ 0: 2, 1: 2 });
+    });
+  });
 });

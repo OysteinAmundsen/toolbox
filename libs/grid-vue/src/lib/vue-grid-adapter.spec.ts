@@ -354,6 +354,16 @@ describe('GridAdapter', () => {
         expect(result?.editorParams).toEqual(editorParams);
       });
 
+      it('carries non-renderer fields such as format through (#828)', () => {
+        const adapter = new GridAdapter();
+        const format = (v: unknown) => `USD ${v}`;
+        adapter.setTypeDefaults({
+          money: { format },
+        });
+
+        expect(adapter.getTypeDefault('money')?.format).toBe(format);
+      });
+
       it('should clear type defaults when set to null', () => {
         const adapter = new GridAdapter();
         adapter.setTypeDefaults({

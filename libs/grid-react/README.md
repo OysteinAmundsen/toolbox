@@ -62,7 +62,7 @@ interface Employee {
 }
 
 function EmployeeGrid() {
-  const [employees, setEmployees] = useState<Employee[]>([
+  const [employees] = useState<Employee[]>([
     { id: 1, name: 'Alice', department: 'Engineering', salary: 95000 },
     { id: 2, name: 'Bob', department: 'Marketing', salary: 75000 },
     { id: 3, name: 'Charlie', department: 'Sales', salary: 85000 },
@@ -77,7 +77,6 @@ function EmployeeGrid() {
         { field: 'department', header: 'Department', sortable: true },
         { field: 'salary', header: 'Salary', type: 'number' },
       ]}
-      onRowsChange={setEmployees}
     />
   );
 }
@@ -698,10 +697,11 @@ import type {
 | `gridConfig`         | `GridConfig`                               | Full configuration object                      |
 | `fitMode`            | `'stretch' \| 'fit-columns' \| 'auto-fit'` | Column sizing mode                             |
 | `customStyles`       | `string`                                   | CSS injected via `document.adoptedStyleSheets` |
-| `onRowsChange`       | `(rows: TRow[]) => void`                   | Rows changed callback                          |
-| `onCellEdit`         | `(event: CustomEvent) => void`             | Cell edited callback                           |
-| `onRowClick`         | `(event: CustomEvent) => void`             | Row clicked callback                           |
-| `onChangedRowsReset` | `(event: CustomEvent) => void`             | Changed rows state was reset                   |
+| `onDataChange`       | `(detail, event) => void`                  | Row data changed (assignment, insert, remove)  |
+| `onCellCommit`       | `(detail, event) => void`                  | Cell edit committed                            |
+| `onRowClick`         | `(detail, event) => void`                  | Row clicked callback                           |
+| `onChangedRowsReset` | `(detail, event) => void`                  | Changed rows state was reset                   |
+| `onRowsChange`       | `(rows: TRow[]) => void`                   | **Deprecated** — never fires; removed in v4    |
 
 **Feature Props** (require corresponding feature import):
 

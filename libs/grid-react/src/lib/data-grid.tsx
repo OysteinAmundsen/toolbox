@@ -64,6 +64,16 @@ function ensureAdapterRegistered(): GridAdapter {
 // This ensures the adapter is available when grids parse their light DOM columns
 ensureAdapterRegistered();
 
+let rowsChangeWarned = false;
+function warnRowsChangeDeprecated(): void {
+  if (rowsChangeWarned) return;
+  rowsChangeWarned = true;
+  console.warn(
+    '[tbw-grid:react] `onRowsChange` is deprecated and never fires (the grid emits no `rows-change` event). ' +
+      'Use `onDataChange` to react to row-data changes, or `onCellCommit` / `onRowCommit` to persist edits.',
+  );
+}
+
 // Pre-register the built-in child-component detectors at module load so the
 // declarative `<GridDetailPanel>` / `<GridResponsiveCard>` patterns Just Work
 // without requiring the user to import `features/master-detail` /
@@ -270,7 +280,15 @@ export interface DataGridProps<TRow = unknown> extends AllFeatureProps<TRow>, Ev
   plugins?: BaseGridPlugin[];
 
   // Legacy event handlers (kept for backwards compatibility)
-  /** Fired when rows change (sorting, editing, etc.) */
+  /**
+   * Never fired: the grid emits no `rows-change` event, so this callback has
+   * never run. Setting it only logs a warning.
+   *
+   * Use `onDataChange` to react to row-data changes, and `onCellCommit` /
+   * `onRowCommit` to persist edits.
+   *
+   * @deprecated Has no effect. Will be removed in v4.
+   */
   onRowsChange?: (rows: TRow[]) => void;
 }
 
@@ -322,7 +340,6 @@ export interface DataGridRef<TRow = unknown> {
  *         { field: 'name', header: 'Name' },
  *         { field: 'age', header: 'Age', type: 'number' },
  *       ]}
- *       onRowsChange={setRows}
  *     />
  *   );
  * }
@@ -553,12 +570,14 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
   // COLUMN PROCESSING (shorthand + defaults)
   // ═══════════════════════════════════════════════════════════════════
 
-  // Normalize column shorthands and apply column defaults
+  // Normalize column shorthands, apply column defaults, then wrap React
+  // renderers/editors as DOM functions — the grid's `columns` setter does not
+  // run the adapter's processConfig (unlike `gridConfig`).
   const processedColumns = useMemo(() => {
-    if (!columns) return columns;
-    // First, normalize any shorthand strings to ColumnConfig objects, then
-    // merge in any per-grid column defaults. Individual column props always win.
-    return applyColumnDefaults(normalizeColumns(columns), columnDefaults);
+    if (!columns) return undefined;
+    // Individual column props always win over columnDefaults.
+    const normalized = applyColumnDefaults(normalizeColumns(columns), columnDefaults);
+    return processGridConfig({ columns: normalized })?.columns;
   }, [columns, columnDefaults]);
 
   // Process gridConfig to convert React renderers/editors to DOM functions
@@ -671,8 +690,7 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
   // Sync columns (with defaults applied)
   useEffect(() => {
     if (gridRef.current && processedColumns) {
-      // Cast through any because React renderers are not assignable to base DOM types
-      gridRef.current.columns = processedColumns as any;
+      gridRef.current.columns = processedColumns;
     }
   }, [processedColumns]);
 
@@ -768,21 +786,11 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
     };
   }, [customStyles]);
 
-  // Event handlers - legacy (onRowsChange)
+  // `onRowsChange` is deprecated and inert (no `rows-change` event exists in core).
+  const hasRowsChangeHandler = !!onRowsChange;
   useEffect(() => {
-    const grid = gridRef.current;
-    if (!grid) return;
-
-    const unsubs: Array<() => void> = [];
-
-    if (onRowsChange) {
-      unsubs.push(grid.on('rows-change' as string, (detail: any) => onRowsChange(detail.rows)));
-    }
-
-    return () => {
-      unsubs.forEach((fn) => fn());
-    };
-  }, [onRowsChange]);
+    if (hasRowsChangeHandler) warnRowsChangeDeprecated();
+  }, [hasRowsChangeHandler]);
 
   // Create stable key for event handlers to prevent infinite loops
   // We only need to know which handlers are defined, not their identity
@@ -920,7 +928,7 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
                 grid.rows = rows;
               }
               if (processedColumns) {
-                grid.columns = processedColumns as any;
+                grid.columns = processedColumns;
               }
             }
           },

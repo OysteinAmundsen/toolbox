@@ -217,6 +217,10 @@ export function makeFlushFocusedInput(container: HTMLElement): () => void {
  * inside the cell. If not, synchronously unmount the stale React root
  * (`removeFromContainer(..., { sync: true })` so it tears down before any
  * batched user setState runs against it) and create a fresh container.
+ *
+ * A renderer that returns an `HTMLElement` (vanilla DOM renderer) is passed
+ * through unchanged — React cannot mount DOM nodes as children. Strings are
+ * still mounted as React text, matching React semantics.
  */
 export function wrapReactRenderer<TRow>(
   renderFn: (ctx: CellRenderContext<TRow>) => ReactNode,
@@ -226,12 +230,25 @@ export function wrapReactRenderer<TRow>(
 
   return (ctx: CellRenderContext<TRow>) => {
     const cellEl = (ctx as any).cellEl as HTMLElement | undefined;
+    // Pass the owning grid so the portal mounts under ITS PortalManager (and
+    // React providers) — the fresh container is detached, so closest() fails.
+    const gridEl = ctx.grid;
+    const content: unknown = renderFn(ctx);
+
+    if (content instanceof HTMLElement) {
+      const cached = cellEl ? cellCache.get(cellEl) : undefined;
+      if (cached && cellEl) {
+        removeFromContainer(cached.portalKey, { sync: true });
+        cellCache.delete(cellEl);
+      }
+      return content;
+    }
 
     if (cellEl) {
       const cached = cellCache.get(cellEl);
       if (cached) {
         if (cellEl.contains(cached.container)) {
-          renderToContainer(cached.container, renderFn(ctx), cached.portalKey);
+          renderToContainer(cached.container, content as ReactNode, cached.portalKey, gridEl);
           return cached.container;
         }
         // Cached container was detached (typically by editor-injection's
@@ -245,7 +262,7 @@ export function wrapReactRenderer<TRow>(
 
     const container = createPortalContainer('react-cell-renderer');
 
-    const portalKey = renderToContainer(container, renderFn(ctx));
+    const portalKey = renderToContainer(container, content as ReactNode, undefined, gridEl);
 
     if (cellEl) {
       cellCache.set(cellEl, { portalKey, container });
@@ -266,7 +283,7 @@ export function wrapReactEditor<TRow>(
   return (ctx: ColumnEditorContext<TRow>) => {
     const container = createPortalContainer('react-cell-editor');
 
-    const portalKey = renderToContainer(container, editorFn(ctx));
+    const portalKey = renderToContainer(container, editorFn(ctx), undefined, ctx.grid);
     const entry: MountedEntry = { key: portalKey };
     mountedPortals.set(container, entry);
 
@@ -296,10 +313,7 @@ export function wrapReactHeaderRenderer<TRow>(
 ): (ctx: HeaderCellContext<TRow>) => HTMLElement {
   return (ctx: HeaderCellContext<TRow>) => {
     const container = createPortalContainer('react-header-renderer');
-
-    const portalKey = renderToContainer(container, renderFn(ctx));
-    mountedPortals.set(container, { key: portalKey });
-
+    mountWhenAttached(container, renderFn(ctx));
     return container;
   };
 }
@@ -313,12 +327,29 @@ export function wrapReactHeaderLabelRenderer<TRow>(
 ): (ctx: HeaderLabelContext<TRow>) => HTMLElement {
   return (ctx: HeaderLabelContext<TRow>) => {
     const container = createPortalContainer('react-header-label-renderer');
-
-    const portalKey = renderToContainer(container, renderFn(ctx));
-    mountedPortals.set(container, { key: portalKey });
-
+    mountWhenAttached(container, renderFn(ctx));
     return container;
   };
+}
+
+let deferredPortalSeq = 0;
+
+/**
+ * Mounts `node` into `container` once core has attached it. Header contexts
+ * carry no grid reference and core calls header renderers before appending
+ * the header cell, so the owning grid — and with it the React providers of
+ * its PortalManager — only resolves via `closest()` after attachment. With a
+ * single grid the bridge's fallback would find it anyway; with two or more it
+ * would mount into an isolated root.
+ */
+function mountWhenAttached(container: HTMLElement, node: ReactNode): void {
+  const key = `deferred-${++deferredPortalSeq}`;
+  mountedPortals.set(container, { key });
+  queueMicrotask(() => {
+    // Header rebuilt within the same tick — this container was discarded.
+    if (!container.isConnected) return;
+    renderToContainer(container, node, key);
+  });
 }
 
 /**

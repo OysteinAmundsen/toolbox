@@ -184,20 +184,19 @@ export function typeDefaultToBaseTypeDefault<TRow = unknown>(
   typeDefault: TypeDefault<TRow>,
   renderReactNode: (node: ReactNode) => HTMLElement,
 ): BaseTypeDefault<TRow> {
-  const baseTypeDefault: BaseTypeDefault<TRow> = {
-    editorParams: typeDefault.editorParams,
-  };
+  const { renderer, editor, filterPanelRenderer, ...rest } = typeDefault;
+  const baseTypeDefault: BaseTypeDefault<TRow> = { ...rest };
 
-  if (typeDefault.renderer) {
-    const reactRenderer = typeDefault.renderer;
+  if (renderer) {
+    const reactRenderer = renderer;
     baseTypeDefault.renderer = (ctx) => {
       const node = reactRenderer(ctx);
       return renderReactNode(node);
     };
   }
 
-  if (typeDefault.editor) {
-    const reactEditor = typeDefault.editor;
+  if (editor) {
+    const reactEditor = editor;
     // Type assertion needed: adapter bridges TRow to core's unknown
     baseTypeDefault.editor = ((ctx) => {
       const node = reactEditor(ctx as ColumnEditorContext<TRow, unknown>);
@@ -205,9 +204,8 @@ export function typeDefaultToBaseTypeDefault<TRow = unknown>(
     }) as BaseTypeDefault<TRow>['editor'];
   }
 
-  if (typeDefault.filterPanelRenderer) {
-    const reactFilterRenderer = typeDefault.filterPanelRenderer;
-    baseTypeDefault.filterPanelRenderer = wrapReactFilterPanelRenderer(reactFilterRenderer, renderReactNode);
+  if (filterPanelRenderer) {
+    baseTypeDefault.filterPanelRenderer = wrapReactFilterPanelRenderer(filterPanelRenderer, renderReactNode);
   }
 
   return baseTypeDefault;

@@ -413,6 +413,47 @@ describe('renderDateFilterPanel', () => {
       expect(params.applyTextFilter).not.toHaveBeenCalled();
     });
 
+    it.each<[string, FilterModel]>([
+      ['notBlank', { field: 'date', type: 'date', operator: 'notBlank', value: '' }],
+      ['notEquals', { field: 'date', type: 'date', operator: 'notEquals', value: '2024-06-01' }],
+      [
+        'exact-instant between',
+        {
+          field: 'date',
+          type: 'date',
+          operator: 'between',
+          value: '2024-06-01T12:00:00Z',
+          valueTo: '2024-06-01T12:00:00Z',
+        },
+      ],
+    ])('should keep an active %s filter on unchanged Apply (#930)', (_name, filter) => {
+      const params = createParams();
+      const values = [new Date('2024-01-01'), new Date('2024-12-31')];
+      renderDateFilterPanel(panel, params, values, new Map([['date', filter]]));
+
+      (panel.querySelector('.tbw-filter-apply-btn') as HTMLButtonElement).click();
+
+      expect(params.closePanel).toHaveBeenCalled();
+      expect(params.clearFilter).not.toHaveBeenCalled();
+      expect(params.applyTextFilter).not.toHaveBeenCalled();
+    });
+
+    it('should replace an unrepresentable filter once the user edits the panel (#930)', () => {
+      const params = createParams();
+      const values = [new Date('2024-01-01'), new Date('2024-12-31')];
+      const filters = new Map<string, FilterModel>([
+        ['date', { field: 'date', type: 'date', operator: 'notBlank', value: '' }],
+      ]);
+      renderDateFilterPanel(panel, params, values, filters);
+
+      const inputs = panel.querySelectorAll('input[type="date"]') as NodeListOf<HTMLInputElement>;
+      inputs[0].value = '2024-04-01';
+      (panel.querySelector('.tbw-filter-apply-btn') as HTMLButtonElement).click();
+
+      expect(params.applyTextFilter).toHaveBeenCalledWith('greaterThanOrEqual', '2024-04-01');
+      expect(params.closePanel).not.toHaveBeenCalled();
+    });
+
     it('should apply "between" when user narrows below the data range', () => {
       const params = createParams();
       const values = [new Date('2024-01-01'), new Date('2024-12-31')];

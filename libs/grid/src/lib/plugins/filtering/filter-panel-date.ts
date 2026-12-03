@@ -5,6 +5,7 @@
  * min/max constraints, a blank-value checkbox, and apply/clear buttons.
  */
 
+import { createUnchangedApplyGuard } from './filter-panel-shared';
 import type { FilterModel, FilterPanelParams } from './types';
 
 // #region Helpers
@@ -179,6 +180,8 @@ export function renderDateFilterPanel(
 
   panel.appendChild(blankRow);
 
+  const keepActiveFilter = createUnchangedApplyGuard(params, currentFilter, [fromInput, toInput, blankCheckbox]);
+
   // Apply/Clear buttons
   const buttonRow = document.createElement('div');
   buttonRow.className = 'tbw-filter-buttons';
@@ -188,6 +191,7 @@ export function renderDateFilterPanel(
   applyBtn.className = 'tbw-filter-apply-btn';
   applyBtn.textContent = params.t('filter.apply', 'Apply');
   applyBtn.addEventListener('click', () => {
+    if (keepActiveFilter()) return;
     if (blankCheckbox.checked) {
       params.applyTextFilter('blank', '');
       return;

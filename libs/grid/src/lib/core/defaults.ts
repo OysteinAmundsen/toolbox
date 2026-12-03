@@ -69,4 +69,11 @@ export const DEFAULT_GRID_ICONS: Required<GridIcons> = {
   filter: '',
   filterActive: '',
   print: '🖨️',
+  close: '✕',
+  pin: '📌',
+  pinLeft: '⬅',
+  pinRight: '➡',
+  hideColumn: '👁',
+  columnsPanel: '☰',
+  pivot: '⊞',
 };

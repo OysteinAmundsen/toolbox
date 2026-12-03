@@ -18,6 +18,7 @@ import { BaseGridPlugin } from '../../core/plugin/base-plugin';
 import type { ColumnConfig, ColumnInternal } from '../../core/types';
 import type { ContextMenuParams, HeaderContextMenuItem } from '../context-menu/types';
 import { dataFieldSelector } from '../shared/data-field-selector';
+import { gridIconHTML } from '../shared/grid-icon';
 import { applyCellStickyOffset, PINNED_OFFSETS_CHANGE, type StickyOffsets } from '../shared/pin-order';
 import {
   applyStickyOffsets,
@@ -34,6 +35,7 @@ import {
   type StickyOffsetsResult,
 } from './pinned-columns';
 import type { PinnedColumnsConfig, PinnedPosition } from './types';
+import styles from './pinned-columns.css?inline';
 
 /** Query type constant for checking if a column can be moved */
 const QUERY_CAN_MOVE_COLUMN = 'canMoveColumn';
@@ -153,6 +155,9 @@ export class PinnedColumnsPlugin extends BaseGridPlugin<PinnedColumnsConfig> {
 
   /** @internal */
   readonly name = 'pinnedColumns';
+
+  /** @internal */
+  override readonly styles = styles;
 
   /** @internal */
   protected override get defaultConfig(): Partial<PinnedColumnsConfig> {
@@ -697,25 +702,26 @@ export class PinnedColumnsPlugin extends BaseGridPlugin<PinnedColumnsConfig> {
         const side = pinned ? resolveInlinePosition(pinned, host ? getDirection(host) : 'ltr') : undefined;
 
         // One slot (#922): a stable Left / Right / Unpin flyout with the current state disabled.
+        const icons = this.grid?.gridConfig?.icons;
         return [
           {
             id: 'pinned/pin',
             label: this.t('pinnedColumns.pinColumn', 'Pin Column'),
-            icon: '📌',
+            icon: gridIconHTML(icons, 'pin'),
             order: 40,
             action: () => undefined,
             subMenu: [
               {
                 id: 'pinned/pin-left',
                 label: this.t('pinnedColumns.pinLeft', 'Pin Left'),
-                icon: '⬅',
+                icon: gridIconHTML(icons, 'pinLeft'),
                 disabled: side === 'left',
                 action: () => this.setPinPosition(column.field, 'left'),
               },
               {
                 id: 'pinned/pin-right',
                 label: this.t('pinnedColumns.pinRight', 'Pin Right'),
-                icon: '➡',
+                icon: gridIconHTML(icons, 'pinRight'),
                 disabled: side === 'right',
                 action: () => this.setPinPosition(column.field, 'right'),
               },

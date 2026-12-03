@@ -1,0 +1,34 @@
+/**
+ * Pinned Columns Plugin Styles
+ *
+ * The "Pin Column ▸ Left / Right" context-menu icons (#938). The menu lives on
+ * document.body: values set on tbw-grid arrive via the context menu's copied
+ * CSS vars (on the root menu only); the defaults are declared on the root menu
+ * too, never on the flyout, which must inherit the copied values.
+ */
+@layer tbw-plugins {
+  tbw-grid,
+  .tbw-context-menu:not(.tbw-context-submenu) {
+    --tbw-icon-pin: '📌';
+    --tbw-icon-pin-mask: none;
+    --tbw-icon-pin-left: '⬅';
+    --tbw-icon-pin-left-mask: none;
+    --tbw-icon-pin-right: '➡';
+    --tbw-icon-pin-right-mask: none;
+  }
+
+  .tbw-context-menu {
+    [data-icon='pin']:empty::before {
+      content: var(--tbw-icon-pin);
+      mask-image: var(--tbw-icon-pin-mask);
+    }
+    [data-icon='pin-left']:empty::before {
+      content: var(--tbw-icon-pin-left);
+      mask-image: var(--tbw-icon-pin-left-mask);
+    }
+    [data-icon='pin-right']:empty::before {
+      content: var(--tbw-icon-pin-right);
+      mask-image: var(--tbw-icon-pin-right-mask);
+    }
+  }
+}

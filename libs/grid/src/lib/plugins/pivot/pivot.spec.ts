@@ -674,7 +674,7 @@ describe('PivotPlugin.getToolPanel', () => {
     const plugin = new PivotPlugin({});
     const panel = plugin.getToolPanel();
     expect(panel?.title).toBe('Pivot');
-    expect(panel?.icon).toBe('⊞');
+    expect(panel?.icon).toBe('<span data-icon="pivot"></span>');
     expect(panel?.tooltip).toBe('Configure pivot table');
     expect(panel?.order).toBe(90);
   });

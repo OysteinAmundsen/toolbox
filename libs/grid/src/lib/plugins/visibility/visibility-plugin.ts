@@ -28,6 +28,7 @@ import {
   type DragAlternativeAction,
   type DragAlternativeMenu,
 } from '../shared/drag-alternative-menu';
+import { gridIconHTML } from '../shared/grid-icon';
 import type { ToolPanelDefinition } from '../shell/types';
 import type { ColumnGroupInfo, ColumnReorderRequestDetail, VisibilityConfig } from './types';
 import styles from './visibility.css?inline';
@@ -314,7 +315,7 @@ export class VisibilityPlugin extends BaseGridPlugin<VisibilityConfig> {
         {
           id: 'visibility/hide-column',
           label: this.t('columns.hideColumn', 'Hide Column'),
-          icon: '👁',
+          icon: gridIconHTML(this.grid?.gridConfig?.icons, 'hideColumn'),
           order: 30,
           action: () => this.hideColumn(column.field),
         },
@@ -336,7 +337,7 @@ export class VisibilityPlugin extends BaseGridPlugin<VisibilityConfig> {
     return {
       id: VisibilityPlugin.PANEL_ID,
       title: this.t('columns.panelTitle', 'Columns'),
-      icon: '☰',
+      icon: gridIconHTML(this.grid?.gridConfig?.icons, 'columnsPanel'),
       tooltip: 'Column visibility',
       order: 100, // High order so it appears last
       render: (container) => this.renderPanelContent(container),

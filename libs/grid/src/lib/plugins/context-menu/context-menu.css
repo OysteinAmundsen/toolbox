@@ -117,17 +117,24 @@
   }
 } /* End @layer tbw-plugins */
 
-/* Submenu arrow icon (moved from core). The menu lives on document.body, outside
-   tbw-grid, so `--tbw-icon-submenu-arrow` only arrives when a theme/user sets it on
-   the grid (copied inline by `copyGridStyles`) — hence the fallback. */
+/* Menu icons. The menu lives on document.body, outside tbw-grid, so it gets neither
+   core's `tbw-grid [data-icon]` mask defaults nor the grid's `--tbw-icon-*` values —
+   `copyGridStyles` copies those inline. `--tbw-icon-submenu-arrow[-mask]` has no
+   declared default: it falls back to the expand icon (#938), so one chevron
+   override applies to both. A theme switching a menu icon to mask mode adds
+   `background: currentColor` on `.tbw-context-menu [data-icon='<key>']:empty::before`. */
 @layer tbw-plugins {
   .tbw-context-menu [data-icon]:empty::before {
     display: inline-block;
     width: 1em;
     height: 1em;
     vertical-align: middle;
+    mask-size: contain;
+    mask-repeat: no-repeat;
+    mask-position: center;
   }
   .tbw-context-menu [data-icon='submenu-arrow']:empty::before {
-    content: var(--tbw-icon-submenu-arrow, '▶');
+    content: var(--tbw-icon-submenu-arrow, var(--tbw-icon-expand, '▶'));
+    mask-image: var(--tbw-icon-submenu-arrow-mask, var(--tbw-icon-expand-mask, none));
   }
 }

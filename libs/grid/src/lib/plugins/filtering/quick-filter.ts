@@ -10,11 +10,6 @@ import { tryFormat } from '../shared/format-value';
 import { BLANK_FILTER_VALUE } from './filter-model';
 import type { FilterModel } from './types';
 
-/**
- * Default icon of the filtering context-menu slots: the grid's CSS `filter` icon (#934), bound in
- * `filtering.css` like the header button's. Replaced by a `gridConfig.icons.filter` override.
- */
-export const FILTER_MENU_ICON = '<span data-icon="filter"></span>';
 /** Longest value label shown in the quick-filter flyout; longer ones are truncated (full text in `title`). */
 const MAX_LABEL = 24;
 
@@ -118,6 +113,7 @@ function conditionFilters(type: FilterModel['type'], value: unknown, blank: bool
 /**
  * The applicable clear actions as `[clear this column, clear all]`, each `undefined` when it
  * would do nothing — "clear all" also when this column holds the only filter (same effect).
+ * Both carry `icon` (the grid's `close` icon, #938).
  */
 export function clearFilterItems(
   t: Translate,
@@ -125,17 +121,18 @@ export function clearFilterItems(
   filterCount: number,
   clearColumn: () => void,
   clearAll: () => void,
+  icon: string,
   clearColumnLabel = t('filter.clear', 'Clear Filter'),
 ): [HeaderContextMenuItem | undefined, HeaderContextMenuItem | undefined] {
   return [
     fieldFiltered
-      ? { id: 'filtering/clear-column-filter', label: clearColumnLabel, icon: '✕', order: 20, action: clearColumn }
+      ? { id: 'filtering/clear-column-filter', label: clearColumnLabel, icon, order: 20, action: clearColumn }
       : undefined,
     filterCount > (fieldFiltered ? 1 : 0)
       ? {
           id: 'filtering/clear-all-filters',
           label: t('filter.clearAll', 'Clear All Filters'),
-          icon: '✕',
+          icon,
           order: 20,
           action: clearAll,
         }

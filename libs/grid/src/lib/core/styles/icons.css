@@ -52,7 +52,8 @@
     }
 
     /* Plugin icons (filter, filter-active, print, drag-handle, tool-panel,
-       submenu-arrow) bind their content/mask in the owning plugin's stylesheet,
-       together with their `--tbw-icon-<key>` defaults. */
+       submenu-arrow, close, pin[-left|-right], hide-column, columns-panel, pivot)
+       bind their content/mask in the owning plugin's stylesheet, together with
+       their `--tbw-icon-<key>` defaults. */
   }
 }

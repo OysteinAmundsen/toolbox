@@ -219,6 +219,17 @@ describe('pivot-panel', () => {
       expect(callbackSpies.onRemoveFieldFromZone).toHaveBeenCalledWith('category', 'rowGroups');
     });
 
+    it("renders the grid's close icon in every chip remove button (#938)", () => {
+      const config: PivotConfig = { rowGroupFields: ['category'], valueFields: [{ field: 'sales', aggFunc: 'sum' }] };
+      renderPivotPanel(container, config, false, callbacks);
+      const buttons = [...container.querySelectorAll('.tbw-pivot-chip-remove')].map((b) => b.innerHTML);
+      expect(buttons).toEqual(Array(2).fill('<span data-icon="close"></span>'));
+
+      container.replaceChildren();
+      renderPivotPanel(container, config, false, callbacks, undefined, '<b>x</b>');
+      expect(container.querySelector('[data-zone="values"] .tbw-pivot-chip-remove')?.innerHTML).toBe('<b>x</b>');
+    });
+
     it('drop zone handles dragover event', () => {
       const config: PivotConfig = {};
       renderPivotPanel(container, config, false, callbacks);

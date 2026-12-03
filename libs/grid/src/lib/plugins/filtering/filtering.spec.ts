@@ -1409,6 +1409,17 @@ describe('FilteringPlugin class', () => {
       grid._cleanup();
     });
 
+    it("gives the clear actions the grid's close icon (#938)", () => {
+      const { plugin, grid } = setup({});
+      plugin.setFilter('name', { type: 'set', operator: 'notIn', value: ['Beta'] });
+      const clearIcon = () => (headerMenu(plugin)![0] as { icon?: string }).icon;
+      expect(clearIcon()).toBe('<span data-icon="close"></span>');
+
+      Object.assign(grid.gridConfig, { icons: { close: '<b>x</b>' } });
+      expect(clearIcon()).toBe('<b>x</b>');
+      grid._cleanup();
+    });
+
     describe('header: Filters ▸ panel flyout', () => {
       it('is the only filtering item, replacing the clear actions', () => {
         const { plugin, grid } = setup();

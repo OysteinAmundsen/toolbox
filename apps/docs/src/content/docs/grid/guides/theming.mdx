@@ -278,6 +278,34 @@ For **any other icon**, switching to mask mode requires setting the content to `
 
 The grid ships `mask-image`, `mask-size`, `mask-repeat`, and `mask-position` for every icon — you only need to add `background: currentColor`.
 
+Context-menu icons (the submenu arrow and the plugin menu-item icons) render inside the menu, which
+lives on `document.body` rather than inside `tbw-grid`. The `--tbw-icon-*` variables you set on
+`tbw-grid` are copied onto the menu, but a rule scoped to `tbw-grid` never matches it. To switch a
+menu icon to mask mode, scope the `background` rule to `.tbw-context-menu` as well. The submenu
+arrow follows the expand icon unless `--tbw-icon-submenu-arrow` is set, so this also applies when
+you switch **`expand`** to mask mode — otherwise the submenu arrow renders empty:
+
+```css
+@layer tbw-theme {
+  tbw-grid {
+    --tbw-icon-expand: '';
+    --tbw-icon-expand-mask: url("data:image/svg+xml,...");
+  }
+
+  /* In the grid: dimensions + background, as for any mask icon */
+  tbw-grid [data-icon='expand']:empty::before {
+    width: var(--tbw-icon-size, 1em);
+    height: var(--tbw-icon-size, 1em);
+    background: currentColor;
+  }
+
+  /* In the menu: menu icons are already 1em × 1em, so background only */
+  .tbw-context-menu [data-icon='submenu-arrow']:empty::before {
+    background: currentColor;
+  }
+}
+```
+
 ### Available Variables
 
 **Core icons** — always declared by the grid:
@@ -296,10 +324,21 @@ The grid ships `mask-image`, `mask-size`, `mask-repeat`, and `mask-position` for
 |----------|---------|--------|-------------|
 | `--tbw-icon-filter` | `''` (mask) | [Filtering](/grid/plugins/filtering/) | Column filter icon |
 | `--tbw-icon-filter-active` | `''` (mask) | [Filtering](/grid/plugins/filtering/) | Active filter icon |
-| `--tbw-icon-submenu-arrow` | `'▶'` | [Context Menu](/grid/plugins/context-menu/) | Context menu submenu arrow |
+| `--tbw-icon-submenu-arrow` | `--tbw-icon-expand` (`'▶'`) | [Context Menu](/grid/plugins/context-menu/) | Context menu submenu arrow — follows the expand icon unless set |
 | `--tbw-icon-drag-handle` | `'⋮⋮'` | [Row Drag & Drop](/grid/plugins/row-drag-drop/), [Visibility](/grid/plugins/visibility/) | Drag handle |
 | `--tbw-icon-tool-panel` | `'☰'` | [Shell](/grid/plugins/shell/) | Tool panel toggle |
 | `--tbw-icon-print` | `'🖨️'` | [Print](/grid/plugins/print/) | Print button |
+| `--tbw-icon-close` | `'✕'` | [Shell](/grid/plugins/shell/), [Filtering](/grid/plugins/filtering/), [Pivot](/grid/plugins/pivot/) | Tool-panel close button, "Clear filter" menu items, pivot field remove buttons |
+| `--tbw-icon-pin` | `'📌'` | [Pinned Columns](/grid/plugins/pinned-columns/) | "Pin Column" menu item |
+| `--tbw-icon-pin-left` | `'⬅'` | [Pinned Columns](/grid/plugins/pinned-columns/) | "Pin Left" menu item |
+| `--tbw-icon-pin-right` | `'➡'` | [Pinned Columns](/grid/plugins/pinned-columns/) | "Pin Right" menu item |
+| `--tbw-icon-hide-column` | `'👁'` | [Visibility](/grid/plugins/visibility/) | "Hide Column" menu item |
+| `--tbw-icon-columns-panel` | `'☰'` | [Visibility](/grid/plugins/visibility/) | Columns tool-panel icon |
+| `--tbw-icon-pivot` | `'⊞'` | [Pivot](/grid/plugins/pivot/) | Pivot tool-panel icon |
+
+Every icon key in [`GridIcons`](/grid/api/core/interfaces/gridicons/) maps to the kebab-case
+variable above (`pinLeft` → `--tbw-icon-pin-left`), so `gridConfig.icons.<key>` and the CSS
+variable override the same icon.
 
 A theme can set plugin icons unconditionally — a theme applies to every grid in the application,
 and the variable simply goes unused on grids without that plugin.

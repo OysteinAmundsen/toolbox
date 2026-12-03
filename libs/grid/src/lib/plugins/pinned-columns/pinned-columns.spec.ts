@@ -592,6 +592,23 @@ describe('PinnedColumnsPlugin.handleQuery (getContextMenuItems)', async () => {
     });
   });
 
+  it("uses the grid's pin / pinLeft / pinRight icons (#938)", () => {
+    const plugin = new PinnedColumnsPlugin();
+    const el = document.createElement('i');
+    el.className = 'pin';
+    plugin.attach({ gridConfig: { icons: { pin: el, pinRight: '<b>R</b>' } } } as never);
+    const [slot] = plugin.handleQuery({
+      type: 'getContextMenuItems',
+      context: { isHeader: true, column: { field: 'name' }, field: 'name' },
+    }) as Array<{ icon: string; subMenu: Array<{ icon?: string }> }>;
+    expect([slot.icon, ...slot.subMenu.map((i) => i.icon)]).toEqual([
+      '<i class="pin"></i>',
+      '<span data-icon="pin-left"></span>',
+      '<b>R</b>',
+      undefined,
+    ]);
+  });
+
   it('returns undefined for non-header context', () => {
     const plugin = new PinnedColumnsPlugin();
     const result = plugin.handleQuery({

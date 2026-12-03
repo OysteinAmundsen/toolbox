@@ -1,0 +1,23 @@
+/**
+ * Close / clear / remove icon (#938). Shared by the plugins that render a
+ * `data-icon="close"` element (shell panel close, filtering "Clear filter" menu
+ * items, pivot field remove buttons); each `@import`s it from its own stylesheet
+ * (lightningcss inlines it), so it ships only with those plugins. The defaults
+ * are also declared on the ROOT `.tbw-context-menu` (on document.body, outside
+ * tbw-grid) — never on a flyout, which must inherit the values copied onto the root.
+ */
+@layer tbw-plugins {
+  tbw-grid,
+  .tbw-context-menu:not(.tbw-context-submenu) {
+    --tbw-icon-close: '✕';
+    --tbw-icon-close-mask: none;
+  }
+
+  tbw-grid,
+  .tbw-context-menu {
+    [data-icon='close']:empty::before {
+      content: var(--tbw-icon-close);
+      mask-image: var(--tbw-icon-close-mask);
+    }
+  }
+}

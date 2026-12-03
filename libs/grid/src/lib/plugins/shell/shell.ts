@@ -1286,11 +1286,12 @@ import {
 function buildShellOptions(
   shellConfig: ShellConfig,
   runtimeState: { isPanelOpen: boolean; expandedSections: Set<string> },
-  icons?: { toolPanel?: IconValue; expand?: IconValue; collapse?: IconValue },
+  icons?: { toolPanel?: IconValue; expand?: IconValue; collapse?: IconValue; close?: IconValue },
 ): { headerOptions: ShellHeaderOptions; bodyOptions: ShellBodyOptions } {
   const toolPanelIcon = icons?.toolPanel !== undefined ? iconToString(icons.toolPanel) : undefined;
   const expandIcon = icons?.expand !== undefined ? iconToString(icons.expand) : undefined;
   const collapseIcon = icons?.collapse !== undefined ? iconToString(icons.collapse) : undefined;
+  const closeIcon = icons?.close !== undefined ? iconToString(icons.close) : undefined;
 
   const allContents = shellConfig.header?.toolbarContents ?? [];
   const sortedContents = [...allContents].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
@@ -1318,6 +1319,7 @@ function buildShellOptions(
       isPanelOpen: runtimeState.isPanelOpen,
       expandIcon,
       collapseIcon,
+      closeIcon,
       // Render an in-panel close (✕) button when the header bar is hidden, so
       // the panel can be dismissed without the (absent) built-in toggle. A
       // locked panel cannot be closed, so no button in that case. Dropdown mode
@@ -1351,7 +1353,7 @@ export function buildGridDOMIntoElement(
   renderRoot: Element,
   shellConfig: ShellConfig | undefined,
   runtimeState: { isPanelOpen: boolean; expandedSections: Set<string> },
-  icons?: { toolPanel?: IconValue; expand?: IconValue; collapse?: IconValue },
+  icons?: { toolPanel?: IconValue; expand?: IconValue; collapse?: IconValue; close?: IconValue },
 ): boolean {
   const hasShell = shouldRenderShellHeader(shellConfig);
 
@@ -1412,7 +1414,7 @@ export function rebuildShellDOM(
   renderRoot: Element,
   shellConfig: ShellConfig | undefined,
   runtimeState: { isPanelOpen: boolean; expandedSections: Set<string> },
-  icons?: { toolPanel?: IconValue; expand?: IconValue; collapse?: IconValue },
+  icons?: { toolPanel?: IconValue; expand?: IconValue; collapse?: IconValue; close?: IconValue },
 ): boolean {
   // Find the existing grid root and content to preserve
   const existingRoot = renderRoot.querySelector(`.${GridClasses.ROOT}`) as HTMLElement | null;

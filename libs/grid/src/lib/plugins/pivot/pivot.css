@@ -5,6 +5,22 @@
  * falling back to grid-level variables.
  */
 
+/* The field-chip remove buttons render the shared `close` icon (#938). */
+@import '../shared/close-icon.css';
+
+/* Pivot tool-panel icon (#938). */
+@layer tbw-plugins {
+  tbw-grid {
+    --tbw-icon-pivot: '⊞';
+    --tbw-icon-pivot-mask: none;
+
+    [data-icon='pivot']:empty::before {
+      content: var(--tbw-icon-pivot);
+      mask-image: var(--tbw-icon-pivot-mask);
+    }
+  }
+}
+
 @layer tbw-plugins {
   /* ===== Pivot Row Styles ===== */
 

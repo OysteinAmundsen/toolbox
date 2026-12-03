@@ -22,6 +22,8 @@
  * and scroll container.
  * ========================================================================== */
 
+@import '../shared/close-icon.css';
+
 @layer tbw-base {
   tbw-grid {
     /* Tool-panel toggle icon (moved from core — only the shell renders it). */

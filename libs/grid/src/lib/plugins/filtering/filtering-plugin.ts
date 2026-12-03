@@ -19,6 +19,7 @@ import {
 import { isUtilityColumn } from '../../core/plugin/expander-column';
 import type { ColumnConfig, ColumnState } from '../../core/types';
 import type { ContextMenuParams, ContextMenuSubPanelContext, HeaderContextMenuItem } from '../context-menu/types';
+import { gridIconHTML } from '../shared/grid-icon';
 import type { RowMoveQuery } from '../shared/row-move';
 import {
   BLANK_FILTER_VALUE,
@@ -34,7 +35,7 @@ import { renderDefaultFilterPanel, type FilterValueLabelSource } from './filter-
 import { renderNumberFilterPanel } from './filter-panel-number';
 import styles from './filtering.css?inline';
 import filterPanelStyles from './FilteringPlugin.css?inline';
-import { clearFilterItems, FILTER_MENU_ICON, quickFilterMenu, resolveQuickFilter } from './quick-filter';
+import { clearFilterItems, quickFilterMenu, resolveQuickFilter } from './quick-filter';
 import type { BlankMode, FilterChangeDetail, FilterConfig, FilterModel, FilterPanelParams } from './types';
 
 /** A data-source loading placeholder (e.g. ServerSide's `{ __loading: true, __index }`). */
@@ -579,7 +580,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
           {
             id: 'filtering/clear-filters',
             label: this.t('filter.clearFilters', 'Clear Filters'),
-            icon: '✕',
+            icon: this.menuIcon('close'),
             order: 20,
             action: () => undefined,
             subMenu: [clearColumn, clearAll],
@@ -629,7 +630,15 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     const t = this.translate;
     const clearColumn = () => this.clearFieldFilter(field);
     const clearAll = () => this.clearAllFilters();
-    return clearFilterItems(t, this.filters.has(field), this.filters.size, clearColumn, clearAll, clearColumnLabel);
+    return clearFilterItems(
+      t,
+      this.filters.has(field),
+      this.filters.size,
+      clearColumn,
+      clearAll,
+      this.menuIcon('close'),
+      clearColumnLabel,
+    );
   }
 
   /**
@@ -656,13 +665,11 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   }
 
   /**
-   * The menu slots' icon: the same `filter` icon as the header button (#934) — the
-   * `gridConfig.icons.filter` override, else the CSS default (`data-icon="filter"`).
+   * A menu slot's icon (#934, #938): the `gridConfig.icons.<key>` override, else the CSS default
+   * (`data-icon="<key>"`) — `filter` like the header button, `close` for the clear actions.
    */
-  private menuIcon(): string {
-    const icon = this.grid?.gridConfig?.icons?.filter;
-    if (icon instanceof HTMLElement) return icon.outerHTML;
-    return icon || FILTER_MENU_ICON;
+  private menuIcon(key: 'filter' | 'close' = 'filter'): string {
+    return gridIconHTML(this.grid?.gridConfig?.icons, key);
   }
 
   /** Replace `field`'s filter, through the same path as the panel's Apply (incl. `filterHandler`). */

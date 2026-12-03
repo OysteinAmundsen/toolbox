@@ -5,6 +5,7 @@
  * a dual-thumb range slider, and a blank-value checkbox.
  */
 
+import { createUnchangedApplyGuard } from './filter-panel-shared';
 import type { FilterModel, FilterPanelParams } from './types';
 
 // #region Helpers
@@ -244,6 +245,8 @@ export function renderNumberFilterPanel(
   // Initialize fill
   updateFill();
 
+  const keepActiveFilter = createUnchangedApplyGuard(params, currentFilter, [minInput, maxInput, blankCheckbox]);
+
   // Apply/Clear buttons
   const buttonRow = document.createElement('div');
   buttonRow.className = 'tbw-filter-buttons';
@@ -253,6 +256,7 @@ export function renderNumberFilterPanel(
   applyBtn.className = 'tbw-filter-apply-btn';
   applyBtn.textContent = params.t('filter.apply', 'Apply');
   applyBtn.addEventListener('click', () => {
+    if (keepActiveFilter()) return;
     if (blankCheckbox.checked) {
       params.applyTextFilter('blank', '');
       return;

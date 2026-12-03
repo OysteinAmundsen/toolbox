@@ -490,6 +490,37 @@ describe('renderNumberFilterPanel', () => {
       expect(params.clearFilter).toHaveBeenCalled();
       expect(params.applyTextFilter).not.toHaveBeenCalled();
     });
+
+    it.each<[string, FilterModel]>([
+      ['notBlank', { field: 'amount', type: 'number', operator: 'notBlank', value: '' }],
+      ['notEquals', { field: 'amount', type: 'number', operator: 'notEquals', value: 42 }],
+      ['greaterThan', { field: 'amount', type: 'number', operator: 'greaterThan', value: 42 }],
+      ['lessThan', { field: 'amount', type: 'number', operator: 'lessThan', value: 42 }],
+    ])('should keep an active %s filter on unchanged Apply (#930)', (_name, filter) => {
+      const params = createParams();
+      renderNumberFilterPanel(panel, params, [10, 42, 50], new Map([['amount', filter]]));
+
+      (panel.querySelector('.tbw-filter-apply-btn') as HTMLButtonElement).click();
+
+      expect(params.closePanel).toHaveBeenCalled();
+      expect(params.clearFilter).not.toHaveBeenCalled();
+      expect(params.applyTextFilter).not.toHaveBeenCalled();
+    });
+
+    it('should replace an unrepresentable filter once the user edits the panel (#930)', () => {
+      const params = createParams();
+      const filters = new Map<string, FilterModel>([
+        ['amount', { field: 'amount', type: 'number', operator: 'notEquals', value: 42 }],
+      ]);
+      renderNumberFilterPanel(panel, params, [10, 42, 50], filters);
+
+      const inputs = panel.querySelectorAll('input[type="number"]') as NodeListOf<HTMLInputElement>;
+      inputs[0].value = '20';
+      (panel.querySelector('.tbw-filter-apply-btn') as HTMLButtonElement).click();
+
+      expect(params.applyTextFilter).toHaveBeenCalledWith('between', 20, 50);
+      expect(params.closePanel).not.toHaveBeenCalled();
+    });
   });
 
   // #endregion

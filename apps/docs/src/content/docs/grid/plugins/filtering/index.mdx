@@ -422,6 +422,8 @@ The Filtering plugin automatically displays appropriate filter UIs based on colu
 | `date` | **Date Range Picker** | From/to date inputs with range selection. Includes a **"Show only blank" checkbox** for empty dates. |
 | (other) | **Checkbox Set** | Standard multi-select with search. Rows with `null`/`undefined`/empty values appear as a **(Blank)** entry. |
 
+The number and date panels can only show range (`between`, `>=`, `<=`) and `blank` filters, at day granularity for dates. Other filters, such as `notBlank` from `toggleBlankFilter()` or `notEquals` from the context-menu quick filter, open with the default bounds. Clicking **Apply** without changing anything keeps the active filter. Editing the panel replaces it.
+
 Configure bounds and step via `filterParams` on the column:
 
 ```ts

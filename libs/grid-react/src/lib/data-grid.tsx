@@ -577,12 +577,12 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
     if (!columns) return undefined;
     // Individual column props always win over columnDefaults.
     const normalized = applyColumnDefaults(normalizeColumns(columns), columnDefaults);
-    return processGridConfig({ columns: normalized })?.columns;
+    return processGridConfig({ columns: normalized }, () => gridRef.current ?? undefined)?.columns;
   }, [columns, columnDefaults]);
 
   // Process gridConfig to convert React renderers/editors to DOM functions
   const processedGridConfig = useMemo(() => {
-    const processed = processGridConfig(gridConfig);
+    const processed = processGridConfig(gridConfig, () => gridRef.current ?? undefined);
 
     // Build core config overrides from individual props
     const coreConfigOverrides: Record<string, unknown> = {};

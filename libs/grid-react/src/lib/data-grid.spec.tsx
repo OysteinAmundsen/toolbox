@@ -19,6 +19,7 @@ import { act, createContext, StrictMode, useContext, useEffect, useState, type R
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import '../features/filtering';
+import '../features/grouping-columns';
 import '../features/grouping-rows';
 import '../features/master-detail';
 import '../features/pinned-rows';
@@ -714,6 +715,86 @@ describe('DataGrid ref callback', () => {
         expect(second.textContent).toContain('second-grid-renderer');
       });
     });
+    await act(async () => root.unmount());
+  });
+
+  it('keeps feature renderers in their own grid React tree after gridConfig.features changes (#826)', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const Owner = createContext('none');
+    const Label = () => <b className="owner">{useContext(Owner)}</b>;
+    const rows = [{ a: 1, b: 2 }];
+    const renderers = [vi.fn(() => <Label />), vi.fn(() => <Label />)];
+    const config = (revision: number): ReactGridConfig<{ a: number; b: number }> => ({
+      columns: [{ field: 'a' }, { field: 'b' }],
+      features: {
+        groupingColumns: {
+          columnGroups: [{ id: 'g', header: 'G', children: ['a', 'b'] }],
+          groupHeaderRenderer: renderers[revision],
+        },
+      },
+    });
+    const firstConfig = config(0);
+    const renderPair = (secondConfig: ReactGridConfig<{ a: number; b: number }>) =>
+      root.render(
+        <>
+          <Owner.Provider value="first">
+            <DataGrid rows={rows} gridConfig={firstConfig} />
+          </Owner.Provider>
+          <Owner.Provider value="second">
+            <DataGrid rows={rows} gridConfig={secondConfig} />
+          </Owner.Provider>
+        </>,
+      );
+    const ownerLabels = (grid: Element) => [...grid.querySelectorAll('.owner')].map((el) => el.textContent);
+
+    await act(async () => renderPair(config(0)));
+    const second = container.querySelectorAll('tbw-grid')[1];
+    await act(async () => vi.waitFor(() => expect(ownerLabels(second)).toEqual(['second'])));
+
+    // A new `features` value re-runs the factory; core keeps the cached plugin
+    // and adopts the fresh renderer closures (refreshUserConfigFrom).
+    await act(async () => renderPair(config(1)));
+    await act(async () => vi.waitFor(() => expect(renderers[1]).toHaveBeenCalled()));
+    await act(async () => vi.waitFor(() => expect(ownerLabels(second)).toEqual(['second'])));
+    await act(async () => root.unmount());
+  });
+
+  it('re-shows a JSX loading overlay with its own grid context after a loading toggle (#826)', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const Owner = createContext('none');
+    const Loader = () => <b className="loader">{useContext(Owner)}</b>;
+    const rows = [{ id: 1, name: 'one' }];
+    const gridConfig: ReactGridConfig<Row> = { columns: [{ field: 'name' }], loadingRenderer: () => <Loader /> };
+    const renderPair = (loading: boolean) =>
+      root.render(
+        <>
+          <Owner.Provider value="first">
+            <DataGrid rows={rows} gridConfig={gridConfig} />
+          </Owner.Provider>
+          <Owner.Provider value="second">
+            <DataGrid rows={rows} gridConfig={gridConfig} loading={loading} />
+          </Owner.Provider>
+        </>,
+      );
+    const loaderText = (grid: Element) => grid.querySelector('.tbw-loading-overlay .loader')?.textContent;
+
+    await act(async () => renderPair(false));
+    const second = container.querySelectorAll('tbw-grid')[1] as DataGridElement;
+    await act(async () => second.ready());
+    await act(async () => renderPair(true));
+    await act(async () => vi.waitFor(() => expect(loaderText(second)).toBe('second')));
+
+    await act(async () => renderPair(false));
+    // Make the PortalManager render while the overlay is hidden — it drops detached portals.
+    const probe = second.appendChild(document.createElement('div'));
+    await act(async () => getPortalManager(second)!.renderPortal('loading-toggle-probe', probe, <i />));
+
+    await act(async () => renderPair(true));
+    await act(async () => vi.waitFor(() => expect(loaderText(second)).toBe('second')));
     await act(async () => root.unmount());
   });
 

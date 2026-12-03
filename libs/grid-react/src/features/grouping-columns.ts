@@ -34,13 +34,14 @@ import {
 export type { _Augmentation as _GroupingColumnsAugmentation } from '@toolbox-web/grid/features/grouping-columns';
 import type { ReactNode } from 'react';
 import { registerFeature } from '../lib/feature-registry';
-import { createNodeBridge } from '../lib/portal-bridge';
+import { createGridResolver, createNodeBridge } from '../lib/portal-bridge';
 
 /** Bridge a React render function to a vanilla DOM render function. */
 function bridgeRenderer(
   reactFn: (params: GroupHeaderRenderParams) => ReactNode,
+  getGrid: () => HTMLElement | undefined,
 ): (params: GroupHeaderRenderParams) => HTMLElement {
-  const bridged = createNodeBridge<GroupHeaderRenderParams>(reactFn);
+  const bridged = createNodeBridge<GroupHeaderRenderParams>(reactFn, getGrid);
   // Group headers always need an element; coerce null → empty wrapper.
   return (params) => bridged(params) ?? document.createElement('div');
 }
@@ -48,8 +49,8 @@ function bridgeRenderer(
 registerFeature(
   'groupingColumns',
   (rawConfig) => {
-    if (typeof rawConfig === 'boolean') return new GroupingColumnsPlugin();
-    if (!rawConfig) return new GroupingColumnsPlugin();
+    const owner = createGridResolver();
+    if (typeof rawConfig === 'boolean' || !rawConfig) return owner.track(new GroupingColumnsPlugin());
 
     const config = rawConfig as GroupingColumnsConfig & {
       groupHeaderRenderer?: unknown;
@@ -60,7 +61,7 @@ registerFeature(
     // Bridge React groupHeaderRenderer (returns ReactNode) to vanilla (returns HTMLElement | string | void)
     if (typeof config.groupHeaderRenderer === 'function') {
       const reactFn = config.groupHeaderRenderer as unknown as (params: GroupHeaderRenderParams) => ReactNode;
-      options.groupHeaderRenderer = bridgeRenderer(reactFn);
+      options.groupHeaderRenderer = bridgeRenderer(reactFn, owner.resolve);
     }
 
     // Bridge per-group renderers inside columnGroups
@@ -68,11 +69,11 @@ registerFeature(
       options.columnGroups = config.columnGroups.map((def) => {
         if (typeof def.renderer !== 'function') return def as ColumnGroupDefinition;
         const reactFn = def.renderer as unknown as (params: GroupHeaderRenderParams) => ReactNode;
-        return { ...def, renderer: bridgeRenderer(reactFn) } as ColumnGroupDefinition;
+        return { ...def, renderer: bridgeRenderer(reactFn, owner.resolve) } as ColumnGroupDefinition;
       });
     }
 
-    return new GroupingColumnsPlugin(options);
+    return owner.track(new GroupingColumnsPlugin(options));
   },
   { override: true },
 );

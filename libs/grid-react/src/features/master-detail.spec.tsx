@@ -8,9 +8,9 @@
  */
 import { createPluginFromFeature } from '@toolbox-web/grid/features/registry';
 import type { MasterDetailConfig as CoreMasterDetailConfig } from '@toolbox-web/grid/plugins/master-detail';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MasterDetailConfig } from '../lib/feature-props';
-import { resetBridge } from '../lib/portal-bridge';
+import { resetBridge, setPortalManager } from '../lib/portal-bridge';
 import './master-detail';
 
 const userConfigOf = <T,>(plugin: unknown): T | undefined =>
@@ -72,4 +72,27 @@ describe('@toolbox-web/grid-react/features/master-detail (config bridge)', () =>
     bridged!({}, 0);
     expect(() => detach(plugin)).not.toThrow();
   });
+
+  it('portals into the owning grid while several grids are mounted (#826)', () => {
+    const [gridA, gridB] = [document.createElement('tbw-grid'), document.createElement('tbw-grid')];
+    const [pmA, pmB] = [mockManager(), mockManager()];
+    setPortalManager(gridA, pmA);
+    setPortalManager(gridB, pmB);
+    const plugin = createPluginFromFeature('masterDetail', { detailRenderer: () => <em>x</em> } as MasterDetailConfig);
+    attachTo(plugin, gridB);
+
+    userConfigOf<CoreMasterDetailConfig>(plugin)!.detailRenderer!({}, 0);
+
+    expect(pmB.renderPortal).toHaveBeenCalledTimes(1);
+    expect(pmA.renderPortal).not.toHaveBeenCalled();
+  });
 });
+
+/** Attach a factory-created plugin to a bare grid element (feature specs only need the owner tracking). */
+function attachTo(plugin: unknown, grid: HTMLElement): void {
+  (plugin as { attach(g: HTMLElement): void }).attach(grid);
+}
+
+function mockManager() {
+  return { renderPortal: vi.fn(), removePortal: vi.fn(), beginBatch: vi.fn(), endBatch: vi.fn(), clear: vi.fn() };
+}

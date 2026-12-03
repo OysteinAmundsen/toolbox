@@ -359,6 +359,7 @@ function mountWhenAttached(container: HTMLElement, node: ReactNode): void {
  */
 export function wrapReactLoadingRenderer(
   renderFn: (ctx: LoadingContext) => ReactNode,
+  getGrid?: () => HTMLElement | undefined,
 ): (ctx: LoadingContext) => HTMLElement | string {
   return (ctx: LoadingContext) => {
     // Call the function to see what it returns
@@ -372,7 +373,7 @@ export function wrapReactLoadingRenderer(
     // Otherwise, mount as React JSX
     const container = createPortalContainer('react-loading-renderer');
 
-    const portalKey = renderToContainer(container, result);
+    const portalKey = renderToContainer(container, result, undefined, getGrid?.());
     mountedPortals.set(container, { key: portalKey });
 
     return container;
@@ -387,6 +388,7 @@ export function wrapReactLoadingRenderer(
  */
 export function wrapReactEmptyRenderer(
   renderFn: (ctx: EmptyContext) => ReactNode,
+  getGrid?: () => HTMLElement | undefined,
 ): (ctx: EmptyContext) => HTMLElement | string {
   return (ctx: EmptyContext) => {
     const result = renderFn(ctx);
@@ -396,7 +398,7 @@ export function wrapReactEmptyRenderer(
     }
 
     const container = createPortalContainer('react-empty-renderer');
-    const portalKey = renderToContainer(container, result);
+    const portalKey = renderToContainer(container, result, undefined, getGrid?.());
     mountedPortals.set(container, { key: portalKey });
 
     return container;
@@ -407,9 +409,14 @@ export function wrapReactEmptyRenderer(
  * Processes a GridConfig, converting React renderer/editor functions
  * to DOM-returning functions that the grid core understands.
  *
+ * @param getGrid - Resolves the owning grid for renderers whose context
+ *   carries none (loading, empty state), so they portal into its React tree.
  * @internal Used by DataGrid component
  */
-export function processGridConfig<TRow>(config: GridConfig<TRow> | undefined): BaseGridConfig<TRow> | undefined {
+export function processGridConfig<TRow>(
+  config: GridConfig<TRow> | undefined,
+  getGrid?: () => HTMLElement | undefined,
+): BaseGridConfig<TRow> | undefined {
   if (!config) return undefined;
 
   // Already processed — return as-is to prevent double-wrapping
@@ -420,7 +427,10 @@ export function processGridConfig<TRow>(config: GridConfig<TRow> | undefined): B
     const originalRenderer = config.loadingRenderer as (ctx: LoadingContext) => ReactNode;
     config = {
       ...config,
-      loadingRenderer: wrapReactLoadingRenderer(originalRenderer) as unknown as BaseGridConfig<TRow>['loadingRenderer'],
+      loadingRenderer: wrapReactLoadingRenderer(
+        originalRenderer,
+        getGrid,
+      ) as unknown as BaseGridConfig<TRow>['loadingRenderer'],
     };
   }
 
@@ -430,7 +440,7 @@ export function processGridConfig<TRow>(config: GridConfig<TRow> | undefined): B
     const originalEmptyRenderer = config.emptyRenderer as (ctx: EmptyContext) => ReactNode;
     config = {
       ...config,
-      emptyRenderer: wrapReactEmptyRenderer(originalEmptyRenderer),
+      emptyRenderer: wrapReactEmptyRenderer(originalEmptyRenderer, getGrid),
     };
   }
 

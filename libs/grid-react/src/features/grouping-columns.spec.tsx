@@ -8,15 +8,24 @@
  * @vitest-environment jsdom
  */
 import { createPluginFromFeature } from '@toolbox-web/grid/features/registry';
-import type { GroupHeaderRenderParams } from '@toolbox-web/grid/plugins/grouping-columns';
+import { GroupingColumnsPlugin, type GroupHeaderRenderParams } from '@toolbox-web/grid/plugins/grouping-columns';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type {
   ColumnGroupDefinition as ReactColumnGroupDefinition,
   GroupingColumnsConfig as ReactGroupingColumnsConfig,
 } from '../lib/feature-props';
-import { resetBridge } from '../lib/portal-bridge';
+import { resetBridge, setPortalManager } from '../lib/portal-bridge';
 import './grouping-columns';
+
+/** Attach a factory-created plugin to a bare grid element (feature specs only need the owner tracking). */
+function attachTo(plugin: unknown, grid: HTMLElement): void {
+  (plugin as { attach(g: HTMLElement): void }).attach(grid);
+}
+
+function mockManager() {
+  return { renderPortal: vi.fn(), removePortal: vi.fn(), beginBatch: vi.fn(), endBatch: vi.fn(), clear: vi.fn() };
+}
 
 const sampleParams: GroupHeaderRenderParams = {
   id: 'personal',
@@ -33,6 +42,7 @@ const userConfigOf = <T,>(plugin: unknown): T | undefined =>
 afterEach(() => {
   document.body.innerHTML = '';
   resetBridge();
+  vi.restoreAllMocks();
 });
 
 beforeEach(() => {
@@ -89,6 +99,26 @@ describe('@toolbox-web/grid-react/features/grouping-columns', () => {
     }>(plugin)?.columnGroups?.[0]?.renderer;
     expect(typeof groupRenderer).toBe('function');
     expect(groupRenderer!(sampleParams)).toBeInstanceOf(HTMLElement);
+  });
+
+  it('portals group headers into the owning grid while several grids are mounted (#826)', () => {
+    const [gridA, gridB] = [document.createElement('tbw-grid'), document.createElement('tbw-grid')];
+    const [pmA, pmB] = [mockManager(), mockManager()];
+    setPortalManager(gridA, pmA);
+    setPortalManager(gridB, pmB);
+    // Real attach needs a fully built grid; only the owner tracking matters here.
+    vi.spyOn(GroupingColumnsPlugin.prototype, 'attach').mockImplementation(() => undefined);
+    const plugin = createPluginFromFeature('groupingColumns', {
+      groupHeaderRenderer: (params) => <span>{params.label}</span>,
+    } satisfies ReactGroupingColumnsConfig);
+    attachTo(plugin, gridB);
+
+    userConfigOf<{ groupHeaderRenderer?: (p: GroupHeaderRenderParams) => HTMLElement }>(plugin)!.groupHeaderRenderer!(
+      sampleParams,
+    );
+
+    expect(pmB.renderPortal).toHaveBeenCalledTimes(1);
+    expect(pmA.renderPortal).not.toHaveBeenCalled();
   });
 
   describe('types', () => {

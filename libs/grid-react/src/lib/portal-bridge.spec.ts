@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearAllContainers,
   clearContainersForGrid,
+  createGridResolver,
   createNodeBridge,
   getPortalManager,
   removeFromContainer,
@@ -346,6 +347,95 @@ describe('portal-bridge', () => {
       expect(el).not.toBeNull();
       expect(el?.tagName).toBe('DIV');
       expect(el?.style.display).toBe('contents');
+    });
+
+    it('portals into the resolved grid while several grids are mounted (#826)', () => {
+      const gridA = createMockGrid();
+      const gridB = createMockGrid();
+      const pmA = createMockManager();
+      const pmB = createMockManager();
+      setPortalManager(gridA, pmA);
+      setPortalManager(gridB, pmB);
+
+      const bridge = createNodeBridge<{ label: string }>(
+        (ctx) => ctx.label,
+        () => gridB,
+      );
+      const el = bridge({ label: 'hello' });
+
+      expect(pmB.renderPortal).toHaveBeenCalledWith(expect.any(String), el, 'hello');
+      expect(pmA.renderPortal).not.toHaveBeenCalled();
+    });
+  });
+
+  // #endregion
+
+  // #region createGridResolver
+
+  describe('createGridResolver', () => {
+    it('resolves the grid the tracked plugin attaches to and keeps its attach behaviour (#826)', () => {
+      const grid = createMockGrid();
+      const attached: HTMLElement[] = [];
+      const plugin = {
+        attach(g: HTMLElement) {
+          attached.push(g);
+        },
+      };
+      const owner = createGridResolver();
+
+      expect(owner.track(plugin)).toBe(plugin);
+      expect(owner.resolve()).toBeUndefined();
+      plugin.attach(grid);
+
+      expect(owner.resolve()).toBe(grid);
+      expect(attached).toEqual([grid]);
+    });
+
+    it('lets a plugin adopted via refreshUserConfigFrom resolve the adopting plugin grid (#826)', () => {
+      const grid = createMockGrid();
+      const adopted: object[] = [];
+      const makePlugin = () => ({
+        attach: vi.fn(),
+        refreshUserConfigFrom(other: object) {
+          adopted.push(other);
+        },
+      });
+      const cachedOwner = createGridResolver();
+      const freshOwner = createGridResolver();
+      const cached = cachedOwner.track(makePlugin());
+      const fresh = freshOwner.track(makePlugin());
+
+      cached.attach(grid);
+      cached.refreshUserConfigFrom(fresh);
+
+      expect(adopted).toEqual([fresh]);
+      expect(freshOwner.resolve()).toBe(grid);
+    });
+  });
+
+  // #endregion
+
+  // #region orphan fallback warning
+
+  describe('orphan fallback warning', () => {
+    it('warns once when a render cannot resolve its grid while several grids are mounted (#826)', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      setPortalManager(createMockGrid(), createMockManager());
+      setPortalManager(createMockGrid(), createMockManager());
+
+      renderToContainer(document.createElement('div'), 'a');
+      renderToContainer(document.createElement('div'), 'b');
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain('[tbw-grid:react]');
+      warn.mockRestore();
+    });
+
+    it('does not warn for the single-grid fallback', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      renderToContainer(document.createElement('div'), 'a');
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
     });
   });
 

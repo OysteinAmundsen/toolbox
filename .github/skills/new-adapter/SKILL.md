@@ -475,20 +475,20 @@ demos/employee-management/{framework}/
 import frameworkPlugin from '{framework-vite-plugin}';
 import { resolve } from 'path';
 import { defineConfig } from 'vite';
-import { getResolveAliases } from '../shared/resolve-aliases';
+import { getResolveAliases } from '../shared/resolve-aliases.mts';
 
 export default defineConfig({
-  root: resolve(__dirname),
+  root: resolve(import.meta.dirname),
   plugins: [frameworkPlugin()],
   resolve: {
-    alias: getResolveAliases(__dirname, { include{Framework}: true }),
+    alias: getResolveAliases(import.meta.dirname, { include{Framework}: true }),
   },
   server: {
     port: {PORT},
     open: false,
   },
   build: {
-    outDir: resolve(__dirname, '../../../dist/demos/employee-management/{framework}'),
+    outDir: resolve(import.meta.dirname, '../../../dist/demos/employee-management/{framework}'),
     emptyOutDir: true,
   },
 });
@@ -521,9 +521,9 @@ Add path mappings for the new adapter:
 "@toolbox-web/grid-{framework}/features/*": ["dist/libs/grid-{framework}/features/*.d.ts"]
 ```
 
-### 4.2: Update `resolve-aliases.ts`
+### 4.2: Update `resolve-aliases.mts`
 
-Add a new option to `getResolveAliases()` in `demos/employee-management/shared/resolve-aliases.ts`:
+Add a new option to `getResolveAliases()` in `demos/shared/resolve-aliases.mts`:
 
 ```typescript
 export function getResolveAliases(
@@ -670,7 +670,7 @@ dist/libs/grid-{framework}/
 ### Workspace Integration
 
 - [ ] `tsconfig.base.json` paths added
-- [ ] `resolve-aliases.ts` updated with `include{Framework}` option
+- [ ] `resolve-aliases.mts` updated with `include{Framework}` option
 - [ ] `e2e/tests/utils.ts` DEMOS map updated
 - [ ] `e2e/tests/utils.ts` `getExpectedFrameworkLabel()` updated
 - [ ] `copilot-instructions.md` updated

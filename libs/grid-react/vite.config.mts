@@ -4,8 +4,8 @@ import { copyFileSync } from 'fs';
 import * as path from 'path';
 import { defineConfig, type Plugin } from 'vite';
 import dts from 'vite-plugin-dts';
-import { bundleBudget } from '../../tools/vite-bundle-budget';
-import { rewriteDtsSpecifiers } from '../../tools/vite-dts-esm-specifiers';
+import { bundleBudget } from '../../tools/vite-bundle-budget.mts';
+import { rewriteDtsSpecifiers } from '../../tools/vite-dts-esm-specifiers.mts';
 
 // These options were migrated by @nx/vite:convert-to-inferred from the project.json file.
 const configValues = { default: {}, development: {}, production: {} };

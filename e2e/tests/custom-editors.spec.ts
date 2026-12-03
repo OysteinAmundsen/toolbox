@@ -96,11 +96,9 @@ test.describe('Custom Editors', () => {
           await page.waitForTimeout(400);
 
           // Check if the expected editor type appeared - check within the grid (editor might be in cell or overlay)
-          let editorFound = false;
-
           // First check within the cell itself
           const cellEditor = cell.locator(editorType);
-          editorFound = await cellEditor.isVisible().catch(() => false);
+          let editorFound = await cellEditor.isVisible().catch(() => false);
 
           // If not in cell, check in the grid (some editors use overlays)
           if (!editorFound) {

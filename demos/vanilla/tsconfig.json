@@ -10,6 +10,7 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "declaration": false,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "baseUrl": ".",
@@ -28,6 +29,7 @@
   "include": [
     "../shared/employee-management/**/*.ts",
     "../shared/booking-logs/**/*.ts",
+    "../shared/booking-logs/**/*.mts",
     "../shared/calendar/**/*.ts",
     "src/**/*.ts"
   ],

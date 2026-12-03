@@ -13,7 +13,7 @@
  * gets a charge payload, etc.).
  */
 
-import { mulberry32 } from './prng';
+import { mulberry32 } from './prng.mts';
 import type { BookingLogEntry } from './types';
 
 /**

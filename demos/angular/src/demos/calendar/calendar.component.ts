@@ -251,7 +251,7 @@ export class CalendarComponent implements AfterViewInit, OnDestroy {
 
     if (!focusTarget) return;
     const rows = this.rows();
-    let position: { rowIndex: number; colIndex: number } | null = null;
+    let position: { rowIndex: number; colIndex: number } | null;
     if ('day' in focusTarget) {
       position = findDayPosition(rows, this.year(), this.monthSignal(), focusTarget.day);
     } else {

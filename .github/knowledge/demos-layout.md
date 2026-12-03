@@ -12,7 +12,7 @@ related: [build-and-deploy, adapters]
 
 - All four frameworks use the route-based shell under `demos/<framework>/`; each shell bootstraps an idiomatic router and registers one lazy route per demo. Demos live at `src/demos/<demo-name>/`.
 - INVARIANT: per-demo data/types/styles live in `demos/shared/<demo-name>/` so every framework imports identical fixtures via `@demo/shared/<demo-name>` — required for cross-framework parity tests in `e2e/`.
-- INVARIANT: [demos/shared/resolve-aliases.ts](demos/shared/resolve-aliases.ts) enumerates demo names in a `demoNames` array; adding a demo = appending one string. The Angular esbuild plugin (`demos/angular/tools/esbuild-alias-plugin.mjs`) duplicates this logic (Angular bypasses Vite) — keep them in sync.
+- INVARIANT: [demos/shared/resolve-aliases.mts](demos/shared/resolve-aliases.mts) enumerates demo names in a `demoNames` array; adding a demo = appending one string. The Angular esbuild plugin (`demos/angular/tools/esbuild-alias-plugin.mjs`) duplicates this logic (Angular bypasses Vite) — keep them in sync.
 - INVARIANT: every shell loads routes lazily (`import()` for vanilla/Vue, `lazy()` for React, `loadComponent` for Angular).
 - INVARIANT: `/` renders a demo index listing every registered route (unknown paths too) and returns 200, so CI `wait-on http://localhost:<port>` keeps working. E2E targets `localhost:<port>/employee-management` via `e2e/tests/utils.ts:DEMOS`.
 - INVARIANT: the docs site imports the pure grid factory via `@demo/vanilla/<demo-name>` (→ `demos/vanilla/src/demos/<demo-name>/grid-factory.ts`), NOT the route module — keep factory (`createEmployeeGrid()`) separate from the route module's mount/teardown + control panel. React/Vue/Angular need no factory (docs does not import their adapters).
@@ -21,7 +21,7 @@ related: [build-and-deploy, adapters]
 ## demo-shared-aliases (`@demo/shared/*`)
 
 - OWNS: cross-demo import paths used by `demos/{vanilla,react,vue,angular}` and by `apps/docs` Astro components consuming the same shared data/types/styles under `demos/shared/<demo-name>/`.
-- WHERE: [demos/shared/resolve-aliases.ts](demos/shared/resolve-aliases.ts) (consumed by each demo's Vite config); [apps/docs/astro.config.mjs](apps/docs/astro.config.mjs) `vite.resolve.alias` block.
+- WHERE: [demos/shared/resolve-aliases.mts](demos/shared/resolve-aliases.mts) (consumed by each demo's Vite config); [apps/docs/astro.config.mjs](apps/docs/astro.config.mjs) `vite.resolve.alias` block.
 - INVARIANT: bare alias values MUST point at a **directory**, not a specific `index.ts` file. Vite's resolver appends unmatched subpath tails to the alias `replacement` (Node-style). With `find: '@demo/shared/calendar'` → `replacement: '.../calendar/index.ts'`, a postcss-import of `@demo/shared/calendar/demo-styles.css` resolves to `.../calendar/index.ts/demo-styles.css` (ENOENT). Directory form lets bare specifiers go through default index resolution AND subpath imports work naturally.
 - DECIDED (May 2026): drop the dedicated per-file `@demo/shared/<name>/demo-styles.css` alias and the regex-anchored bare alias. One directory alias per demo covers both bare and subpath cases and matches the existing `employee-management` pattern. Verified with `bun nx run-many -t build -p demo-vanilla,demo-react,demo-vue,docs`.
 - RULED OUT: regex-anchored `new RegExp(\`^@demo/shared/${name}$\`)` to disambiguate prefix-match. Works for Vite arrays but Astro's alias map is object-keyed, and the directory pattern is simpler and uniform across both consumers.

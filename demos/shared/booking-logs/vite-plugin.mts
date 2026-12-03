@@ -18,7 +18,7 @@
  */
 
 import type { Plugin } from 'vite';
-import { queryLogs, resetQueryCache } from './query';
+import { queryLogs, resetQueryCache } from './query.mts';
 import type { BookingLogsQuery, HttpMethod, LogLevel } from './types';
 
 const DEFAULT_LATENCY_MS = 250;

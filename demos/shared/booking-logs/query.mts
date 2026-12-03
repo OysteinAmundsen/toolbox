@@ -14,7 +14,7 @@
  * also keeps this file boring and predictable.
  */
 
-import { DATASET_SIZE, generateRow, NEWEST_TIMESTAMP_MS, ROW_INTERVAL_MS } from './generator';
+import { DATASET_SIZE, generateRow, NEWEST_TIMESTAMP_MS, ROW_INTERVAL_MS } from './generator.mts';
 import type { BookingLogEntry, BookingLogsQuery, BookingLogsResponse } from './types';
 
 /** Hard cap on rows scanned per request — bounds worst-case latency. */

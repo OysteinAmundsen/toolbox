@@ -2817,7 +2817,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     const commitKey = `${rowId ?? rowIndex}\u0000${field}`;
     if (this.#committingCells.has(commitKey)) return;
 
-    let cancelled = false;
+    let cancelled: boolean;
     this.#committingCells.add(commitKey);
     try {
       cancelled = this.emitCancelable<CellCommitDetail<T>>('cell-commit', {

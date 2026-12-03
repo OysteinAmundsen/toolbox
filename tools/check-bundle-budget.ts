@@ -8,7 +8,7 @@
  *     '[{"path":"fesm2022/toolbox-web-grid-angular.mjs","maxSize":262144}]'
  */
 import { resolve } from 'node:path';
-import { checkBudgets, type BudgetEntry } from './vite-bundle-budget';
+import { checkBudgets, type BudgetEntry } from './vite-bundle-budget.mts';
 
 const [outDir, budgetJson] = process.argv.slice(2);
 

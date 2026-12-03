@@ -10,7 +10,7 @@
  * Row 0 is the **newest** entry; row `DATASET_SIZE - 1` is the oldest.
  */
 
-import { mulberry32, pick, pickWeighted, randInt } from './prng';
+import { mulberry32, pick, pickWeighted, randInt } from './prng.mts';
 import type { BookingLogEntry, HttpMethod } from './types';
 import {
   ENDPOINTS,
@@ -25,7 +25,7 @@ import {
   STATUS_CODES,
   STATUS_WEIGHTS,
   USER_AGENTS,
-} from './vocab';
+} from './vocab.mts';
 
 /** Master seed. Change this and the entire dataset shifts. */
 export const SEED = 0xb007_104a;

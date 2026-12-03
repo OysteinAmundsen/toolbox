@@ -96,14 +96,14 @@ export default [
   },
   {
     // Disable module boundary checks for build-time scripts (not part of distributed packages)
-    files: ['**/scripts/*.ts', '**/scripts/*.mts', 'tools/**/*.ts'],
+    files: ['**/scripts/*.ts', '**/scripts/*.mts', 'tools/**/*.ts', 'tools/**/*.mts'],
     rules: {
       '@nx/enforce-module-boundaries': 'off',
     },
   },
   {
     // Disable module boundary checks for demo vite configs (they import shared utilities)
-    files: ['demos/**/vite.config.ts'],
+    files: ['demos/**/vite.config.ts', 'demos/**/vite.config.mts'],
     rules: {
       '@nx/enforce-module-boundaries': 'off',
     },
@@ -116,11 +116,11 @@ export default [
     },
   },
   {
-    // Companion to the bundle-size budget (`tools/vite-bundle-budget.ts`): a
+    // Companion to the bundle-size budget (`tools/vite-bundle-budget.mts`): a
     // module-size budget. Counts CODE lines only — these files are heavily
     // JSDoc'd (core/types.ts is 4.7k raw lines but 645 of code), so measuring
     // raw lines would punish documentation.
-    files: ['libs/**/*.ts', 'libs/**/*.tsx', 'tools/**/*.ts'],
+    files: ['libs/**/*.ts', 'libs/**/*.tsx', 'tools/**/*.ts', 'tools/**/*.mts'],
     ignores: ['**/*.spec.ts', '**/*.spec.tsx', '**/*.test.ts', '**/*.test.tsx', '**/*.bench.ts', '**/*.d.ts'],
     rules: {
       'max-lines': ['error', { max: 1000, skipBlankLines: true, skipComments: true }],

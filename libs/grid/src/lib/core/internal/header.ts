@@ -13,6 +13,7 @@ import { ariaColIndex } from './aria';
 import { columnWidthLabel } from './resize';
 import { sanitizeToFragment, setIconContent, setSanitizedHTML } from './sanitize';
 import { toggleSort } from './sorting';
+import { getDeepActiveElement } from './utils';
 
 // #region Helper Functions
 /**
@@ -158,14 +159,6 @@ function appendRendererOutput(cell: HTMLElement, output: Node | string | void | 
 // #endregion
 
 // #region Render Header
-function getDeepActiveElement(): Element | null {
-  let active = document.activeElement;
-  while (active instanceof HTMLElement && active.shadowRoot?.activeElement) {
-    active = active.shadowRoot.activeElement;
-  }
-  return active;
-}
-
 function getComposedHosts(activeElement: Element): Element[] {
   const hosts: Element[] = [];
   let host: Element = activeElement;

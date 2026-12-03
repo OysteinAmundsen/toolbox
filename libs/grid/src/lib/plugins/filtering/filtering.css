@@ -92,12 +92,19 @@
 } /* End @layer tbw-plugins */
 
 /* Filter icons (moved from core — only rendered by this plugin). Mask-based by
-   default, so the pseudo-element needs dimensions and a currentColor fill. */
+   default, so the pseudo-element needs dimensions and a currentColor fill.
+   The context-menu slots (#934) render the same `filter` icon on document.body,
+   outside tbw-grid: the defaults are declared there too, and a theme's overrides
+   on tbw-grid arrive via the context menu's copied CSS vars. */
 @layer tbw-plugins {
-  tbw-grid {
+  tbw-grid,
+  .tbw-context-menu {
     --tbw-icon-filter: '';
-    --tbw-icon-filter-active: '';
     --tbw-icon-filter-mask: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' width='12' height='12' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='currentColor' d='M6 10.5a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 0 1h-3a.5.5 0 0 1-.5-.5zm-2-3a.5.5 0 0 1 .5-.5h7a.5.5 0 0 1 0 1h-7a.5.5 0 0 1-.5-.5zm-2-3a.5.5 0 0 1 .5-.5h11a.5.5 0 0 1 0 1h-11a.5.5 0 0 1-.5-.5z'/%3E%3C/svg%3E");
+  }
+
+  tbw-grid {
+    --tbw-icon-filter-active: '';
     --tbw-icon-filter-active-mask: var(--tbw-icon-filter-mask);
 
     [data-icon='filter']:empty::before,
@@ -114,5 +121,12 @@
       content: var(--tbw-icon-filter-active);
       mask-image: var(--tbw-icon-filter-active-mask);
     }
+  }
+
+  /* Box/inline layout comes from context-menu.css `[data-icon]:empty::before`. */
+  .tbw-context-menu [data-icon='filter']:empty::before {
+    background: currentColor;
+    content: var(--tbw-icon-filter);
+    mask: var(--tbw-icon-filter-mask) center / contain no-repeat;
   }
 }

@@ -564,7 +564,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
           {
             id: 'filtering/open-filter-panel',
             label: this.t('filter.contextMenuLabel', 'Filters'),
-            icon: FILTER_MENU_ICON,
+            icon: this.menuIcon(),
             order: 20,
             action: () => undefined,
             subPanel: (container, ctx) => this.mountFlyoutPanel(column, container, ctx),
@@ -651,7 +651,18 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       (filter) => this.applyQuickFilter(field, filter),
       (value) => this.excludeValue(field, value),
       this.clearMenuItems(field, this.t('filter.clearColumn', 'Clear Column Filter')),
+      this.menuIcon(),
     );
+  }
+
+  /**
+   * The menu slots' icon: the same `filter` icon as the header button (#934) — the
+   * `gridConfig.icons.filter` override, else the CSS default (`data-icon="filter"`).
+   */
+  private menuIcon(): string {
+    const icon = this.grid?.gridConfig?.icons?.filter;
+    if (icon instanceof HTMLElement) return icon.outerHTML;
+    return icon || FILTER_MENU_ICON;
   }
 
   /** Replace `field`'s filter, through the same path as the panel's Apply (incl. `filterHandler`). */

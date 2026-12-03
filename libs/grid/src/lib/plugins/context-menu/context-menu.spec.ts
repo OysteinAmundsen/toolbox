@@ -425,6 +425,14 @@ describe('contextMenu', () => {
       expect(icon?.innerHTML).toBe('📋');
     });
 
+    it('keeps an empty data-icon element so a CSS icon binding renders it (#934)', () => {
+      const items: ContextMenuItem[] = [{ id: 'f', name: 'Filters', icon: '<span data-icon="filter"></span>' }];
+
+      const menu = createMenuElement(items, params, onAction);
+
+      expect(menu.querySelector('.tbw-context-menu-icon > [data-icon="filter"]:empty')).not.toBeNull();
+    });
+
     it('should add icon placeholder when at least one item has an icon', () => {
       const items: ContextMenuItem[] = [
         { id: 'with-icon', name: 'With Icon', icon: '📋' },

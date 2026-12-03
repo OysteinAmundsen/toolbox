@@ -1394,6 +1394,21 @@ describe('FilteringPlugin class', () => {
       grid._cleanup();
     });
 
+    it("uses the grid's filter icon, like the header button (#934)", () => {
+      const { plugin, grid } = setup();
+      const icons = () => [headerMenu(plugin)![0], cellMenu(plugin, rows[0])![0]].map((i) => (i as { icon?: string }).icon);
+      expect(icons()).toEqual(['<span data-icon="filter"></span>', '<span data-icon="filter"></span>']);
+
+      Object.assign(grid.gridConfig, { icons: { filter: '<span class="material-icons">filter_alt</span>' } });
+      expect(icons()).toEqual(Array(2).fill('<span class="material-icons">filter_alt</span>'));
+
+      const el = document.createElement('i');
+      el.className = 'my-filter';
+      Object.assign(grid.gridConfig, { icons: { filter: el } });
+      expect(icons()).toEqual(Array(2).fill('<i class="my-filter"></i>'));
+      grid._cleanup();
+    });
+
     describe('header: Filters ▸ panel flyout', () => {
       it('is the only filtering item, replacing the clear actions', () => {
         const { plugin, grid } = setup();

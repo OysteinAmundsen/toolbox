@@ -10,8 +10,11 @@ import { tryFormat } from '../shared/format-value';
 import { BLANK_FILTER_VALUE } from './filter-model';
 import type { FilterModel } from './types';
 
-/** Icon of the filtering context-menu slots. */
-export const FILTER_MENU_ICON = '▽';
+/**
+ * Default icon of the filtering context-menu slots: the grid's CSS `filter` icon (#934), bound in
+ * `filtering.css` like the header button's. Replaced by a `gridConfig.icons.filter` override.
+ */
+export const FILTER_MENU_ICON = '<span data-icon="filter"></span>';
 /** Longest value label shown in the quick-filter flyout; longer ones are truncated (full text in `title`). */
 const MAX_LABEL = 24;
 
@@ -141,8 +144,8 @@ export function clearFilterItems(
 }
 
 /**
- * The cell slot: `Filter ▸` holding "Show only" / "Exclude" (when `quick` is defined) and the
- * applicable clear actions; `undefined` when it would be empty.
+ * The cell slot: `Filter ▸` (with the menu `icon`) holding "Show only" / "Exclude" (when `quick` is
+ * defined) and the applicable clear actions; `undefined` when it would be empty.
  */
 export function quickFilterMenu(
   t: Translate,
@@ -150,6 +153,7 @@ export function quickFilterMenu(
   apply: (filter: Omit<FilterModel, 'field'>) => void,
   untick: (value: unknown) => void,
   clear: [HeaderContextMenuItem | undefined, HeaderContextMenuItem | undefined],
+  icon: string,
 ): HeaderContextMenuItem[] | undefined {
   const items: HeaderContextMenuItem[] = [];
   if (quick) {
@@ -176,5 +180,5 @@ export function quickFilterMenu(
   items.push(...clearItems);
   if (!items.length) return undefined;
   const label = t('filter.cellMenuLabel', 'Filter');
-  return [{ id: 'filtering/quick-filter', label, icon: FILTER_MENU_ICON, order: 20, action: noop, subMenu: items }];
+  return [{ id: 'filtering/quick-filter', label, icon, order: 20, action: noop, subMenu: items }];
 }

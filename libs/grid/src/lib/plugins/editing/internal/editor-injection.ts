@@ -11,6 +11,7 @@
 import { EDITOR_MOUNT_ERROR, warnDiagnostic } from '../../../core/internal/diagnostics';
 import { parkCellLoadingOverlay } from '../../../core/internal/loading';
 import { compileTemplate, scrubEditorMarkup } from '../../../core/internal/sanitize';
+import { getDeepActiveElement } from '../../../core/internal/utils';
 import { readCellField, writeCellField } from '../../../core/internal/value-accessor';
 import type {
   ColumnConfig,
@@ -361,14 +362,73 @@ export function injectEditor<T>(
   }
 
   // Deferred a microtask so editors that mount asynchronously are covered.
-  // Name BEFORE focus: the initial screen-reader announcement reads the name
-  // present at focus time, so a label assigned afterwards is announced late.
-  queueMicrotask(() => {
+  const focusRequest = autoFocus ? nextAutoFocusRequest(grid) : 0;
+  queueMicrotask(() => nameAndFocusEditor(grid, editorHost, column, focusRequest));
+}
+
+/**
+ * Sequence of each grid's latest auto-focus request. When several editors
+ * mount late, only the latest requested one may take focus. A counter rather
+ * than the host itself so a closed editor is never retained.
+ */
+const latestAutoFocusRequest = new WeakMap<object, number>();
+
+function nextAutoFocusRequest(grid: object): number {
+  const request = (latestAutoFocusRequest.get(grid) ?? 0) + 1;
+  latestAutoFocusRequest.set(grid, request);
+  return request;
+}
+
+/**
+ * Name the editor's first focusable control from its header, then focus it
+ * when `focusRequest` is non-zero (an auto-focus request).
+ *
+ * Name BEFORE focus: the initial screen-reader announcement reads the name
+ * present at focus time, so a label assigned afterwards is announced late.
+ */
+function nameAndFocusEditor<T>(
+  grid: GridHost<T>,
+  editorHost: HTMLElement,
+  column: ColumnConfig<T>,
+  focusRequest: number,
+): void {
+  const control = editorHost.querySelector<HTMLElement>(FOCUSABLE_EDITOR_SELECTOR);
+  if (control) {
+    nameEditorFromHeader(control, editorHost, column);
+    if (focusRequest) control.focus({ preventScroll: true });
+    return;
+  }
+  // Adapters can commit even later than this microtask (Vue renders its
+  // teleport in a later scheduler tick, #950; async components later still).
+  // Late focus only if nothing moved it meanwhile — never steal it back.
+  const focusBeforeMount = getDeepActiveElement();
+  whenEditorControlMounts(editorHost, (late) => {
+    nameEditorFromHeader(late, editorHost, column);
+    if (!focusRequest || latestAutoFocusRequest.get(grid) !== focusRequest) return;
+    const active = getDeepActiveElement();
+    if (active === focusBeforeMount || !active || active === document.body) late.focus({ preventScroll: true });
+  });
+}
+
+/**
+ * Run `onMount` once the first focusable control appears in `editorHost`.
+ *
+ * The observer is dropped as soon as a control shows up or the host leaves the
+ * DOM (edit closed). A host that is discarded without further mutations takes
+ * its observer with it, as nodes only hold their observers while reachable.
+ */
+function whenEditorControlMounts(editorHost: HTMLElement, onMount: (control: HTMLElement) => void): void {
+  const observer = new MutationObserver(() => {
+    if (!editorHost.isConnected) {
+      observer.disconnect();
+      return;
+    }
     const control = editorHost.querySelector<HTMLElement>(FOCUSABLE_EDITOR_SELECTOR);
     if (!control) return;
-    nameEditorFromHeader(control, editorHost, column);
-    if (autoFocus) control.focus({ preventScroll: true });
+    observer.disconnect();
+    onMount(control);
   });
+  observer.observe(editorHost, { childList: true, subtree: true });
 }
 
 function tryGetRowId<T>(grid: GridHost<T>, row: T): string | undefined {

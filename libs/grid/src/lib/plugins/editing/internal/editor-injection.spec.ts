@@ -1205,6 +1205,94 @@ describe('editor-injection', () => {
       expect(document.activeElement).toBe(input);
       expect(labelAtFocus).toBe('Full name');
     });
+
+    describe('editor that mounts after the post-mount microtask (#950)', () => {
+      /** Void factory whose `<input>` is mounted later by `mountInto`, like a Vue teleport or async component. */
+      const lateColumn = () => col('name', { header: 'Full name', editor: (() => undefined) as any });
+      const mountInto = (cell: HTMLElement) =>
+        cell.querySelector('.tbw-editor-host')!.appendChild(document.createElement('input'));
+
+      it('names and focuses the control once it mounts', async () => {
+        const { cell } = createCellInRow();
+
+        injectEditor(createDeps(), { id: '1', name: 'Alice' }, 0, lateColumn(), 0, cell, false);
+        await flush();
+        const input = mountInto(cell);
+        await flush();
+
+        expect(input.getAttribute('aria-label')).toBe('Full name');
+        expect(document.activeElement).toBe(input);
+      });
+
+      it('does not steal focus that moved elsewhere before the control mounted', async () => {
+        const { cell } = createCellInRow();
+        const elsewhere = document.createElement('button');
+        document.body.appendChild(elsewhere);
+
+        injectEditor(createDeps(), { id: '1', name: 'Alice' }, 0, lateColumn(), 0, cell, false);
+        await flush();
+        elsewhere.focus();
+        const input = mountInto(cell);
+        await flush();
+
+        expect(input.getAttribute('aria-label')).toBe('Full name');
+        expect(document.activeElement).toBe(elsewhere);
+      });
+
+      it('does not steal focus moved within the same shadow root', async () => {
+        const shadowHost = document.createElement('div');
+        document.body.appendChild(shadowHost);
+        const root = shadowHost.attachShadow({ mode: 'open' });
+        const row = document.createElement('div');
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        row.appendChild(cell);
+        const before = document.createElement('button');
+        const elsewhere = document.createElement('button');
+        root.append(before, row, elsewhere);
+        before.focus();
+
+        injectEditor(createDeps(), { id: '1', name: 'Alice' }, 0, lateColumn(), 0, cell, false);
+        await flush();
+        elsewhere.focus();
+        const input = mountInto(cell);
+        await flush();
+
+        expect(input.getAttribute('aria-label')).toBe('Full name');
+        expect(root.activeElement).toBe(elsewhere);
+      });
+
+      it('focuses only the most recently requested editor when several mount late', async () => {
+        const deps = createDeps();
+        const first = createCellInRow().cell;
+        const second = createCellInRow().cell;
+
+        injectEditor(deps, { id: '1', name: 'Alice' }, 0, lateColumn(), 0, first, false);
+        injectEditor(deps, { id: '2', name: 'Bob' }, 1, lateColumn(), 0, second, false);
+        await flush();
+        const firstInput = mountInto(first);
+        await flush();
+        const secondInput = mountInto(second);
+        await flush();
+
+        expect(firstInput.getAttribute('aria-label')).toBe('Full name');
+        expect(secondInput.getAttribute('aria-label')).toBe('Full name');
+        expect(document.activeElement).toBe(secondInput);
+      });
+
+      it('stops watching once the edit closes before anything mounted', async () => {
+        const { cell, row } = createCellInRow();
+
+        injectEditor(createDeps(), { id: '1', name: 'Alice' }, 0, lateColumn(), 0, cell, false);
+        await flush();
+        row.remove();
+        const input = mountInto(cell);
+        await flush();
+
+        expect(input.hasAttribute('aria-label')).toBe(false);
+        expect(document.activeElement).not.toBe(input);
+      });
+    });
   });
 
   // #endregion

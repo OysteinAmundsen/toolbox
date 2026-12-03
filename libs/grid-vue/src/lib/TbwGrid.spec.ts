@@ -15,6 +15,7 @@ import { BaseGridPlugin, type DataGridElement } from '@toolbox-web/grid';
 import { registerFeature } from '@toolbox-web/grid/features/registry';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, inject, KeepAlive, nextTick, reactive, ref, type App } from 'vue';
+import '../features/editing';
 import '../features/filtering';
 import '../features/selection';
 import { useGridSelection } from '../features/selection';
@@ -308,6 +309,29 @@ describe('TbwGrid integration', () => {
     grids[1].appendChild(target);
 
     await vi.waitFor(() => expect(target.querySelector('.child')?.textContent).toBe('FROM-HOST-APP'));
+  });
+
+  // #950: the teleport renders after core's post-mount microtask looked for the control.
+  it('names and focuses a config editor that mounts through the teleport', async () => {
+    app = createApp({
+      setup: () => () =>
+        h(TbwGrid, {
+          rows: [{ name: 'A' }],
+          gridConfig: { columns: [{ field: 'name', header: 'Name', editable: true, editor: () => h('input') }] },
+          editing: 'click',
+        }),
+    });
+    app.mount(mountEl);
+    const grid = mountEl.querySelector('tbw-grid') as DataGridElement;
+    await vi.waitFor(() => expect(grid.querySelector('.cell[data-col="0"]')).not.toBeNull());
+
+    grid.getPluginByName('editing')!.beginCellEdit(0, 'name');
+
+    await vi.waitFor(() => {
+      const input = grid.querySelector<HTMLInputElement>('.tbw-editor-host input');
+      expect(input?.getAttribute('aria-label')).toBe('Name');
+      expect(document.activeElement).toBe(input);
+    });
   });
 
   it('should unregister the TeleportManager when TbwGrid is unmounted', async () => {

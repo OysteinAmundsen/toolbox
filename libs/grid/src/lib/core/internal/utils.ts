@@ -173,6 +173,18 @@ export function clearCellFocus(body: Element | null): void {
     .querySelectorAll(':scope > .data-grid-row > .cell.cell-focus')
     .forEach((el) => el.classList.remove('cell-focus'));
 }
+
+/**
+ * The focused element, descending through open shadow roots — `document.activeElement`
+ * stops at the outermost shadow host.
+ */
+export function getDeepActiveElement(): Element | null {
+  let active = document.activeElement;
+  while (active instanceof HTMLElement && active.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+  return active;
+}
 // #endregion
 
 // #region Ownership Helpers

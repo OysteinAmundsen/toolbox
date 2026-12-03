@@ -70,7 +70,12 @@
     font-size: var(--tbw-context-menu-shortcut-size, var(--tbw-font-size-xs));
   }
 
+  /* Flex-centre the glyph: an inline `vertical-align: middle` icon sits on the inherited
+     line box's x-height, below the row's centre (#935). */
   .tbw-context-menu-arrow {
+    display: flex;
+    align-items: center;
+    line-height: 1;
     font-size: var(--tbw-context-menu-arrow-size, var(--tbw-font-size-2xs));
     color: var(--tbw-context-menu-muted, var(--tbw-color-fg-muted));
   }

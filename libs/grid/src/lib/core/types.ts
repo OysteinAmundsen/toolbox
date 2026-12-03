@@ -3950,7 +3950,10 @@ export interface GridIcons {
   sortDesc?: IconValue;
   /** Sort neutral/unsorted indicator. Default: '⇅' */
   sortNone?: IconValue;
-  /** Submenu arrow for context menus. Default: '▶'. Only rendered by the ContextMenu plugin. */
+  /**
+   * Submenu arrow for context menus. Default: the `expand` icon ('▶'), so one chevron override
+   * applies to both. Only rendered by the ContextMenu plugin.
+   */
   submenuArrow?: IconValue;
   /** Drag handle icon for reordering. Default: '⋮⋮'. Only rendered by the RowDragDrop and Visibility plugins. */
   dragHandle?: IconValue;
@@ -3962,6 +3965,24 @@ export interface GridIcons {
   filterActive?: IconValue;
   /** Print icon for print button. Default: '🖨️'. Only rendered by the Print plugin. */
   print?: IconValue;
+  /**
+   * Close / clear / remove icon. Default: '✕'. Rendered by the Shell plugin (tool-panel close
+   * button), the Filtering plugin ("Clear filter" menu items) and the Pivot plugin (field remove buttons).
+   * @since 3.13.1
+   */
+  close?: IconValue;
+  /** "Pin Column" context-menu item. Default: '📌'. Only rendered by the PinnedColumns plugin. @since 3.13.1 */
+  pin?: IconValue;
+  /** "Pin Left" context-menu item. Default: '⬅'. Only rendered by the PinnedColumns plugin. @since 3.13.1 */
+  pinLeft?: IconValue;
+  /** "Pin Right" context-menu item. Default: '➡'. Only rendered by the PinnedColumns plugin. @since 3.13.1 */
+  pinRight?: IconValue;
+  /** "Hide Column" context-menu item. Default: '👁'. Only rendered by the Visibility plugin. @since 3.13.1 */
+  hideColumn?: IconValue;
+  /** Columns tool-panel icon. Default: '☰'. Only rendered by the Visibility plugin. @since 3.13.1 */
+  columnsPanel?: IconValue;
+  /** Pivot tool-panel icon. Default: '⊞'. Only rendered by the Pivot plugin. @since 3.13.1 */
+  pivot?: IconValue;
 }
 // #endregion
 

@@ -1929,6 +1929,63 @@ describe('contextMenu', () => {
     });
   });
 
+  describe('submenu arrow and plugin icons (#938)', () => {
+    let plugin: ContextMenuPlugin;
+
+    function open(gridConfig: Record<string, unknown>, styleVars: Record<string, string> = {}): HTMLElement {
+      plugin = new ContextMenuPlugin({
+        items: [{ id: 'parent', name: 'Parent', subMenu: [{ id: 'child', name: 'Child', action: vi.fn() }] }],
+      });
+      const grid = document.createElement('div');
+      for (const [name, value] of Object.entries(styleVars)) grid.style.setProperty(name, value);
+      Object.assign(grid, {
+        rows: [{ id: 1 }],
+        columns: [{ field: 'id' }],
+        gridConfig,
+        effectiveConfig: {},
+        disconnectSignal: new AbortController().signal,
+        requestRender: vi.fn(),
+        requestAfterRender: vi.fn(),
+        getPluginByName: vi.fn(),
+        query: vi.fn(() => []),
+        _hostElement: grid,
+      });
+      grid.dispatchEvent = vi.fn();
+      document.body.appendChild(grid);
+      plugin.attach(grid as never);
+      plugin.showMenu(10, 10, { rowIndex: 0, field: 'id' });
+      return document.querySelector('.tbw-context-menu') as HTMLElement;
+    }
+
+    afterEach(() => {
+      plugin.detach();
+      document.body.innerHTML = '';
+    });
+
+    it('falls back to the expand icon override, and prefers submenuArrow when both are set', () => {
+      expect(open({ icons: { expand: '<b>›</b>' } }).querySelector('.tbw-context-menu-arrow')?.innerHTML).toBe(
+        '<b>›</b>',
+      );
+      plugin.detach();
+      document.body.innerHTML = '';
+
+      const menu = open({ icons: { expand: '<b>›</b>', submenuArrow: '<i>»</i>' } });
+      expect(menu.querySelector('.tbw-context-menu-arrow')?.innerHTML).toBe('<i>»</i>');
+    });
+
+    it('copies the arrow mask, expand fallback and plugin icon vars onto the body-level menu', () => {
+      const vars = {
+        '--tbw-icon-submenu-arrow-mask': 'url("a.svg")',
+        '--tbw-icon-expand': "'>'",
+        '--tbw-icon-close': "'x'",
+        '--tbw-icon-pin-left': "'<'",
+        '--tbw-icon-hide-column': "'-'",
+      };
+      const style = open({}, vars).getAttribute('style') ?? '';
+      for (const name of Object.keys(vars)) expect(style).toContain(`${name}:`);
+    });
+  });
+
   describe('keyboard navigation', () => {
     describe('setupMenuKeyboard', () => {
       let menu: HTMLElement;

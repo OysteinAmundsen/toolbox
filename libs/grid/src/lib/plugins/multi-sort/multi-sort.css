@@ -1,14 +1,4 @@
 @layer tbw-plugins {
-  .header-cell[data-sort='asc']::after {
-    content: '↑';
-    margin-left: var(--tbw-spacing-xs, 0.25em);
-    opacity: 0.8;
-  }
-  .header-cell[data-sort='desc']::after {
-    content: '↓';
-    margin-left: var(--tbw-spacing-xs, 0.25em);
-    opacity: 0.8;
-  }
   .sort-indicator {
     margin-left: var(--tbw-spacing-xs, 0.25em);
     opacity: 0.8;

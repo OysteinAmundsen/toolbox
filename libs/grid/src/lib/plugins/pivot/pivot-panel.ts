@@ -6,12 +6,14 @@
  */
 
 import { GridClasses } from '../../core/constants';
+import { setSanitizedHTML } from '../../core/internal/sanitize';
 import type { Translate } from '../../core/types';
 import {
   createDragAlternativeMenu,
   type DragAlternativeAction,
   type DragAlternativeMenu,
 } from '../shared/drag-alternative-menu';
+import { gridIconHTML } from '../shared/grid-icon';
 import type { AggFunc, CustomAggFunc, PivotConfig, PivotValueField } from './types';
 
 /** Built-in aggregation function names (excludes custom functions) */
@@ -59,6 +61,8 @@ interface RenderContext {
   callbacks: PanelCallbacks;
   signal: AbortSignal;
   t: Translate;
+  /** Markup of the chips' remove buttons: the grid's `close` icon (#938). */
+  removeIcon: string;
 }
 
 /**
@@ -71,10 +75,11 @@ export function renderPivotPanel(
   isActive: boolean,
   callbacks: PanelCallbacks,
   t: Translate = (_key, fallback) => fallback,
+  removeIcon = gridIconHTML(undefined, 'close'),
 ): () => void {
   // Create AbortController for automatic listener cleanup
   const controller = new AbortController();
-  const ctx: RenderContext = { config, callbacks, signal: controller.signal, t };
+  const ctx: RenderContext = { config, callbacks, signal: controller.signal, t, removeIcon };
 
   const wrapper = document.createElement('div');
   wrapper.className = 'tbw-pivot-panel';
@@ -306,7 +311,7 @@ function createFieldChip(field: string, zoneType: GroupZone, ctx: RenderContext)
   const removeBtn = document.createElement('button');
   removeBtn.type = 'button';
   removeBtn.className = 'tbw-pivot-chip-remove';
-  removeBtn.innerHTML = '×';
+  setSanitizedHTML(removeBtn, ctx.removeIcon);
   removeBtn.title = ctx.t('pivot.removeField', 'Remove field');
   removeBtn.addEventListener(
     'click',
@@ -453,7 +458,7 @@ function createValueChip(valueField: PivotValueField, ctx: RenderContext): HTMLE
   const removeBtn = document.createElement('button');
   removeBtn.type = 'button';
   removeBtn.className = 'tbw-pivot-chip-remove';
-  removeBtn.innerHTML = '×';
+  setSanitizedHTML(removeBtn, ctx.removeIcon);
   removeBtn.title = ctx.t('pivot.removeValueField', 'Remove value field');
   removeBtn.addEventListener(
     'click',

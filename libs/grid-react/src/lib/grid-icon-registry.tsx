@@ -78,6 +78,11 @@ export interface GridIconProviderProps {
  * - `filter` - Filter icon in column headers
  * - `filterActive` - Filter icon when filter is active
  * - `print` - Print icon for print button
+ * - `close` - Close / clear / remove icon (tool-panel close, clear filter, pivot remove)
+ * - `pin`, `pinLeft`, `pinRight` - Pin Column context-menu items
+ * - `hideColumn` - Hide Column context-menu item
+ * - `columnsPanel` - Columns tool-panel icon
+ * - `pivot` - Pivot tool-panel icon
  */
 export const GridIconProvider: FC<GridIconProviderProps> = ({ icons, children }) => {
   return <GridIconContext.Provider value={icons}>{children}</GridIconContext.Provider>;

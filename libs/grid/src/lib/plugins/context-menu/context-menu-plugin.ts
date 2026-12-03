@@ -316,11 +316,27 @@ export class ContextMenuPlugin extends BaseGridPlugin<ContextMenuConfig> {
     '--tbw-context-menu-arrow-size',
     '--tbw-context-menu-group-header-fg',
     '--tbw-context-menu-group-header-size',
-    // Icon variables for context menu icons rendered outside tbw-grid
+    // Icon variables for context menu icons rendered outside tbw-grid. The submenu
+    // arrow falls back to the expand icon (#938).
     '--tbw-icon-submenu-arrow',
+    '--tbw-icon-submenu-arrow-mask',
+    '--tbw-icon-expand',
+    '--tbw-icon-expand-mask',
     // Filtering's menu slots render its `filter` icon (#934)
     '--tbw-icon-filter',
     '--tbw-icon-filter-mask',
+    // Plugin icons in contributed menu items (#938): Filtering's clear items,
+    // PinnedColumns' pin items, Visibility's hide item
+    '--tbw-icon-close',
+    '--tbw-icon-close-mask',
+    '--tbw-icon-pin',
+    '--tbw-icon-pin-mask',
+    '--tbw-icon-pin-left',
+    '--tbw-icon-pin-left-mask',
+    '--tbw-icon-pin-right',
+    '--tbw-icon-pin-right-mask',
+    '--tbw-icon-hide-column',
+    '--tbw-icon-hide-column-mask',
   ];
 
   /**
@@ -599,7 +615,8 @@ export class ContextMenuPlugin extends BaseGridPlugin<ContextMenuConfig> {
         }
         this.hideMenu();
       },
-      this.grid?.gridConfig?.icons?.submenuArrow,
+      // The submenu arrow defaults to the expand icon (#938), mirroring the CSS fallback.
+      this.grid?.gridConfig?.icons?.submenuArrow ?? this.grid?.gridConfig?.icons?.expand,
       () => this.hideMenu(),
     );
 

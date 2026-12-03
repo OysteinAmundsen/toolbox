@@ -311,6 +311,8 @@ export interface ShellBodyOptions {
   isPanelOpen: boolean;
   expandIcon?: string;
   collapseIcon?: string;
+  /** JS override of the close button's `close` icon (#938); else the CSS icon renders. */
+  closeIcon?: string;
   /**
    * Render an in-panel close (✕) button in the panel's top-right corner.
    * Used when the shell header bar is hidden (`shell.header.visible: false`)
@@ -328,24 +330,26 @@ export interface ShellBodyOptions {
 
 /**
  * Panel close (✕) button. `data-panel-close` is wired by
- * `setupShellEventListeners` to close the panel.
+ * `setupShellEventListeners` to close the panel. Renders the `close` icon (#938):
+ * the CSS icon, or `closeIcon` (a `gridConfig.icons.close` override) when given.
  */
-function buildPanelCloseButton(inline: boolean): HTMLButtonElement {
+function buildPanelCloseButton(inline: boolean, closeIcon: string | undefined): HTMLButtonElement {
   const closeBtn = button(inline ? 'tbw-tool-panel-close tbw-tool-panel-close--inline' : 'tbw-tool-panel-close', {
     part: 'tool-panel-close',
     'data-panel-close': '',
+    'data-icon': 'close',
     title: 'Close panel',
     'aria-label': 'Close panel',
     'aria-controls': 'tbw-tool-panel',
   });
-  closeBtn.textContent = '✕';
+  if (closeIcon !== undefined) setSanitizedHTML(closeBtn, closeIcon);
   return closeBtn;
 }
 
 /** Slim standalone header row holding just the close button. */
-function buildPanelCloseRow(): HTMLDivElement {
+function buildPanelCloseRow(closeIcon: string | undefined): HTMLDivElement {
   const panelHeader = div('tbw-tool-panel-header', { part: 'tool-panel-header' });
-  panelHeader.appendChild(buildPanelCloseButton(false));
+  panelHeader.appendChild(buildPanelCloseButton(false, closeIcon));
   return panelHeader;
 }
 
@@ -406,7 +410,7 @@ function buildAccordionSection(
       // Single-panel close button shares the header row with the panel title.
       const headerRow = div('tbw-accordion-header-row');
       headerRow.appendChild(headerBtn);
-      headerRow.appendChild(buildPanelCloseButton(true));
+      headerRow.appendChild(buildPanelCloseButton(true, options.closeIcon));
       section.appendChild(headerRow);
     } else {
       section.appendChild(headerBtn);
@@ -414,7 +418,7 @@ function buildAccordionSection(
   } else if (inlineClose) {
     // Single title-less panel with the header suppressed: the inline close
     // button has no header row to share, so render it as a standalone row.
-    section.appendChild(buildPanelCloseRow());
+    section.appendChild(buildPanelCloseRow(options.closeIcon));
   }
 
   // Accordion content (empty, will be filled by panel render functions)
@@ -462,7 +466,7 @@ function buildToolPanel(options: ShellBodyOptions, mode: 'overlay' | 'push' | 'd
   //   the line with the panel title instead of wasting a full-width row.
   const inlineClose = options.showCloseButton === true && isSinglePanel;
   if (options.showCloseButton && !isSinglePanel) {
-    panelEl.appendChild(buildPanelCloseRow());
+    panelEl.appendChild(buildPanelCloseRow(options.closeIcon));
   }
 
   const panelContent = div('tbw-tool-panel-content', { role: 'presentation' });

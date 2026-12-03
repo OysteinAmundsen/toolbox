@@ -20,6 +20,7 @@ import {
 import type { ColumnConfig, ColumnInternal, GridConfig } from '../../core/types';
 import { isFormFieldKeyTarget } from '../shared/form-field-target';
 import { tryFormat } from '../shared/format-value';
+import { gridIconHTML } from '../shared/grid-icon';
 import {
   applyCellStickyOffset,
   getColumnPinned,
@@ -356,7 +357,7 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
     return {
       id: PivotPlugin.PANEL_ID,
       title: this.t('pivot.panelTitle', 'Pivot'),
-      icon: '⊞',
+      icon: gridIconHTML(this.grid?.gridConfig?.icons, 'pivot'),
       tooltip: 'Configure pivot table',
       order: 90,
       render: (container) => this.renderPanel(container),
@@ -1410,7 +1411,14 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
       getAvailableFields: () => this.getAvailableFields(),
     };
 
-    return renderPivotPanel(container, this.config, this.isActive, callbacks, this.translate);
+    return renderPivotPanel(
+      container,
+      this.config,
+      this.isActive,
+      callbacks,
+      this.translate,
+      gridIconHTML(this.grid?.gridConfig?.icons, 'close'),
+    );
   }
 
   private refreshPanel(): void {

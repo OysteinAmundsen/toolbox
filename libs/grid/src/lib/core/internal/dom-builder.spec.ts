@@ -164,6 +164,21 @@ describe('dom-builder', () => {
       expect(closeBtn!.getAttribute('part')).toBe('tool-panel-close');
     });
 
+    it("renders the grid's close icon: the CSS icon, or a closeIcon override (#938)", () => {
+      const opts = {
+        ...baseOpts,
+        isPanelOpen: true,
+        showCloseButton: true,
+        panels: [{ id: 'test', title: 'Test Panel', isExpanded: true }],
+      };
+      const cssBtn = buildShellBody(opts).querySelector('[data-panel-close]')!;
+      expect(cssBtn.getAttribute('data-icon')).toBe('close');
+      expect(cssBtn.innerHTML).toBe('');
+
+      const jsBtn = buildShellBody({ ...opts, closeIcon: '<b>x</b>' }).querySelector('[data-panel-close]')!;
+      expect(jsBtn.innerHTML).toBe('<b>x</b>');
+    });
+
     it('inlines the close button onto the accordion header row for a single panel', () => {
       const body = buildShellBody({
         ...baseOpts,

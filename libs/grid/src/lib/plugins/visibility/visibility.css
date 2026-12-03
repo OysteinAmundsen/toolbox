@@ -1,5 +1,31 @@
 @import '../shared/drag-handle-icon.css';
 
+/* Visibility icons (#938): the Columns tool-panel icon (inside tbw-grid) and the
+   "Hide Column" context-menu item (on document.body — values arrive via the
+   context menu's copied CSS vars; the defaults are declared there too). */
+@layer tbw-plugins {
+  tbw-grid {
+    --tbw-icon-columns-panel: '☰';
+    --tbw-icon-columns-panel-mask: none;
+
+    [data-icon='columns-panel']:empty::before {
+      content: var(--tbw-icon-columns-panel);
+      mask-image: var(--tbw-icon-columns-panel-mask);
+    }
+  }
+
+  tbw-grid,
+  .tbw-context-menu:not(.tbw-context-submenu) {
+    --tbw-icon-hide-column: '👁';
+    --tbw-icon-hide-column-mask: none;
+  }
+
+  .tbw-context-menu [data-icon='hide-column']:empty::before {
+    content: var(--tbw-icon-hide-column);
+    mask-image: var(--tbw-icon-hide-column-mask);
+  }
+}
+
 @layer tbw-plugins {
   .tbw-visibility-content {
     display: flex;

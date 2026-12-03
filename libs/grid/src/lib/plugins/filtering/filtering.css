@@ -3,6 +3,8 @@
  *
  * Scoped to tbw-grid using CSS nesting for light DOM compatibility.
  */
+@import '../shared/close-icon.css';
+
 @layer tbw-plugins {
   tbw-grid {
     /* Quick filter input in header */
@@ -98,7 +100,7 @@
    on tbw-grid arrive via the context menu's copied CSS vars. */
 @layer tbw-plugins {
   tbw-grid,
-  .tbw-context-menu {
+  .tbw-context-menu:not(.tbw-context-submenu) {
     --tbw-icon-filter: '';
     --tbw-icon-filter-mask: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' width='12' height='12' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='currentColor' d='M6 10.5a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 0 1h-3a.5.5 0 0 1-.5-.5zm-2-3a.5.5 0 0 1 .5-.5h7a.5.5 0 0 1 0 1h-7a.5.5 0 0 1-.5-.5zm-2-3a.5.5 0 0 1 .5-.5h11a.5.5 0 0 1 0 1h-11a.5.5 0 0 1-.5-.5z'/%3E%3C/svg%3E");
   }

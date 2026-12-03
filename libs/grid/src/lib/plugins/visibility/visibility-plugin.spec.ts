@@ -425,7 +425,7 @@ describe('VisibilityPlugin', () => {
       expect(panel).toBeDefined();
       expect(panel!.id).toBe('columns');
       expect(panel!.title).toBe('Columns');
-      expect(panel!.icon).toBe('☰');
+      expect(panel!.icon).toBe('<span data-icon="columns-panel"></span>');
       expect(panel!.tooltip).toBe('Column visibility');
       expect(panel!.order).toBe(100);
       expect(typeof panel!.render).toBe('function');

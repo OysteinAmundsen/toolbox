@@ -504,6 +504,29 @@ describe('Type Defaults - Framework Adapter Integration', () => {
     expect(cell?.textContent).toContain('[Adapter]');
   }, 20000);
 
+  it('uses an adapter viewRenderer as a renderer alias (#942)', async () => {
+    grid = document.createElement('tbw-grid') as any;
+    document.body.appendChild(grid);
+    const viewRenderer = vi.fn((ctx) => {
+      const span = document.createElement('span');
+      span.className = 'adapter-view-renderer';
+      span.textContent = String(ctx.value);
+      return span;
+    });
+    (grid as any).__frameworkAdapter = {
+      canHandle: () => false,
+      createRenderer: () => () => null,
+      createEditor: () => () => document.createElement('input'),
+      getTypeDefault: (type: string) => (type === 'country' ? { viewRenderer } : undefined),
+    } satisfies FrameworkAdapter;
+    grid.gridConfig = { columns: [{ field: 'name' }, { field: 'country', type: 'country' as any }] };
+    grid.rows = testData;
+
+    await waitUpgrade(grid);
+
+    expect(grid.querySelector('.adapter-view-renderer')).toBeTruthy();
+  }, 20000);
+
   it('grid-level typeDefaults take precedence over adapter', async () => {
     grid = document.createElement('tbw-grid') as any;
     document.body.appendChild(grid);

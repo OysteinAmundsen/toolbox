@@ -1037,6 +1037,12 @@ export class AppComponent {
 
 Type defaults reduce repetition when many columns share the same presentation. Column-level `format` or `renderer` overrides type defaults when both are specified.
 
+App-level defaults from `GridTypeProvider` (React, Vue) are inherited the same way as
+`gridConfig.typeDefaults`, every column property included (`width`, `cellClass`, `sortable`, …).
+Per property, the column's own value wins, then `gridConfig.typeDefaults`, then the app-level
+default. Angular's `provideGridTypeDefaults()` accepts `renderer`, `editor`, `editorParams` and
+`filterPanelRenderer` only.
+
 #### Declarative Light DOM Type Defaults
 
 You can also define type defaults directly in light DOM with `<tbw-grid-type>`.

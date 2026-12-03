@@ -88,10 +88,12 @@ set gridConfig(value) {
 }
 ```
 
-**3. Cell Rendering** — Type defaults are resolved through the adapter:
+**3. Cell Rendering** — Type defaults are resolved through the adapter. `renderer`, `format`, `editor`
+and `editorParams` are resolved on each use; every other key (`width`, `cellClass`, …) is copied onto
+matching columns at config merge, after `gridConfig.typeDefaults`:
 
 ```typescript
-const appDefault = adapter.getTypeDefault(col.type);
+const appDefault = adapter.getTypeDefault(col.type, gridEl);
 if (appDefault?.renderer) return appDefault.renderer;
 ```
 

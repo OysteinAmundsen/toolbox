@@ -1835,7 +1835,10 @@ export interface FrameworkAdapter {
    * @param type - The column type (e.g., 'date', 'currency', 'country')
    * @param gridEl - The owning `<tbw-grid>` element. Helps adapters resolve
    *   the correct context provider in multi-grid scenarios.
-   * @returns Type defaults for renderer/editor, or undefined if not registered
+   * @returns Type defaults, or undefined if not registered. `renderer`, `format`,
+   *   `editor` and `editorParams` are resolved from the adapter on each use; every
+   *   other key (`width`, `cellClass`, …) is copied onto matching columns at config
+   *   merge, below the column's own value and `gridConfig.typeDefaults`.
    */
   getTypeDefault?<TRow = unknown>(type: string, gridEl?: HTMLElement): TypeDefault<TRow> | undefined;
 

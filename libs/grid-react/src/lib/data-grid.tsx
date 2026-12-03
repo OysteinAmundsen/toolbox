@@ -919,6 +919,12 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
             if (el && !initialSyncDoneRef.current) {
               initialSyncDoneRef.current = true;
               const grid = el as ExtendedGridElement;
+              // Attach the adapter and its type defaults before the first config lands, so
+              // the grid's first merge already inherits them (#942). The mount effect below
+              // re-asserts the adapter; a later attach would rebuild populated columns.
+              const adapter = ensureAdapterRegistered();
+              adapter.setTypeDefaults(typeDefaults);
+              (grid as any).__frameworkAdapter = adapter;
               // Use processedGridConfig which has React renderers/editors wrapped as DOM functions
               if (processedGridConfig) {
                 grid.gridConfig = processedGridConfig;

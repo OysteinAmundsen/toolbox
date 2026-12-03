@@ -187,6 +187,19 @@ describe('column inference with rows assigned after the first render (#735)', ()
     expect(grid.columns.find((c: any) => c.field === 'salary').width).toBe(250);
   }, 20000);
 
+  it('keeps deferred column state when a framework adapter attaches before the data (#942)', async () => {
+    const grid = await mountEmpty();
+    grid.applyColumnState(saved);
+    grid.__frameworkAdapter = { getTypeDefault: () => undefined };
+    grid.refreshColumns();
+    await waitUpgrade(grid);
+
+    await assignRows(grid, data);
+
+    expect(grid.columns.map((c: any) => c.field)).toEqual(['salary', 'id', 'name']);
+    expect(grid.columns.find((c: any) => c.field === 'salary').width).toBe(250);
+  }, 20000);
+
   it('merge mode keeps column state applied after mount but before the data arrives', async () => {
     const grid = await mountEmpty((g) => {
       g.columnInference = 'merge';

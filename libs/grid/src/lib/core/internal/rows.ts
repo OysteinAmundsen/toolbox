@@ -1,5 +1,12 @@
 import { FOCUSABLE_EDITOR_SELECTOR, GridClasses } from '../constants';
-import type { ColumnInternal, ColumnViewRenderer, GridHost, InternalGrid, RowElementInternal } from '../types';
+import type {
+  ColumnInternal,
+  ColumnViewRenderer,
+  GridHost,
+  InternalGrid,
+  RowElementInternal,
+  TypeDefault,
+} from '../types';
 import { ariaColIndex } from './aria';
 import {
   CELL_CLASS_ERROR,
@@ -37,7 +44,12 @@ export function resolveRenderer<TRow>(
   grid: InternalGrid<TRow>,
   col: ColumnInternal<TRow>,
 ): ColumnViewRenderer<TRow, unknown> | undefined {
-  return col.renderer || col.viewRenderer || adapterTypeDefault(grid, col)?.renderer || undefined;
+  return col.renderer || col.viewRenderer || adapterRenderer(adapterTypeDefault(grid, col)) || undefined;
+}
+
+/** An adapter type default's renderer; `viewRenderer` is an alias, as on columns. */
+function adapterRenderer<TRow>(typeDefault: TypeDefault<TRow> | undefined) {
+  return typeDefault?.renderer || typeDefault?.viewRenderer;
 }
 
 /**
@@ -675,7 +687,7 @@ function hasSpecialColumns(grid: GridHost, columns: ColumnInternal[], colsLen: n
       col.cellClass ||
       col.type === 'date' ||
       col.type === 'boolean' ||
-      typeDefault?.renderer ||
+      adapterRenderer(typeDefault) ||
       typeDefault?.format
     ) {
       special = true;

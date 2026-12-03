@@ -944,6 +944,49 @@ describe('DataGrid documented inputs (#828)', () => {
     await act(async () => root.unmount());
   });
 
+  it('applies layout and class fields of a GridTypeProvider default (#942)', async () => {
+    const rows = [{ id: 1, price: 5 }];
+    const { container, root } = await mount(
+      <GridTypeProvider defaults={{ money: { cellClass: () => 'td-neg', width: 222 } }}>
+        <DataGrid rows={rows} columns={[{ field: 'price', type: 'money' }]} />
+      </GridTypeProvider>,
+    );
+
+    const grid = container.querySelector('tbw-grid') as HTMLElement & { columns: { field: string; width?: number }[] };
+    await act(async () =>
+      vi.waitFor(() => {
+        expect(container.querySelector('.td-neg')).not.toBeNull();
+        expect(grid.columns.find((c) => c.field === 'price')?.width).toBe(222);
+      }),
+    );
+    await act(async () => root.unmount());
+  });
+
+  it('attaches the adapter and type defaults before the first gridConfig assignment (#942)', async () => {
+    const proto = customElements.get('tbw-grid')!.prototype as object;
+    const setGridConfig = Object.getOwnPropertyDescriptor(proto, 'gridConfig')!.set!;
+    const seen: { adapter: boolean; width: unknown }[] = [];
+    vi.spyOn(proto as { gridConfig: unknown }, 'gridConfig', 'set').mockImplementation(function (
+      this: HTMLElement & { __frameworkAdapter?: { getTypeDefault?(t: string): { width?: number } | undefined } },
+      value: unknown,
+    ) {
+      seen.push({
+        adapter: !!this.__frameworkAdapter,
+        width: this.__frameworkAdapter?.getTypeDefault?.('money')?.width,
+      });
+      setGridConfig.call(this, value);
+    });
+
+    const { root } = await mount(
+      <GridTypeProvider defaults={{ money: { width: 222 } }}>
+        <DataGrid rows={[{ id: 1, price: 5 }]} gridConfig={{ columns: [{ field: 'price', type: 'money' }] }} />
+      </GridTypeProvider>,
+    );
+
+    expect(seen[0]).toEqual({ adapter: true, width: 222 });
+    await act(async () => root.unmount());
+  });
+
   it('warns once that onRowsChange is deprecated', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const rows: Row[] = [{ id: 1, name: 'one' }];

@@ -20,6 +20,7 @@ import type {
   ColumnSortState,
   ColumnState,
   FitMode,
+  FrameworkAdapter,
   GridColumnState,
   GridConfig,
   GridHost,
@@ -52,6 +53,22 @@ const ROW_HEIGHT_VAR = '--tbw-row-height';
 const NON_INHERITABLE_TYPE_DEFAULT_KEYS = new Set(['field', 'header', 'order', 'group', 'hidden', 'utility']);
 
 /**
+ * Keys never copied from the framework adapter's `getTypeDefault`: the
+ * non-inheritable ones, plus those the grid resolves from the adapter lazily,
+ * per use (`resolveRenderer`/`resolveFormat`, editor resolution, export). The
+ * latter keep their precedence against light-DOM templates and pick up live
+ * `GridTypeProvider` updates (#942).
+ */
+const ADAPTER_SKIPPED_TYPE_DEFAULT_KEYS: ReadonlySet<string> = new Set([
+  ...NON_INHERITABLE_TYPE_DEFAULT_KEYS,
+  'renderer',
+  'viewRenderer',
+  'format',
+  'editor',
+  'editorParams',
+]);
+
+/**
  * Copy every own key of the matching type default onto each column that does
  * not already define it.
  *
@@ -59,15 +76,19 @@ const NON_INHERITABLE_TYPE_DEFAULT_KEYS = new Set(['field', 'header', 'order', '
  * `filterable`, …) work without core knowing about them. Runs before the
  * per-column defaults so a type default can override `sortable`/`resizable`.
  */
-function applyTypeDefaults<T>(columns: ColumnInternal<T>[], typeDefaults: Record<string, TypeDefault<T>>): void {
+function applyTypeDefaults<T>(
+  columns: ColumnInternal<T>[],
+  lookup: (type: string) => TypeDefault<T> | undefined,
+  skipKeys: ReadonlySet<string> = NON_INHERITABLE_TYPE_DEFAULT_KEYS,
+): void {
   for (const column of columns) {
-    const typeDefault = column.type ? typeDefaults[column.type] : undefined;
+    const typeDefault = column.type ? lookup(column.type) : undefined;
     if (!typeDefault) continue;
 
     // Reflect, not an indexed cast: the copy is key-driven, so neither side can
     // be walked through its declared shape.
     for (const key of Object.keys(typeDefault)) {
-      if (NON_INHERITABLE_TYPE_DEFAULT_KEYS.has(key)) continue;
+      if (skipKeys.has(key)) continue;
       const value: unknown = Reflect.get(typeDefault, key);
       if (value === undefined) continue;
       if (Reflect.get(column, key) != null) continue;
@@ -78,6 +99,19 @@ function applyTypeDefaults<T>(columns: ColumnInternal<T>[], typeDefaults: Record
       Reflect.set(column, key, value);
     }
   }
+}
+
+/** Fill column gaps from the framework adapter's app-level type defaults (#942). */
+function applyAdapterTypeDefaults<T>(columns: ColumnInternal<T>[], grid: GridHost<T>): void {
+  const adapter = grid.__frameworkAdapter;
+  if (!adapter?.getTypeDefault) return;
+  // Adapters build fresh bridged wrappers per call — look each type up once.
+  const lookedUp = new Map<string, TypeDefault<T> | undefined>();
+  const lookup = (type: string) => {
+    if (!lookedUp.has(type)) lookedUp.set(type, adapter.getTypeDefault?.<T>(type, grid._hostElement));
+    return lookedUp.get(type);
+  };
+  applyTypeDefaults(columns, lookup, ADAPTER_SKIPPED_TYPE_DEFAULT_KEYS);
 }
 
 /**
@@ -131,6 +165,8 @@ export class ConfigManager<T = unknown> {
    */
   #deferredStates: GridColumnState[] = [];
   #grid: GridHost<T>;
+  /** The `__frameworkAdapter` whose type defaults the current merge applied (#942). */
+  #mergedAdapter?: FrameworkAdapter;
   /** Whether the inline `--tbw-row-height` on the host was written by us and may be cleared. */
   #ownsRowHeightVar = false;
 
@@ -290,6 +326,15 @@ export class ConfigManager<T = unknown> {
    * resetState() clones originalConfig back to effectiveConfig.
    */
   merge(): void {
+    // The adapter's type defaults are a merge source (#942); React/Vue attach the
+    // adapter in a mount effect that can land after the first merge. An
+    // adapter-only rebuild keeps states deferred for the first rows.
+    const adapterOnly = this.#grid.__frameworkAdapter !== this.#mergedAdapter && !this.#sourcesChanged;
+    if (this.#grid.__frameworkAdapter !== this.#mergedAdapter) {
+      this.#mergedAdapter = this.#grid.__frameworkAdapter;
+      this.#sourcesChanged = true;
+    }
+
     // Only rebuild when sources have actually changed.
     // Exception: always rebuild if we don't have columns yet (inference may be needed)
     const hasColumns = (this.#effectiveConfig.columns?.length ?? 0) > 0;
@@ -301,7 +346,7 @@ export class ConfigManager<T = unknown> {
     const base = this.#collectAllSources();
 
     // Mark sources as processed
-    if (this.#sourcesChanged) this.#deferredStates = [];
+    if (this.#sourcesChanged && !adapterOnly) this.#deferredStates = [];
     this.#sourcesChanged = false;
 
     // Freeze as the new original config (immutable reference point)
@@ -480,9 +525,12 @@ export class ConfigManager<T = unknown> {
 
       // Type defaults fill gaps before the per-column defaults below, so a type
       // default can still override `sortable` / `resizable`.
-      if (base.typeDefaults) {
-        applyTypeDefaults(columns, base.typeDefaults);
+      // Precedence: column > gridConfig.typeDefaults > framework adapter default.
+      const typeDefaults = base.typeDefaults;
+      if (typeDefaults) {
+        applyTypeDefaults(columns, (type) => typeDefaults[type]);
       }
+      applyAdapterTypeDefaults(columns, this.#grid);
 
       // Apply per-column defaults
       columns.forEach((c) => {

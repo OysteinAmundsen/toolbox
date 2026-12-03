@@ -256,6 +256,74 @@ describe('ConfigManager', () => {
       expect(get('price').width).toBeUndefined();
       expect(get('name').width).toBeUndefined();
     });
+
+    describe('framework adapter defaults (#942)', () => {
+      const cellClass = () => 'td-neg';
+      const adapterDefault = {
+        width: 222,
+        cellClass,
+        sortable: false,
+        renderer: () => document.createElement('b'),
+        format: (v: unknown) => `USD ${v}`,
+        editor: () => document.createElement('input'),
+        editorParams: { min: 0 },
+      };
+      const withAdapter = (defaults: Record<string, object> = { money: adapterDefault }) => {
+        const getTypeDefault = vi.fn((type: string) => defaults[type]);
+        (mockGrid as { __frameworkAdapter?: unknown }).__frameworkAdapter = { getTypeDefault };
+        return getTypeDefault;
+      };
+
+      it('inherits non-lazy keys and leaves lazily resolved ones to the per-lookup resolvers', () => {
+        withAdapter();
+        const col = merge({ columns: [{ field: 'price', type: 'money' }] })('price');
+
+        expect(col.width).toBe(222);
+        expect(col.cellClass).toBe(cellClass);
+        expect(col.sortable).toBe(false);
+        expect(col.renderer).toBeUndefined();
+        expect(col.format).toBeUndefined();
+        expect(col.editor).toBeUndefined();
+        expect(col.editorParams).toBeUndefined();
+      });
+
+      it('ranks column > gridConfig.typeDefaults > adapter default', () => {
+        withAdapter();
+        const get = merge({
+          columns: [
+            { field: 'price', type: 'money', width: 50 },
+            { field: 'cost', type: 'money' },
+          ],
+          typeDefaults: { money: { width: 120 } } as any,
+        });
+
+        expect(get('price').width).toBe(50);
+        expect(get('cost').width).toBe(120);
+        expect(get('cost').cellClass).toBe(cellClass);
+      });
+
+      it('looks each type up once per merge', () => {
+        const getTypeDefault = withAdapter();
+        merge({
+          columns: [
+            { field: 'price', type: 'money' },
+            { field: 'cost', type: 'money' },
+          ],
+        });
+
+        expect(getTypeDefault).toHaveBeenCalledTimes(1);
+      });
+
+      it('re-merges when the adapter is attached after the first merge', () => {
+        const get = merge({ columns: [{ field: 'price', type: 'money' }] });
+        expect(get('price').width).toBeUndefined();
+
+        withAdapter();
+        configManager.merge();
+
+        expect(get('price').width).toBe(222);
+      });
+    });
   });
 
   describe('Source immutability (#736)', () => {

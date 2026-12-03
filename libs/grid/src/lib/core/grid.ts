@@ -454,6 +454,7 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
   #loadingRows = new Set<string>(); // Row IDs currently loading
   #loadingCells = new Map<string, Set<string>>(); // Map<rowId, Set<field>> for cells loading
   #loadingOverlayEl?: HTMLElement; // Cached loading overlay element
+  #loadingOverlayRenderer?: GridConfig['loadingRenderer']; // Renderer the cached overlay was built with
   // Empty-state overlay state — element + last-applied context — kept inside
   // a single struct managed by `updateEmptyOverlay()` in `internal/empty.ts`.
   #emptyOverlay: EmptyOverlayState = {};
@@ -2368,7 +2369,8 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     // now that rows exist in the DOM.
     this.#virtManager.afterRenderRowHeights();
 
-    // Show loading overlay if loading was set before the grid root was created.
+    // Show loading overlay if loading was set before the grid root was created, and
+    // rebuild it if a gridConfig merged since it was shown changed `loadingRenderer`.
     if (this.#loading) {
       this.#updateLoadingOverlay();
     }
@@ -2486,26 +2488,39 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
 
   /**
    * Update the loading overlay visibility.
-   * Called when `loading` property changes.
+   * Called when `loading` property changes, and after every render while loading so an
+   * overlay built before a pending `gridConfig` merge picks up the merged `loadingRenderer` (#949).
    */
   #updateLoadingOverlay(): void {
     const gridRoot = this.querySelector('.tbw-grid-root');
     if (!gridRoot) return;
 
     if (this.#loading) {
-      // Create overlay if it doesn't exist
+      const renderer = this.#effectiveConfig?.loadingRenderer;
+      if (this.#loadingOverlayEl && this.#loadingOverlayRenderer !== renderer) {
+        this.#removeLoadingOverlay();
+      }
       if (!this.#loadingOverlayEl) {
-        this.#loadingOverlayEl = createLoadingOverlay(this.#effectiveConfig?.loadingRenderer);
+        this.#loadingOverlayEl = createLoadingOverlay(renderer);
+        this.#loadingOverlayRenderer = renderer;
       }
       showLoadingOverlay(gridRoot, this.#loadingOverlayEl);
-    } else if (this.#loadingOverlayEl) {
-      // Recreate on the next show (like the empty overlay): framework adapters
-      // drop the portals of detached containers, so a re-shown cached overlay
-      // would come back empty. Release adapter content while still connected.
-      this.__frameworkAdapter?.unmount?.(this.#loadingOverlayEl);
-      hideLoadingOverlay(this.#loadingOverlayEl);
-      this.#loadingOverlayEl = undefined;
+    } else {
+      this.#removeLoadingOverlay();
     }
+  }
+
+  /**
+   * Remove the cached loading overlay. It is recreated on the next show (like the empty
+   * overlay): framework adapters drop the portals of detached containers, so a re-shown
+   * cached overlay would come back empty. Release adapter content while still connected.
+   */
+  #removeLoadingOverlay(): void {
+    if (!this.#loadingOverlayEl) return;
+    this.__frameworkAdapter?.unmount?.(this.#loadingOverlayEl);
+    hideLoadingOverlay(this.#loadingOverlayEl);
+    this.#loadingOverlayEl = undefined;
+    this.#loadingOverlayRenderer = undefined;
   }
 
   /**

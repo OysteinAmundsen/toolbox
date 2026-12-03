@@ -184,6 +184,42 @@ describe('Loading State', () => {
       expect(grid.querySelector('.tbw-loading-overlay')).not.toBe(first);
       expect(renderer).toHaveBeenCalledTimes(2);
     });
+
+    it('uses a loadingRenderer whose gridConfig is set in the same tick as loading (#949)', async () => {
+      const unmount = vi.fn();
+      grid.__frameworkAdapter = { unmount };
+      grid.gridConfig = {
+        ...grid.gridConfig,
+        loadingRenderer: () => {
+          const el = document.createElement('div');
+          el.className = 'custom-loader';
+          return el;
+        },
+      };
+      grid.loading = true;
+      const stale = grid.querySelector('.tbw-loading-overlay');
+      await nextRender(grid);
+      await nextFrame();
+
+      expect(grid.querySelector('.custom-loader')).toBeTruthy();
+      expect(grid.querySelector('.tbw-spinner')).toBeNull();
+      expect(grid.querySelectorAll('.tbw-loading-overlay')).toHaveLength(1);
+      expect(unmount).toHaveBeenCalledWith(stale);
+    });
+
+    it('keeps the overlay across re-renders while the loadingRenderer is unchanged (#949)', async () => {
+      const renderer = vi.fn(() => document.createElement('div'));
+      grid.gridConfig = { ...grid.gridConfig, loadingRenderer: renderer };
+      await grid.ready();
+
+      grid.loading = true;
+      const overlay = grid.querySelector('.tbw-loading-overlay');
+      grid.rows = grid.rows.map((row) => ({ ...row }));
+      await nextRender(grid);
+
+      expect(grid.querySelector('.tbw-loading-overlay')).toBe(overlay);
+      expect(renderer).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('Row-level loading', () => {

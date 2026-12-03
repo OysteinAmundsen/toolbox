@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.6.8](https://github.com/OysteinAmundsen/toolbox/compare/grid-react-2.6.7...grid-react-2.6.8) (2026-12-03)
+
+
+### Bug Fixes
+
+* **grid-react:** preserve DataGrid config with JSX children ([#823](https://github.com/OysteinAmundsen/toolbox/issues/823)) ([#898](https://github.com/OysteinAmundsen/toolbox/issues/898)) ([5d3924f](https://github.com/OysteinAmundsen/toolbox/commit/5d3924fc816b40feaaa0ee35c2ed231d8f2f19c6))
+* **grid-react:** return no editor when GridColumn has none ([#822](https://github.com/OysteinAmundsen/toolbox/issues/822)) ([#904](https://github.com/OysteinAmundsen/toolbox/issues/904)) ([faaf44f](https://github.com/OysteinAmundsen/toolbox/commit/faaf44f9016f27e0f9b9784b694e13a45ef76ad8))
+
 ## [2.6.7](https://github.com/OysteinAmundsen/toolbox/compare/grid-react-2.6.6...grid-react-2.6.7) (2026-11-27)
 
 

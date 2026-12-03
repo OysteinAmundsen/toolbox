@@ -4,6 +4,7 @@
  * Pure functions for filtering operations.
  */
 
+import { parseDateOnly } from '../../core/internal/date-only';
 import { createFieldReader, isPlainField } from '../../core/internal/value-accessor';
 import type { FilterModel, FilterValueOption } from './types';
 
@@ -50,9 +51,65 @@ function toNumeric(value: unknown): number {
   if (value instanceof Date) return value.getTime();
   const n = Number(value);
   if (!isNaN(n)) return n;
+  if (typeof value === 'string') {
+    const dayStart = localDayStart(value);
+    if (dayStart !== undefined) return dayStart;
+  }
   // Try parsing as a date string (ISO 8601, etc.)
   const d = new Date(value as string);
   return d.getTime(); // NaN if unparseable
+}
+
+/**
+ * Resolve a `YYYY-MM-DD` string to the first millisecond of that calendar day in
+ * the user's time zone. Returns `undefined` for any other string (NaN for an
+ * impossible day such as `2024-02-30`).
+ *
+ * Date-only strings are civil days with no zone — core renders them as that day
+ * (see `formatDateValue`) — while `Date`s and timestamps render as their local
+ * day. Mapping date-only strings onto local days puts thresholds from the date
+ * panel and date-only cell values on the same scale as local instants (#762).
+ *
+ * A day the zone skipped entirely (e.g. 2011-12-30 in `Pacific/Apia`) resolves
+ * to the millisecond before the next day starts, so it stays strictly between
+ * its neighbours instead of colliding with the following day.
+ */
+function localDayStart(value: string, dayOffset = 0): number | undefined {
+  if (value.length !== 10) return undefined;
+  const utc = parseDateOnly(value);
+  if (utc === undefined) return undefined;
+  if (utc === null) return NaN;
+  if (dayOffset) utc.setUTCDate(utc.getUTCDate() + dayOffset);
+  const day = utc.getUTCDate();
+  const local = new Date(0);
+  local.setFullYear(utc.getUTCFullYear(), utc.getUTCMonth(), day);
+  local.setHours(0, 0, 0, 0);
+  return local.getDate() === day ? local.getTime() : local.getTime() - 1;
+}
+
+/**
+ * Upper-bound threshold: a `YYYY-MM-DD` value includes its whole local day, so
+ * the bound is the last millisecond before the next local midnight (DST-safe).
+ * Any other value resolves exactly like {@link toNumeric}.
+ */
+function toUpperBound(value: unknown): number {
+  if (typeof value === 'string') {
+    const nextDay = localDayStart(value, 1);
+    if (nextDay !== undefined) return nextDay - 1;
+  }
+  return toNumeric(value);
+}
+
+/**
+ * Convert a `Date` or date string to epoch milliseconds using the same
+ * day semantics as the filter engine (`YYYY-MM-DD` → local midnight).
+ * Returns NaN for anything else or an unparseable string.
+ * @internal
+ */
+export function toFilterDateTime(value: unknown): number {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value !== 'string') return NaN;
+  return localDayStart(value) ?? new Date(value).getTime();
 }
 
 /**
@@ -189,8 +246,11 @@ function compileNumericPredicate(
   // have to walk the path anyway. `plainField` non-null implies `isNumType`.
   const plainField = isNumType && isPlainField(field) ? field : null;
 
+  // `>` and `<=` take the END of a date-only day ("after Jan 15" / "up to and
+  // including Jan 15"); `>=` / `<` take its start. Numbers, Dates and
+  // timestamps are unaffected (exact-instant bounds, e.g. quick-filter #930).
   if (op === 'greaterThan') {
-    const threshold = toNumeric(filter.value);
+    const threshold = toUpperBound(filter.value);
     if (plainField)
       return (row) => {
         const v = row[plainField];
@@ -247,7 +307,7 @@ function compileNumericPredicate(
         };
   }
   if (op === 'lessThanOrEqual') {
-    const threshold = toNumeric(filter.value);
+    const threshold = toUpperBound(filter.value);
     if (plainField)
       return (row) => {
         const v = row[plainField];
@@ -267,7 +327,7 @@ function compileNumericPredicate(
   }
   if (op === 'between') {
     const lo = toNumeric(filter.value);
-    const hi = toNumeric(filter.valueTo);
+    const hi = toUpperBound(filter.valueTo);
     if (plainField)
       return (row) => {
         const v = row[plainField];

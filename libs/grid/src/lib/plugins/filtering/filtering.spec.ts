@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BLANK_FILTER_VALUE,
   compileFilters,
@@ -8,6 +8,7 @@ import {
   getUniqueValuesBatch,
   matchesFilter,
   normalizeValuesHandlerResult,
+  toFilterDateTime,
 } from './filter-model';
 import { FilteringPlugin } from './filtering-plugin';
 import type { FilterModel } from './types';
@@ -394,6 +395,91 @@ describe('filter-model', () => {
         expect(matchesFilter({ qty: 0 } as Record<string, unknown>, filter)).toBe(true);
       });
     });
+  });
+
+  // #762: date-panel bounds are `YYYY-MM-DD` strings and must select whole local days.
+  describe.each(['Europe/Oslo', 'America/New_York'])('matchesFilter - Date day bounds (%s)', (tz) => {
+    let previousTz: string | undefined;
+    beforeEach(() => {
+      previousTz = process.env.TZ;
+      process.env.TZ = tz;
+    });
+    afterEach(() => {
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+    });
+
+    const days = (rows: { id: number }[], filter: Omit<FilterModel, 'field' | 'type'>) =>
+      filterRows(rows, [{ field: 'when', type: 'date', ...filter } as FilterModel]).map((r) => r.id);
+
+    const localRows = () => [
+      { id: 10, when: new Date(2024, 0, 10) },
+      { id: 15, when: new Date(2024, 0, 15) },
+      { id: 20, when: new Date(2024, 0, 20) },
+    ];
+
+    it('selects local-midnight Dates by calendar day', () => {
+      expect(days(localRows(), { operator: 'greaterThanOrEqual', value: '2024-01-15' })).toEqual([15, 20]);
+      expect(days(localRows(), { operator: 'lessThanOrEqual', value: '2024-01-15' })).toEqual([10, 15]);
+      expect(days(localRows(), { operator: 'between', value: '2024-01-15', valueTo: '2024-01-15' })).toEqual([15]);
+      expect(days(localRows(), { operator: 'greaterThan', value: '2024-01-15' })).toEqual([20]);
+      expect(days(localRows(), { operator: 'lessThan', value: '2024-01-15' })).toEqual([10]);
+    });
+
+    it('includes every time of day on the upper-bound day', () => {
+      const rows = [
+        { id: 1, when: new Date(2024, 0, 15, 0, 0) },
+        { id: 2, when: new Date(2024, 0, 15, 9, 30) },
+        { id: 3, when: new Date(2024, 0, 15, 23, 59, 59, 999).toISOString() },
+        { id: 4, when: new Date(2024, 0, 16, 0, 0) },
+      ];
+      expect(days(rows, { operator: 'lessThanOrEqual', value: '2024-01-15' })).toEqual([1, 2, 3]);
+      expect(days(rows, { operator: 'between', value: '2024-01-15', valueTo: '2024-01-15' })).toEqual([1, 2, 3]);
+    });
+
+    it('treats date-only cell strings as the same calendar day', () => {
+      const rows = [
+        { id: 14, when: '2024-01-14' },
+        { id: 15, when: '2024-01-15' },
+        { id: 16, when: '2024-01-16' },
+      ];
+      expect(days(rows, { operator: 'between', value: '2024-01-15', valueTo: '2024-01-15' })).toEqual([15]);
+      expect(days(rows, { operator: 'greaterThanOrEqual', value: '2024-01-15' })).toEqual([15, 16]);
+    });
+
+    it('keeps exact-instant bounds for epoch-ms thresholds', () => {
+      const at = new Date(2024, 0, 15, 9, 30).getTime();
+      const rows = [
+        { id: 1, when: new Date(at) },
+        { id: 2, when: new Date(at + 1) },
+      ];
+      expect(days(rows, { operator: 'between', value: at, valueTo: at })).toEqual([1]);
+    });
+  });
+
+  it('keeps a skipped local day distinct from its neighbours (Pacific/Apia 2011-12-30)', () => {
+    const previousTz = process.env.TZ;
+    process.env.TZ = 'Pacific/Apia';
+    try {
+      const rows = [
+        { id: 29, when: '2011-12-29' },
+        { id: 30, when: '2011-12-30' },
+        { id: 31, when: '2011-12-31' },
+      ];
+      const ids = (filter: Omit<FilterModel, 'field' | 'type'>) =>
+        filterRows(rows, [{ field: 'when', type: 'date', ...filter } as FilterModel]).map((r) => r.id);
+      for (const day of ['2011-12-29', '2011-12-30', '2011-12-31']) {
+        expect(ids({ operator: 'between', value: day, valueTo: day })).toEqual([Number(day.slice(8))]);
+        // Quick filter "Show only" stores the cell's exact instant.
+        const at = toFilterDateTime(day);
+        expect(ids({ operator: 'between', value: at, valueTo: at })).toEqual([Number(day.slice(8))]);
+      }
+      expect(ids({ operator: 'lessThan', value: '2011-12-31' })).toEqual([29, 30]);
+      expect(ids({ operator: 'greaterThan', value: '2011-12-29' })).toEqual([30, 31]);
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+    }
   });
 
   describe('matchesFilter - Set operators', () => {
@@ -1707,9 +1793,17 @@ describe('FilteringPlugin class', () => {
         cellMenu(plugin, { hired: iso }, column)![0].subMenu![0].action();
         expect(plugin.getFilter('hired')).toMatchObject({ value: Date.parse(iso), valueTo: Date.parse(iso) });
         // The generated range keeps the clicked row — numeric strings stay numeric, like `toNumeric`.
-        for (const hired of [iso, '0']) {
-          cellMenu(plugin, { hired }, column)![0].subMenu![0].action();
-          expect(filterRows([{ hired }], [plugin.getFilter('hired')!])).toEqual([{ hired }]);
+        // A date-only cell must resolve to the same (local-midnight) instant as the predicate (#762).
+        const previousTz = process.env.TZ;
+        process.env.TZ = 'America/New_York';
+        try {
+          for (const hired of [iso, '0', '2026-01-15']) {
+            cellMenu(plugin, { hired }, column)![0].subMenu![0].action();
+            expect(filterRows([{ hired }], [plugin.getFilter('hired')!])).toEqual([{ hired }]);
+          }
+        } finally {
+          if (previousTz === undefined) delete process.env.TZ;
+          else process.env.TZ = previousTz;
         }
         grid._cleanup();
       });

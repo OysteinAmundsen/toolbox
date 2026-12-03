@@ -424,6 +424,8 @@ The Filtering plugin automatically displays appropriate filter UIs based on colu
 
 The number and date panels can only show range (`between`, `>=`, `<=`) and `blank` filters, at day granularity for dates. Other filters, such as `notBlank` from `toggleBlankFilter()` or `notEquals` from the context-menu quick filter, open with the default bounds. Clicking **Apply** without changing anything keeps the active filter. Editing the panel replaces it.
 
+Date bounds are whole days in the user's time zone, the same day the grid displays. **From** includes its whole day, and so does **To**: `From = To = Jan 15` keeps every row on Jan 15, whatever its time of day. The same applies to filters you set yourself with a `YYYY-MM-DD` string value (`>`, `>=`, `<`, `<=`, `between`). Date-only cell strings such as `'2024-01-15'` count as that calendar day. A `Date` or epoch-millisecond value is compared as an exact instant.
+
 Configure bounds and step via `filterParams` on the column:
 
 ```ts

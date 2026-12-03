@@ -11,6 +11,7 @@
 
 import { readCellField } from '../../core/internal/value-accessor';
 import type { ColumnConfig, ColumnEditorContext } from '../../core/types';
+import { formatLocalDate } from '../shared/local-date';
 import type { DateEditorParams, NumberEditorParams, SelectEditorParams, TextEditorParams } from './types';
 
 // ============================================================================
@@ -46,14 +47,6 @@ function resolveOptions(column: AnyColumn): ColumnOption[] {
   const raw = column.options;
   if (!raw) return [];
   return typeof raw === 'function' ? raw() : raw;
-}
-
-/** Format a Date as YYYY-MM-DD string */
-function toISODate(date: Date): string {
-  const y = String(date.getFullYear()).padStart(4, '0');
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
 }
 
 // ============================================================================
@@ -130,7 +123,7 @@ function createDateEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HTML
           const fallback = params?.default;
           if (typeof ctx.value === 'string' || typeof fallback === 'string') {
             // String mode: use default string or today as YYYY-MM-DD
-            ctx.commit(typeof fallback === 'string' ? fallback : toISODate(fallback ?? new Date()));
+            ctx.commit(typeof fallback === 'string' ? fallback : formatLocalDate(fallback ?? new Date()));
           } else {
             // Date object mode
             ctx.commit(fallback instanceof Date ? fallback : new Date());
@@ -352,7 +345,7 @@ function readDateValue(input: HTMLInputElement, column?: AnyColumn, originalValu
     return (originalValue as Date) ?? new Date();
   }
   if (originalValue instanceof Date) {
-    if (input.value === toISODate(originalValue)) return originalValue;
+    if (input.value === formatLocalDate(originalValue)) return originalValue;
     const [year, month, day] = input.value.split('-').map(Number);
     const result = new Date(originalValue.getTime());
     result.setFullYear(year, month - 1, day);
@@ -477,7 +470,7 @@ export function setInputValue(
   } else if (input instanceof HTMLInputElement && input.type === 'checkbox') {
     input.checked = !!value;
   } else if (input instanceof HTMLInputElement && input.type === 'date' && value instanceof Date) {
-    input.value = toISODate(value);
+    input.value = formatLocalDate(value);
   } else if (input instanceof HTMLInputElement && input.type === 'date' && typeof value === 'string') {
     input.value = value.split('T')[0];
   } else {

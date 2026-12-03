@@ -163,10 +163,6 @@ export function EmployeeManagement() {
             // Features are configured declaratively inside `gridConfig.features`
             // (see `grid-config.ts`). Keeps the template tidy and lets the same
             // config drive the docs demo.
-            // ═══════════════════════════════════════════════════════════════
-            // EVENT PROPS - Automatic cleanup, no useEffect needed
-            // ═══════════════════════════════════════════════════════════════
-            onRowsChange={setEmployees}
           >
             {/* Toolbar buttons */}
             <GridToolButtons>

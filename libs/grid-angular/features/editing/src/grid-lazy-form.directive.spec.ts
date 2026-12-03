@@ -110,7 +110,6 @@ function buildDirective(
 interface CapturedHandlers {
   cellCommit?: (detail: unknown) => void;
   rowCommit?: (detail: unknown, event: CustomEvent) => void;
-  rowsChange?: () => void;
 }
 
 function captureGridOnHandlers(grid: MockGrid): CapturedHandlers {
@@ -118,7 +117,6 @@ function captureGridOnHandlers(grid: MockGrid): CapturedHandlers {
   grid.on.mockImplementation((eventName: string, handler: (...args: unknown[]) => void) => {
     if (eventName === 'cell-commit') captured.cellCommit = handler as never;
     if (eventName === 'row-commit') captured.rowCommit = handler as never;
-    if (eventName === 'rows-change') captured.rowsChange = handler as never;
     return () => undefined;
   });
   return captured;
@@ -133,7 +131,7 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('GridLazyForm: lifecycle', () => {
-  it('ngOnInit registers cell-commit / row-commit / rows-change listeners', () => {
+  it('ngOnInit registers cell-commit / row-commit listeners', () => {
     const built = buildDirective([{ id: '1', name: 'Alice', salary: 100 }]);
     const captured = captureGridOnHandlers(built.grid);
 
@@ -141,10 +139,8 @@ describe('GridLazyForm: lifecycle', () => {
 
     expect(built.grid.on).toHaveBeenCalledWith('cell-commit', expect.any(Function));
     expect(built.grid.on).toHaveBeenCalledWith('row-commit', expect.any(Function));
-    expect(built.grid.on).toHaveBeenCalledWith('rows-change', expect.any(Function));
     expect(captured.cellCommit).toBeDefined();
     expect(captured.rowCommit).toBeDefined();
-    expect(captured.rowsChange).toBeDefined();
   });
 
   it('ngOnInit stores a FormArrayContext on the grid element', () => {
@@ -173,8 +169,8 @@ describe('GridLazyForm: lifecycle', () => {
     built.directive.ngOnDestroy();
 
     expect(getLazyFormContext(built.grid)).toBeUndefined();
-    // 3 listeners (cell-commit, row-commit, rows-change) → 3 unsubscribes
-    expect(unsub).toHaveBeenCalledTimes(3);
+    // 2 listeners (cell-commit, row-commit) → 2 unsubscribes
+    expect(unsub).toHaveBeenCalledTimes(2);
   });
 
   it('ngOnDestroy is safe when the grid is missing', () => {
@@ -611,12 +607,11 @@ describe('GridLazyForm: row-commit handler', () => {
   });
 });
 
-describe('GridLazyForm: rows-change handler', () => {
-  it('updates row index map for cached rows after rows-change fires', () => {
+describe('GridLazyForm: row reorder', () => {
+  it('keeps cached FormGroups reachable by row identity after rows reorder', () => {
     const r1 = { id: '1', name: 'Alice', salary: 100 };
     const r2 = { id: '2', name: 'Bob', salary: 200 };
     const built = buildDirective([r1, r2]);
-    const captured = captureGridOnHandlers(built.grid);
     built.directive.ngOnInit();
 
     // Materialise FormGroup for r2 (index 1)
@@ -625,20 +620,10 @@ describe('GridLazyForm: rows-change handler', () => {
 
     // Reorder the rows
     built.grid.rows = [r2, r1];
-    captured.rowsChange?.();
 
     // Now r2 lives at index 0 and its cached FormGroup should still be reachable
     expect(built.directive.getFormGroup(0)).toBeDefined();
     expect(built.directive.getFormGroup(0)?.get('name')?.value).toBe('Bob');
-  });
-
-  it('handles missing rows gracefully', () => {
-    const built = buildDirective();
-    const captured = captureGridOnHandlers(built.grid);
-    built.directive.ngOnInit();
-    (built.grid as unknown as { rows: undefined }).rows = undefined;
-
-    expect(() => captured.rowsChange?.()).not.toThrow();
   });
 });
 

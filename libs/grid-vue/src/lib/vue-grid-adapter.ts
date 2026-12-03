@@ -1370,18 +1370,19 @@ export class GridAdapter implements FrameworkAdapter {
       return undefined;
     }
 
-    const typeDefault: BaseTypeDefault<TRow> = {
-      editorParams: vueDefault.editorParams,
-    };
+    // Carry every other BaseTypeDefault property (format, width, cellClass, …)
+    // through unchanged; only the framework-specific renderers need bridging.
+    const { renderer, editor, filterPanelRenderer, ...rest } = vueDefault;
+    const typeDefault: BaseTypeDefault<TRow> = { ...rest };
 
     // Create renderer function that renders Vue component
-    if (vueDefault.renderer) {
-      typeDefault.renderer = this.createTypeRenderer<TRow>(vueDefault.renderer);
+    if (renderer) {
+      typeDefault.renderer = this.createTypeRenderer<TRow>(renderer);
     }
 
     // Create editor function that renders Vue component
-    if (vueDefault.editor) {
-      typeDefault.editor = this.createTypeEditor<TRow>(vueDefault.editor) as BaseTypeDefault<TRow>['editor'];
+    if (editor) {
+      typeDefault.editor = this.createTypeEditor<TRow>(editor) as BaseTypeDefault<TRow>['editor'];
     }
 
     // Create filterPanelRenderer function that renders Vue component.
@@ -1389,12 +1390,8 @@ export class GridAdapter implements FrameworkAdapter {
     // via {@link registerFilterPanelTypeDefaultBridge}. Without that import,
     // type-default filter panels are dropped silently (filtering itself also
     // requires the feature import, so this is not a new precondition).
-    if (vueDefault.filterPanelRenderer && filterPanelTypeDefaultBridge) {
-      typeDefault.filterPanelRenderer = filterPanelTypeDefaultBridge(
-        vueDefault.filterPanelRenderer,
-        _gridEl,
-        this.bridgeContext,
-      );
+    if (filterPanelRenderer && filterPanelTypeDefaultBridge) {
+      typeDefault.filterPanelRenderer = filterPanelTypeDefaultBridge(filterPanelRenderer, _gridEl, this.bridgeContext);
     }
 
     return typeDefault;

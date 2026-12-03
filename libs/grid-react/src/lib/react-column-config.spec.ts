@@ -44,6 +44,14 @@ describe('react-column-config', () => {
       expect(result.style.display).toBe('contents');
     });
 
+    it('passes vanilla HTMLElement results through instead of mounting them (#828)', () => {
+      const node = document.createElement('span');
+      const wrapped = wrapReactRenderer(() => node as any);
+      const result = wrapped({ value: 'x', row: {}, column: {} as any, field: 'f' } as any);
+
+      expect(result).toBe(node);
+    });
+
     it('should reuse cached root when cellEl is the same', () => {
       const wrapped = wrapReactRenderer((ctx) => `Val: ${ctx.value}`);
       const cellEl = document.createElement('div');

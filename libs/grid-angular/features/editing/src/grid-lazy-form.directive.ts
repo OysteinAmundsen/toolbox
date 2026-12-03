@@ -144,14 +144,11 @@ export class GridLazyForm<TRow = unknown> implements OnInit, OnDestroy {
 
   // Cache of FormGroups by row reference
   private formGroupCache = new Map<TRow, FormGroup>();
-  // Map from row reference to rowIndex (needed for getControl)
-  private rowIndexMap = new Map<TRow, number>();
   // Track which row is currently being edited
   private editingRowIndex: number | null = null;
 
   private cellCommitUnsub: (() => void) | null = null;
   private rowCommitUnsub: (() => void) | null = null;
-  private rowsChangeUnsub: (() => void) | null = null;
 
   /**
    * Factory function to create a FormGroup for a row.
@@ -215,14 +212,6 @@ export class GridLazyForm<TRow = unknown> implements OnInit, OnDestroy {
     this.rowCommitUnsub = grid.on('row-commit', (detail: { rowIndex: number; rowId?: string }, event: CustomEvent) => {
       this.#handleRowCommit(event, detail);
     });
-
-    // Listen for rows-change to update row index mappings
-    this.rowsChangeUnsub = grid.on('rows-change', () => {
-      this.#updateRowIndexMap();
-    });
-
-    // Initial row index mapping
-    this.#updateRowIndexMap();
   }
 
   ngOnDestroy(): void {
@@ -231,11 +220,9 @@ export class GridLazyForm<TRow = unknown> implements OnInit, OnDestroy {
 
     this.cellCommitUnsub?.();
     this.rowCommitUnsub?.();
-    this.rowsChangeUnsub?.();
 
     this.#clearFormContext(grid);
     this.formGroupCache.clear();
-    this.rowIndexMap.clear();
   }
 
   // #region FormArrayContext Implementation
@@ -250,7 +237,6 @@ export class GridLazyForm<TRow = unknown> implements OnInit, OnDestroy {
       const factory = this.lazyForm();
       formGroup = factory(row, rowIndex);
       this.formGroupCache.set(row, formGroup);
-      this.rowIndexMap.set(row, rowIndex);
     }
     return formGroup;
   }
@@ -374,23 +360,6 @@ export class GridLazyForm<TRow = unknown> implements OnInit, OnDestroy {
   // #region Event Handlers
 
   /**
-   * Updates the row index map when rows change.
-   * This ensures we can find FormGroups by row reference after sorting/filtering.
-   */
-  #updateRowIndexMap(): void {
-    const grid = this.elementRef.nativeElement;
-    const rows = grid?.rows;
-    if (!rows) return;
-
-    this.rowIndexMap.clear();
-    rows.forEach((row: TRow, index: number) => {
-      if (this.formGroupCache.has(row)) {
-        this.rowIndexMap.set(row, index);
-      }
-    });
-  }
-
-  /**
    * Handles cell-commit events by updating the FormControl in the FormGroup.
    */
   #handleCellCommit(detail: { rowIndex: number; field: string; value: unknown; rowId: string }): void {
@@ -465,7 +434,6 @@ export class GridLazyForm<TRow = unknown> implements OnInit, OnDestroy {
     // Clean up FormGroup if not keeping them
     if (!this.keepFormGroups()) {
       this.formGroupCache.delete(row);
-      this.rowIndexMap.delete(row);
 
       // Clear any validation state in the grid
       if (rowId) {
@@ -559,7 +527,6 @@ export class GridLazyForm<TRow = unknown> implements OnInit, OnDestroy {
    */
   clearAllFormGroups(): void {
     this.formGroupCache.clear();
-    this.rowIndexMap.clear();
   }
 
   /**

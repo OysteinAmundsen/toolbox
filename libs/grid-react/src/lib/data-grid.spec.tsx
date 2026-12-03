@@ -26,6 +26,7 @@ import '../features/selection';
 import { DataGrid } from './data-grid';
 import { GridColumn } from './grid-column';
 import { GridDetailPanel } from './grid-detail-panel';
+import { GridTypeProvider } from './grid-type-registry';
 import { getPortalManager, setPortalManager } from './portal-bridge';
 import type { GridConfig as ReactGridConfig } from './react-column-config';
 
@@ -793,6 +794,89 @@ describe('DataGrid ref callback', () => {
       });
     },
   );
+});
+
+/**
+ * #828 — documented inputs that used to be silently ignored.
+ */
+describe('DataGrid documented inputs (#828)', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  async function mount(node: ReactNode) {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => root.render(node));
+    return { container, root };
+  }
+
+  it('renders JSX renderers passed through the columns prop', async () => {
+    const rows: Row[] = [{ id: 1, name: 'one' }];
+    const { container, root } = await mount(
+      <DataGrid<Row> rows={rows} columns={[{ field: 'name', renderer: () => <b className="jsx-cell">X</b> }]} />,
+    );
+
+    await act(async () => vi.waitFor(() => expect(container.querySelector('.jsx-cell')?.textContent).toBe('X')));
+    await act(async () => root.unmount());
+  });
+
+  it('mounts columns-prop JSX renderers under the React providers when two grids are mounted', async () => {
+    const Ctx = createContext('missing');
+    const Reader = ({ cls }: { cls: string }) => <i className={cls}>{useContext(Ctx)}</i>;
+    const rows: Row[] = [{ id: 1, name: 'one' }];
+    const columns = [
+      {
+        field: 'name',
+        renderer: () => <Reader cls="ctx-cell" />,
+        headerRenderer: () => <Reader cls="ctx-header" />,
+      },
+    ];
+    const { container, root } = await mount(
+      <Ctx.Provider value="provided">
+        <DataGrid<Row> rows={rows} columns={columns} />
+        <DataGrid<Row> rows={rows} columns={columns} />
+      </Ctx.Provider>,
+    );
+
+    const texts = (selector: string) => [...container.querySelectorAll(selector)].map((el) => el.textContent);
+    await act(async () =>
+      vi.waitFor(() => {
+        expect(texts('.ctx-cell')).toEqual(['provided', 'provided']);
+        expect(texts('.ctx-header')).toEqual(['provided', 'provided']);
+      }),
+    );
+    await act(async () => root.unmount());
+  });
+
+  it('applies the non-renderer fields of a GridTypeProvider default (format)', async () => {
+    const rows = [{ id: 1, price: 5 }];
+    const { container, root } = await mount(
+      <GridTypeProvider defaults={{ money: { format: (v: unknown) => `USD ${v}` } }}>
+        <DataGrid rows={rows} columns={[{ field: 'price', type: 'money' }]} />
+      </GridTypeProvider>,
+    );
+
+    await act(async () => vi.waitFor(() => expect(container.textContent).toContain('USD 5')));
+    await act(async () => root.unmount());
+  });
+
+  it('warns once that onRowsChange is deprecated', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const rows: Row[] = [{ id: 1, name: 'one' }];
+    const { root } = await mount(
+      <>
+        <DataGrid<Row> rows={rows} onRowsChange={() => undefined} />
+        <DataGrid<Row> rows={rows} onRowsChange={() => undefined} />
+      </>,
+    );
+
+    const calls = warn.mock.calls.filter(([msg]) => String(msg).includes('onRowsChange'));
+    expect(calls).toHaveLength(1);
+    await act(async () => root.unmount());
+  });
 });
 
 /**

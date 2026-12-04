@@ -1304,7 +1304,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
 
     // Use custom renderer or default
     // Custom renderer can return undefined to fall back to default panel for specific columns
-    // Resolution order: plugin config → typeDefaults → built-in
+    // Resolution order: plugin config → typeDefaults (gridConfig, then framework adapter) → built-in
     let usedCustomRenderer = false;
 
     // 1. Check plugin-level filterPanelRenderer
@@ -1314,11 +1314,15 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       usedCustomRenderer = panel.children.length > 0;
     }
 
-    // 2. Check typeDefaults for this column's type
+    // 2. Check typeDefaults for this column's type: gridConfig first, then the
+    //    framework adapter's app-level defaults (GridTypeProvider / provideGridTypeDefaults).
+    //    The panel lives in document.body, so the adapter needs the owning grid explicitly.
     if (!usedCustomRenderer && column.type) {
-      const typeDefault = this.grid.effectiveConfig.typeDefaults?.[column.type];
-      if (typeDefault?.filterPanelRenderer) {
-        typeDefault.filterPanelRenderer(panel, params);
+      const filterPanelRenderer =
+        this.grid.effectiveConfig.typeDefaults?.[column.type]?.filterPanelRenderer ??
+        this.grid.__frameworkAdapter?.getTypeDefault?.(column.type, this.gridElement)?.filterPanelRenderer;
+      if (filterPanelRenderer) {
+        filterPanelRenderer(panel, params);
         usedCustomRenderer = panel.children.length > 0;
       }
     }

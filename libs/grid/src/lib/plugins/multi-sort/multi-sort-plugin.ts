@@ -6,6 +6,7 @@
  */
 
 import { announce, getA11yMessage } from '../../core/internal/aria';
+import { isOwnTarget } from '../../core/internal/utils';
 import { BaseGridPlugin, HeaderClickEvent, type PluginManifest, type PluginQuery } from '../../core/plugin/base-plugin';
 import type { ColumnState, GridHost } from '../../core/types';
 import type { RowMoveQuery } from '../shared/row-move';
@@ -273,7 +274,8 @@ export class MultiSortPlugin extends BaseGridPlugin<MultiSortConfig> {
     const headerCells = gridEl.querySelectorAll('.header-row .cell[data-field]');
     headerCells.forEach((cell) => {
       const field = cell.getAttribute('data-field');
-      if (!field) return;
+      // Own header cells only: a nested grid's header matches the same selector (grid-pitfalls #13).
+      if (!field || !isOwnTarget(gridEl, cell)) return;
 
       const sortIndex = getSortIndex(this.sortModel, field);
       const sortDir = getSortDirection(this.sortModel, field);

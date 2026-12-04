@@ -300,25 +300,37 @@ For selection, export, filtering, undo-redo, or print operations, use the featur
 ```tsx
 import '@toolbox-web/grid-react/features/selection';
 import '@toolbox-web/grid-react/features/export';
+import { useRef } from 'react';
+import { DataGrid, type DataGridRef } from '@toolbox-web/grid-react';
 import { useGridSelection } from '@toolbox-web/grid-react/features/selection';
 import { useGridExport } from '@toolbox-web/grid-react/features/export';
 
-function Toolbar() {
-  const { selectAll, clearSelection, getSelectedRows } = useGridSelection<Employee>();
-  const { exportToCsv, isExporting } = useGridExport();
+function EmployeePage() {
+  const gridRef = useRef<DataGridRef<Employee>>(null);
+  const { selectAll, clearSelection, getSelectedRows } = useGridSelection(gridRef);
+  const { exportToCsv, isExporting } = useGridExport(gridRef);
 
   return (
-    <div className="toolbar">
-      <button onClick={() => exportToCsv('employees.csv')} disabled={isExporting()}>
-        Export CSV
-      </button>
-      <button onClick={selectAll}>Select All</button>
-      <button onClick={() => console.log(getSelectedRows())}>Log Selection</button>
-      <button onClick={clearSelection}>Clear</button>
-    </div>
+    <>
+      <div className="toolbar">
+        <button onClick={() => exportToCsv('employees.csv')} disabled={isExporting()}>
+          Export CSV
+        </button>
+        <button onClick={selectAll}>Select All</button>
+        <button onClick={() => console.log(getSelectedRows())}>Log Selection</button>
+        <button onClick={clearSelection}>Clear</button>
+      </div>
+      <DataGrid ref={gridRef} rows={employees} columns={columns} selection="row" export />
+    </>
   );
 }
 ```
+
+Feature hooks also accept CSS selectors and grid elements. Use a `DataGridRef` or ref when
+targeting a grid rendered by the same component; omit the argument when the hook is inside a
+`<DataGrid>` subtree. Selector and ref targets are re-resolved when a grid mounts or disconnects, a
+selector match changes, or a ref points to a different grid on render. Hook methods resolve the current target
+when called, so retained methods do not keep using an earlier grid.
 
 ### Multiple Grids
 
@@ -326,16 +338,19 @@ When a component contains multiple grids, pass a CSS selector to target a specif
 
 ```tsx
 import { useGrid } from '@toolbox-web/grid-react';
+import { useRef } from 'react';
+import { DataGrid, type DataGridRef } from '@toolbox-web/grid-react';
 import { useGridSelection } from '@toolbox-web/grid-react/features/selection';
 
 function MultiGridPage() {
-  // Target grids by selector instead of ref/context
+  const primaryGridRef = useRef<DataGridRef<Employee>>(null);
+  // useGrid currently accepts a selector; feature hooks also accept a DataGrid ref.
   const primaryGrid = useGrid('#primary-grid');
-  const selection = useGridSelection('#primary-grid');
+  const selection = useGridSelection(primaryGridRef);
 
   return (
     <div>
-      <DataGrid id="primary-grid" rows={employees} selection="row" />
+      <DataGrid ref={primaryGridRef} id="primary-grid" rows={employees} selection="row" />
       <DataGrid id="secondary-grid" rows={departments} />
     </div>
   );
@@ -396,17 +411,19 @@ Feature imports export **scoped hooks** for type-safe programmatic access to plu
 ```tsx
 import '@toolbox-web/grid-react/features/export';
 import { useGridExport } from '@toolbox-web/grid-react/features/export';
-import { DataGrid } from '@toolbox-web/grid-react';
+import { useRef } from 'react';
+import { DataGrid, type DataGridRef } from '@toolbox-web/grid-react';
 
 function EmployeeGrid() {
-  const { exportToCsv, exportToExcel, isExporting } = useGridExport();
+  const gridRef = useRef<DataGridRef<Employee>>(null);
+  const { exportToCsv, isExporting } = useGridExport(gridRef);
 
   return (
     <div>
       <button onClick={() => exportToCsv('employees.csv')} disabled={isExporting()}>
         Export CSV
       </button>
-      <DataGrid rows={employees} columns={columns} export />
+      <DataGrid ref={gridRef} rows={employees} columns={columns} export />
     </div>
   );
 }
@@ -470,10 +487,11 @@ function AutocompleteEditor({ value, commit, cancel }: GridEditorContext<MyRow>)
 
 `useGridOverlay(panelRef, options?)` resolves the owning `<tbw-grid>` in this order:
 
-1. `options.gridElement` if explicitly passed,
+1. `options.gridElement` if explicitly passed (a grid element, `DataGridRef`, or ref to either),
 2. `panelRef.current.closest('tbw-grid')` for inline (non-portaled) panels,
-3. The `GridElementContext` populated by `<DataGrid>` / `<GridProvider>`.
+3. The `GridElementContext` populated by `<DataGrid>`, including across React portals.
 
+For a panel rendered outside the `<DataGrid>` React subtree, pass the `DataGridRef` explicitly.
 The grid host is also exposed on `ColumnEditorContext.grid` for editors that need to call grid APIs directly without using the hook.
 
 ## Manual Plugin Instantiation

@@ -69,7 +69,7 @@ export function EmployeeManagement() {
   const { ref } = useGrid<Employee>();
 
   // Feature-scoped hook for export control
-  const { exportToCsv, exportToExcel } = useGridExport<Employee>();
+  const { exportToCsv, exportToExcel } = useGridExport(ref);
 
   // ═══════════════════════════════════════════════════════════════════════════
   // HANDLERS

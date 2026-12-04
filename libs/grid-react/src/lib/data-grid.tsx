@@ -900,7 +900,7 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
   }, []);
 
   return (
-    <>
+    <GridElementContext.Provider value={gridRef}>
       <PortalManager ref={portalManagerRef} />
       {/*
         Render via `createElement(GridElement.activeTag, ...)` instead of the
@@ -942,8 +942,8 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
           class: className,
           style,
         },
-        <GridElementContext.Provider value={gridRef}>{children}</GridElementContext.Provider>,
+        children,
       )}
-    </>
+    </GridElementContext.Provider>
   );
 }) as <TRow = unknown>(props: DataGridProps<TRow> & { ref?: React.Ref<DataGridRef<TRow>> }) => React.ReactElement;

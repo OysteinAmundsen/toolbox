@@ -27,7 +27,6 @@
  * @packageDocumentation
  */
 
-import type { DataGridElement } from '@toolbox-web/grid';
 import {
   type CellRange,
   type SelectionChangeDetail,
@@ -35,7 +34,7 @@ import {
   type SelectionResult,
 } from '@toolbox-web/grid/plugins/selection';
 import { useCallback, useContext, useEffect, useState } from 'react';
-import { GridElementContext } from '../lib/grid-element-context';
+import { GridElementContext, useGridTarget, type GridTarget } from '../lib/grid-element-context';
 
 // Delegate to core feature registration
 import '@toolbox-web/grid/features/selection';
@@ -130,8 +129,8 @@ export interface SelectionMethods<TRow = unknown> {
 /**
  * Hook for programmatic selection control.
  *
- * Must be used within a DataGrid component tree with the selection feature enabled.
- * Uses React context, so it works reliably regardless of when the grid mounts.
+ * The selection feature must be enabled on the target grid. When used outside
+ * the DataGrid subtree, pass the grid's ref or selector as `target`.
  *
  * @example
  * ```tsx
@@ -150,16 +149,12 @@ export interface SelectionMethods<TRow = unknown> {
  *   return <button onClick={handleExport}>Export Selected</button>;
  * }
  * ```
- * @param selector - Optional CSS selector to target a specific grid element via
- *   DOM query instead of using React context. Use when the component contains
- *   multiple grids, e.g. `'tbw-grid.primary'` or `'#my-grid'`.
+ * @param target - Optional CSS selector, grid element, ref, or `DataGridRef`.
+ *   When omitted, the hook uses the nearest `<DataGrid>` context.
  */
-export function useGridSelection<TRow = unknown>(selector?: string): SelectionMethods<TRow> {
+export function useGridSelection<TRow = unknown>(target?: GridTarget<TRow>): SelectionMethods<TRow> {
   const gridRef = useContext(GridElementContext);
-
-  const getGrid = useCallback((): DataGridElement<TRow> | null => {
-    return (selector ? document.querySelector(selector) : gridRef?.current) as DataGridElement<TRow> | null;
-  }, [gridRef, selector]);
+  const { getGrid } = useGridTarget(target, gridRef);
 
   const getPlugin = useCallback((): SelectionPlugin | undefined => {
     return getGrid()?.getPluginByName('selection');
@@ -173,6 +168,10 @@ export function useGridSelection<TRow = unknown>(selector?: string): SelectionMe
 
   useEffect(() => {
     let disposed = false;
+    setIsReady(false);
+    setSelection(null);
+    setSelectedRowIndices([]);
+    setSelectedRows([]);
     const grid = getGrid();
     if (!grid) return;
 

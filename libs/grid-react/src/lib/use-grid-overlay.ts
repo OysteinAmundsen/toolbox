@@ -1,7 +1,7 @@
 import type { DataGridElement } from '@toolbox-web/grid';
 import { useContext, useEffect, type RefObject } from 'react';
 
-import { GridElementContext } from './grid-element-context';
+import { GridElementContext, useGridTarget, type GridTarget } from './grid-element-context';
 
 /**
  * Options for {@link useGridOverlay}.
@@ -9,7 +9,7 @@ import { GridElementContext } from './grid-element-context';
  * @public
  * @since 1.4.0
  */
-export interface UseGridOverlayOptions {
+export interface UseGridOverlayOptions<TRow = unknown> {
   /**
    * Whether the overlay is currently open.
    *
@@ -19,16 +19,16 @@ export interface UseGridOverlayOptions {
    */
   open?: boolean;
   /**
-   * Optional explicit grid element. When omitted, the hook resolves the
-   * grid by:
+   * Optional explicit grid element, ref, or `DataGridRef`. When omitted, the
+   * hook resolves the grid by:
    *
    * 1. Walking up the DOM from `panelRef.current` via `closest('tbw-grid, [data-tbw-grid]')`
    *    (works for inline overlays).
-   * 2. Falling back to the `GridElementContext` populated by
-   *    `<DataGrid>` / `<GridProvider>` (works for portal-rendered overlays
-   *    whose DOM is detached from the grid subtree).
+   * 2. Falling back to the `GridElementContext` populated by `<DataGrid>`
+   *    (works for portal-rendered overlays whose DOM is detached from the
+   *    grid subtree).
    */
-  gridElement?: DataGridElement | null;
+  gridElement?: Exclude<GridTarget<TRow>, string> | null;
 }
 
 /**
@@ -40,8 +40,8 @@ export interface UseGridOverlayOptions {
  * editors. Wires `registerExternalFocusContainer(panel)` on mount/open
  * and `unregisterExternalFocusContainer(panel)` on unmount/close.
  *
- * Pair with `ColumnEditorContext.grid` (see `DataGridElement`) when
- * the panel is rendered outside any `<DataGrid>` provider.
+ * Pass `gridElement` when the panel is rendered outside the `<DataGrid>`
+ * React subtree.
  *
  * @example
  * ```tsx
@@ -76,21 +76,29 @@ export interface UseGridOverlayOptions {
  * @public
  * @since 1.4.0
  */
-export function useGridOverlay(panelRef: RefObject<HTMLElement | null>, options: UseGridOverlayOptions = {}): void {
+export function useGridOverlay<TRow = unknown>(
+  panelRef: RefObject<HTMLElement | null>,
+  options: UseGridOverlayOptions<TRow> = {},
+): void {
   const { open = true, gridElement } = options;
   const ctxRef = useContext(GridElementContext);
+  const explicitTarget = gridElement ?? undefined;
+  const { grid: explicitGrid, getGrid } = useGridTarget(explicitTarget);
 
   useEffect(() => {
     if (!open) return;
     const panel = panelRef.current;
     if (!panel) return;
 
-    const grid = gridElement ?? (panel.closest('tbw-grid, [data-tbw-grid]') as DataGridElement | null) ?? ctxRef?.current ?? null;
+    const grid =
+      explicitTarget !== undefined
+        ? getGrid()
+        : ((panel.closest('tbw-grid, [data-tbw-grid]') as DataGridElement | null) ?? ctxRef?.current ?? null);
     if (!grid) return;
 
     grid.registerExternalFocusContainer?.(panel);
     return () => {
       grid.unregisterExternalFocusContainer?.(panel);
     };
-  }, [open, gridElement, ctxRef, panelRef]);
+  }, [open, explicitTarget, explicitGrid, getGrid, ctxRef, panelRef]);
 }

@@ -41,7 +41,8 @@ related: [adapters, adapters-vue, adapters-angular, grid-core, grid-features]
 
 - OWNS: nothing — pure hook. Delegates to `grid.registerExternalFocusContainer(panel)` / `unregisterExternalFocusContainer(panel)`.
 - GRID RESOLUTION (in order): 1) explicit `gridElement` option, 2) `panelRef.current.closest('tbw-grid')`, 3) `GridElementContext`.
-- INVARIANT: portaled panels can't use path 2 — path 3 is safety net (React preserves context across portals).
+- INVARIANT (#827): `DataGrid`'s `GridElementContext.Provider` wraps the grid and `PortalManager`, so feature hooks and `useGridOverlay` inherit the owning grid through portals. Context is downward-only; parent-level hooks pass a `DataGridRef`, ref, or selector.
+- INVARIANT (#827): `useGridTarget` resolves targets at call time. Render-resolved identity/connectivity participates in getter and observer dependencies, so a stable ref retargeted to another mounted grid refreshes readiness/subscriptions without a DOM mutation. One document observer watches child-list mutations for mutable refs/context and attributes while selector hooks exist; prior snapshots detect replacement, selector changes, and disconnect/reconnect.
 - INVARIANT: hook is intentionally minimal — no synthetic Tab, Escape, outside-click. ~0.1 kB gz (#251).
 - DECIDED (#251): React ships no `BaseOverlayEditor` equivalent (no React class idiom). `ColumnEditorContext.grid` covers class-style editors calling `registerExternalFocusContainer` directly.
 - DECIDED (#251): `EditingPlugin` ARIA-expanded fallback (see [grid-plugins.md](grid-plugins.md)) means most combobox/autocomplete editors work WITHOUT the hook — provided trigger sets `aria-expanded="true"` + `aria-controls="<panel-id>"`. Use hook for non-combobox overlays.

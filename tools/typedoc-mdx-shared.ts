@@ -19,6 +19,8 @@ export interface TypeDocNode {
   getSignature?: TypeDocSignature;
   setSignature?: TypeDocSignature;
   type?: TypeDocType;
+  typeParameters?: TypeDocNode[];
+  default?: TypeDocType;
   flags?: { isStatic?: boolean; isReadonly?: boolean; isOptional?: boolean; isInherited?: boolean };
   inheritedFrom?: { type: string; name: string };
   overwrites?: { type: string; name: string };
@@ -32,6 +34,7 @@ export interface TypeDocComment {
 
 export interface TypeDocSignature {
   comment?: TypeDocComment;
+  typeParameters?: TypeDocNode[];
   parameters?: TypeDocNode[];
   type?: TypeDocType;
 }
@@ -273,7 +276,9 @@ export function formatType(t?: TypeDocType): string {
     case 'reflection': {
       const sig = t.declaration?.signatures?.[0];
       if (sig) {
-        const params = sig.parameters?.map((p) => `${p.name}: ${formatType(p.type)}`).join(', ') ?? '';
+        const params =
+          sig.parameters?.map((p) => `${p.name}${p.flags?.isOptional ? '?' : ''}: ${formatType(p.type)}`).join(', ') ??
+          '';
         const ret = formatType(sig.type);
         return `(${params}) => ${ret}`;
       }
@@ -292,6 +297,27 @@ export function formatType(t?: TypeDocType): string {
     default:
       return t.name ?? 'unknown';
   }
+}
+
+function formatTypeParameters(typeParameters?: TypeDocNode[]): string {
+  if (!typeParameters?.length) return '';
+  return `<${typeParameters
+    .map((parameter) => {
+      const constraint = parameter.type ? ` extends ${formatType(parameter.type)}` : '';
+      const defaultType = parameter.default ? ` = ${formatType(parameter.default)}` : '';
+      return `${parameter.name}${constraint}${defaultType}`;
+    })
+    .join(', ')}>`;
+}
+
+function formatSignature(name: string, signature: TypeDocSignature): { declaration: string; returnType: string } {
+  const typeParameters = formatTypeParameters(signature.typeParameters);
+  const params =
+    signature.parameters
+      ?.map((parameter) => `${parameter.name}${parameter.flags?.isOptional ? '?' : ''}: ${formatType(parameter.type)}`)
+      .join(', ') ?? '';
+  const returnType = formatType(signature.type);
+  return { declaration: `${name}${typeParameters}(${params}): ${returnType}`, returnType };
 }
 
 /**
@@ -336,7 +362,9 @@ function formatTypeHtml(type: TypeDocType | undefined, typeRegistry: Map<string,
       const sig = type.declaration?.signatures?.[0];
       if (sig) {
         const params =
-          sig.parameters?.map((p) => `${p.name}: ${formatTypeHtml(p.type, typeRegistry)}`).join(', ') ?? '';
+          sig.parameters
+            ?.map((p) => `${p.name}${p.flags?.isOptional ? '?' : ''}: ${formatTypeHtml(p.type, typeRegistry)}`)
+            .join(', ') ?? '';
         const ret = formatTypeHtml(sig.type, typeRegistry);
         return `(${params}) =&gt; ${ret}`;
       }
@@ -656,21 +684,21 @@ export function genClass(node: TypeDocNode, title: string, options: GeneratorOpt
     for (const m of methods) {
       const sig = m.signatures?.[0];
       if (!sig) continue;
-      const params = sig.parameters?.map((p) => `${p.name}: ${formatType(p.type)}`).join(', ') ?? '';
-      const returnType = formatType(sig.type);
+      const signature = formatSignature(m.name, sig);
       out += `### ${m.name}()${sinceBadge(sig.comment ?? m.comment)}\n\n`;
       const methodDesc = getText(sig.comment);
       if (methodDesc) out += `${escape(methodDesc)}\n\n`;
-      out += `\`\`\`ts\n${m.name}(${params}): ${returnType}\n\`\`\`\n\n`;
+      out += `\`\`\`ts\n${signature.declaration}\n\`\`\`\n\n`;
       if (sig.parameters?.length) {
         out += `#### Parameters\n\n| Name | Type | Description |\n| ---- | ---- | ----------- |\n`;
         for (const p of sig.parameters) {
-          out += `| \`${p.name}\` | ${fmtType(p.type, typeRegistry)} | ${escape(getText(p.comment))} |\n`;
+          const optional = p.flags?.isOptional ? '?' : '';
+          out += `| \`${p.name}${optional}\` | ${fmtType(p.type, typeRegistry)} | ${escape(getText(p.comment))} |\n`;
         }
         out += '\n';
       }
       const returns = getTag(sig.comment, '@returns');
-      if (returns) out += `#### Returns\n\n\`${returnType}\` - ${escape(returns)}\n\n`;
+      if (returns) out += `#### Returns\n\n\`${signature.returnType}\` - ${escape(returns)}\n\n`;
       out += `***\n\n`;
     }
   }
@@ -689,20 +717,20 @@ export function genFunction(node: TypeDocNode, title: string, options: Generator
   const desc = getText(sig.comment);
   if (desc) out += `${escape(desc)}\n\n`;
 
-  const params = sig.parameters?.map((p) => `${p.name}: ${formatType(p.type)}`).join(', ') ?? '';
-  const returnType = formatType(sig.type);
-  out += `\`\`\`ts\n${node.name}(${params}): ${returnType}\n\`\`\`\n\n`;
+  const signature = formatSignature(node.name, sig);
+  out += `\`\`\`ts\n${signature.declaration}\n\`\`\`\n\n`;
 
   if (sig.parameters?.length) {
     out += `## Parameters\n\n| Name | Type | Description |\n| ---- | ---- | ----------- |\n`;
     for (const p of sig.parameters) {
-      out += `| \`${p.name}\` | ${fmtType(p.type, typeRegistry)} | ${escape(getText(p.comment))} |\n`;
+      const optional = p.flags?.isOptional ? '?' : '';
+      out += `| \`${p.name}${optional}\` | ${fmtType(p.type, typeRegistry)} | ${escape(getText(p.comment))} |\n`;
     }
     out += '\n';
   }
 
   const returns = getTag(sig.comment, '@returns');
-  if (returns) out += `## Returns\n\n\`${returnType}\` - ${escape(returns)}\n\n`;
+  if (returns) out += `## Returns\n\n\`${signature.returnType}\` - ${escape(returns)}\n\n`;
 
   const example = getTag(sig.comment, '@example');
   if (example) out += formatExample(example);
@@ -726,7 +754,8 @@ export function genTypeAlias(node: TypeDocNode, title: string, options: Generato
   const desc = getText(node.comment);
   if (desc) out += `${escape(desc)}\n\n`;
 
-  out += `\`\`\`ts\ntype ${node.name} = ${formatType(node.type)}\n\`\`\`\n\n`;
+  const typeParameters = formatTypeParameters(node.typeParameters);
+  out += `\`\`\`ts\ntype ${node.name}${typeParameters} = ${formatType(node.type)}\n\`\`\`\n\n`;
 
   const example = getTag(node.comment, '@example');
   if (example) out += formatExample(example);

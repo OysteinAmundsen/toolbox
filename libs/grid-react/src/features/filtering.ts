@@ -31,7 +31,6 @@
  * @packageDocumentation
  */
 
-import type { DataGridElement } from '@toolbox-web/grid';
 import {
   FilteringPlugin,
   type BlankMode,
@@ -42,7 +41,7 @@ import {
 import type { ReactNode } from 'react';
 import { useCallback, useContext } from 'react';
 import { registerFeature } from '../lib/feature-registry';
-import { GridElementContext } from '../lib/grid-element-context';
+import { GridElementContext, useGridTarget, type GridTarget } from '../lib/grid-element-context';
 import { createGridResolver, removeFromContainer, renderToContainer } from '../lib/portal-bridge';
 import { registerFilterPanelTypeDefaultBridge } from '../lib/react-grid-adapter';
 import { useGridIsReady } from '../lib/use-grid-is-ready';
@@ -193,7 +192,8 @@ export interface FilteringMethods {
 /**
  * Hook for programmatic filter control.
  *
- * Must be used within a DataGrid component tree with filtering enabled.
+ * Filtering must be enabled on the target grid. When used outside the DataGrid
+ * subtree, pass the grid's ref or selector as `target`.
  *
  * @example
  * ```tsx
@@ -214,16 +214,12 @@ export interface FilteringMethods {
  *   );
  * }
  * ```
- * @param selector - Optional CSS selector to target a specific grid element via
- *   DOM query instead of using React context. Use when the component contains
- *   multiple grids, e.g. `'tbw-grid.primary'` or `'#my-grid'`.
+ * @param target - Optional CSS selector, grid element, ref, or `DataGridRef`.
+ *   When omitted, the hook uses the nearest `<DataGrid>` context.
  */
-export function useGridFiltering(selector?: string): FilteringMethods {
+export function useGridFiltering<TRow = unknown>(target?: GridTarget<TRow>): FilteringMethods {
   const gridRef = useContext(GridElementContext);
-
-  const getGrid = useCallback((): DataGridElement | null => {
-    return (selector ? document.querySelector(selector) : gridRef?.current) as DataGridElement | null;
-  }, [gridRef, selector]);
+  const { getGrid } = useGridTarget(target, gridRef);
 
   const getPlugin = useCallback((): FilteringPlugin | undefined => {
     return getGrid()?.getPluginByName('filtering');

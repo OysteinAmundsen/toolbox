@@ -10,7 +10,7 @@ import { resolveCellValue } from '../../core/internal/value-accessor';
 import { BaseGridPlugin, type PluginManifest, type PluginQuery } from '../../core/plugin/base-plugin';
 import { type CollectHeaderRowsContext, type HeaderRowCell, type HeaderRowContribution } from '../../core/plugin/types';
 import type { ColumnConfig, InternalGrid } from '../../core/types';
-import { resolveColumns, resolveRows } from '../shared/data-collection';
+import { escapeFormulaText, resolveColumns, resolveRows } from '../shared/data-collection';
 import { buildCsv, type CsvOptions, downloadBlob, downloadCsv } from './csv';
 import { buildExcelXml, downloadExcel } from './excel';
 import type { ExportCompleteDetail, ExportConfig, ExportFormat, ExportMode, ExportParams } from './types';
@@ -37,6 +37,24 @@ export type FormatCsvParams = Pick<ExportParams, 'columns' | 'includeHeaders' | 
  * @since 2.4.0
  */
 export type FormatExcelParams = FormatCsvParams & Pick<ExportParams, 'excelStyles'>;
+
+/**
+ * Formatted number text such as `-5.00`, `-$1,234.50`, `-5 %` or `-5 kr`: a sign,
+ * an optional currency symbol, a digit-led mantissa and an optional trailing
+ * currency/percent/code. Cell references (`-A1`, `-$A$1`) and calls never match.
+ */
+const SIGNED_NUMBER_TEXT_RE = /^[-+]\s*(?:\p{Sc}\s*)?\d[\d.,'’\s]*(?:\p{Sc}|%|[A-Za-z]{1,3})?$/u;
+
+/**
+ * A formatted number or date is exempt from formula escaping (#866) — but only
+ * when its text still looks like a number, since a `format` function can return
+ * arbitrary row data.
+ */
+function isFormattedNumberText(raw: unknown, text: string): boolean {
+  return (
+    (typeof raw === 'number' || typeof raw === 'bigint' || raw instanceof Date) && SIGNED_NUMBER_TEXT_RE.test(text)
+  );
+}
 
 /**
  * Export Plugin for tbw-grid
@@ -297,19 +315,18 @@ export class ExportPlugin extends BaseGridPlugin<ExportConfig> {
   }
 
   /**
-   * Apply the configured export `mode` to a single cell value.
+   * Apply the configured export `mode` to a single cell value. `processCell`
+   * is applied by the caller.
    *
-   * - `'raw'`       : returns the underlying value (after optional `processCell`).
+   * - `'raw'`       : returns the underlying value.
    * - `'formatted'` : applies the column-type default formatter and `column.format`,
-   *                   returning the same string the grid displays. `processCell`
-   *                   runs last on the formatted value.
+   *                   returning the same string the grid displays.
    */
   private resolveCellOutput(
     value: unknown,
     col: ColumnConfig,
     row: Record<string, unknown>,
     mode: ExportMode,
-    processCell?: ExportParams['processCell'],
   ): unknown {
     let out: unknown = value;
 
@@ -331,10 +348,6 @@ export class ExportPlugin extends BaseGridPlugin<ExportConfig> {
       }
     }
 
-    if (processCell) {
-      out = processCell(out, col.field, row);
-    }
-
     return out;
   }
 
@@ -353,10 +366,27 @@ export class ExportPlugin extends BaseGridPlugin<ExportConfig> {
     try {
       switch (format) {
         case 'csv': {
-          const data = this.#buildExportData(rows, columns, fullParams);
+          // Formatted values are strings, so buildCsv cannot tell a formatted
+          // negative number ("-5.00") from a formula payload. In formatted mode,
+          // #buildExportData escapes from the raw value's type instead and
+          // buildCsv's own escaping is turned off (headers are escaped here).
+          const formatted = fullParams.mode === 'formatted';
+          const data = this.#buildExportData(rows, columns, fullParams, formatted);
+          const processHeader = fullParams.processHeader;
           // processCell already applied during data resolution — strip it so buildCsv
           // doesn't double-apply.
-          const content = buildCsv(data, downstreamColumns, { ...fullParams, processCell: undefined }, { bom: true });
+          const content = buildCsv(
+            data,
+            downstreamColumns,
+            {
+              ...fullParams,
+              processCell: undefined,
+              processHeader: formatted
+                ? (header, field) => escapeFormulaText(processHeader ? processHeader(header, field) : header)
+                : processHeader,
+            },
+            { bom: true, escapeFormulas: !formatted },
+          );
           fileName = fileName.endsWith('.csv') ? fileName : `${fileName}.csv`;
           downloadCsv(content, fileName);
           break;
@@ -409,18 +439,29 @@ export class ExportPlugin extends BaseGridPlugin<ExportConfig> {
    * `buildCsv` / `buildExcelXml` directly — they read values via
    * `resolveCellValue`, which on plain key/value objects is a simple
    * `row[field]` lookup, so no double-resolution occurs.
+   *
+   * With `escapeFormulas`, every string output is formula-escaped (CWE-1236)
+   * except a numeric or Date raw value's number-looking formatted text that
+   * `processCell` left unchanged; the caller must then disable escaping downstream.
    */
   #buildExportData(
     rows: Record<string, unknown>[],
     columns: ColumnConfig[],
     params: ExportParams,
+    escapeFormulas = false,
   ): Record<string, unknown>[] {
     const mode = params.mode ?? 'raw';
+    const processCell = params.processCell;
     return rows.map((row) => {
       const obj: Record<string, unknown> = {};
       for (const col of columns) {
         const raw = resolveCellValue(row, col);
-        obj[col.field] = this.resolveCellOutput(raw, col, row, mode, params.processCell);
+        const formatted = this.resolveCellOutput(raw, col, row, mode);
+        let out = processCell ? processCell(formatted, col.field, row) : formatted;
+        if (escapeFormulas && typeof out === 'string' && !(out === formatted && isFormattedNumberText(raw, out))) {
+          out = escapeFormulaText(out);
+        }
+        obj[col.field] = out;
       }
       return obj;
     });

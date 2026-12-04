@@ -203,6 +203,8 @@ By default, CSV export prefixes any string value beginning with `=`, `+`, `-`, `
 carriage return with a single quote (`'`). Spreadsheet applications interpret those characters as
 the start of a formula, so exporting untrusted row data without this guard lets a value such as
 `=cmd|'/c calc'!A1` execute when the file is opened. The quote is not displayed by the spreadsheet.
+Formatted numbers are not escaped, so with `mode: 'formatted'` a negative number formatted as
+`-5.00` stays numeric. Formatter output that does not look like a number is still escaped.
 
 Set `escapeFormulas: false` in the CSV export options if you are exporting trusted data and need
 values to round-trip byte-for-byte:

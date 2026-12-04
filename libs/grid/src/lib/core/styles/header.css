@@ -226,7 +226,9 @@
     /* Coarse pointer (touch): ensure the sort indicator meets the minimum
        touch-target size. The resize handle is already sized for it above. */
     @media (pointer: coarse) {
-      > .cell.sortable > span[part~='sort-indicator'] {
+      .header-row > .cell.sortable > span[part~='sort-indicator'] {
+        align-items: center;
+        justify-content: center;
         min-width: var(--tbw-touch-target-min);
         min-height: var(--tbw-touch-target-min);
       }

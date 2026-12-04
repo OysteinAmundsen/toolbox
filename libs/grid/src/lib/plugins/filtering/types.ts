@@ -389,7 +389,8 @@ export interface FilterModel {
  *
  * **Resolution priority** for filter panel renderers:
  * 1. Plugin-level `filterPanelRenderer` (in `FilterConfig`)
- * 2. Type-level `filterPanelRenderer` (in `typeDefaults`)
+ * 2. Type-level `filterPanelRenderer` (in `gridConfig.typeDefaults`, then the framework
+ *    adapter's type defaults — `GridTypeProvider` / `provideGridTypeDefaults`)
  * 3. Built-in default panel (checkbox set filter, number range, or date range)
  *
  * Returning `undefined` from a plugin-level renderer falls through to the next
@@ -768,7 +769,8 @@ export interface FilterConfig<TRow = unknown> {
    *
    * **Resolution priority** (first non-empty result wins):
    * 1. This plugin-level `filterPanelRenderer`
-   * 2. Type-level `filterPanelRenderer` (in `gridConfig.typeDefaults[type]`)
+   * 2. Type-level `filterPanelRenderer` (in `gridConfig.typeDefaults[type]`, then the
+   *    framework adapter's type defaults)
    * 3. Built-in panel (checkbox set filter, number range slider, or date picker)
    *
    * The renderer receives the panel container element and a {@link FilterPanelParams}

@@ -1419,6 +1419,54 @@ describe('FilteringPlugin class', () => {
     });
   });
 
+  describe('type-level filterPanelRenderer (#953)', () => {
+    const tagCol = { field: 'tags', type: 'tag' };
+    const openPanel = (grid: ReturnType<typeof createGridMock>, plugin: FilteringPlugin) => {
+      const button = document.createElement('button');
+      grid._hostElement.appendChild(button);
+      plugin['toggleFilterPanel']('tags', tagCol as any, button);
+      return document.body.querySelector(':scope > .tbw-filter-panel') as HTMLElement;
+    };
+    const renderInto = (text: string) =>
+      vi.fn((panel: HTMLElement) => {
+        panel.append(Object.assign(document.createElement('div'), { className: 'custom', textContent: text }));
+      });
+
+    it('falls back to the framework adapter type default, passing the owning grid', () => {
+      const plugin = new FilteringPlugin();
+      const grid = createGridMock([{ tags: 'a' }], [tagCol]);
+      const adapterRenderer = renderInto('adapter');
+      const getTypeDefault = vi.fn(() => ({ filterPanelRenderer: adapterRenderer }));
+      Object.assign(grid, { __frameworkAdapter: { getTypeDefault } });
+      plugin.attach(grid as any);
+
+      const panel = openPanel(grid, plugin);
+      expect(getTypeDefault).toHaveBeenCalledWith('tag', grid._hostElement);
+      expect(adapterRenderer).toHaveBeenCalledWith(panel, expect.objectContaining({ field: 'tags' }));
+      expect(panel.querySelector('.custom')?.textContent).toBe('adapter');
+
+      plugin['closeFilterPanel']();
+      grid._cleanup();
+    });
+
+    it('prefers the gridConfig type default over the adapter one', () => {
+      const plugin = new FilteringPlugin();
+      const grid = createGridMock([{ tags: 'a' }], [tagCol]);
+      const gridRenderer = renderInto('grid');
+      const adapterRenderer = renderInto('adapter');
+      Object.assign(grid.effectiveConfig, { typeDefaults: { tag: { filterPanelRenderer: gridRenderer } } });
+      Object.assign(grid, { __frameworkAdapter: { getTypeDefault: () => ({ filterPanelRenderer: adapterRenderer }) } });
+      plugin.attach(grid as any);
+
+      const panel = openPanel(grid, plugin);
+      expect(panel.querySelector('.custom')?.textContent).toBe('grid');
+      expect(adapterRenderer).not.toHaveBeenCalled();
+
+      plugin['closeFilterPanel']();
+      grid._cleanup();
+    });
+  });
+
   describe('context-menu slots (#919)', () => {
     type Item = {
       id: string;

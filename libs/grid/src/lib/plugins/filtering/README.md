@@ -105,7 +105,8 @@ grid.columns = [
 > `valuesHandler` to supply labels for those values instead.
 
 For fully custom filter UIs, use the `filterPanelRenderer` config option or a type-level
-`filterPanelRenderer` in `typeDefaults`.
+`filterPanelRenderer` in `typeDefaults` (`gridConfig.typeDefaults`, or app-wide through a framework
+adapter's `GridTypeProvider` / `provideGridTypeDefaults`).
 
 ## Custom Filter Panels
 

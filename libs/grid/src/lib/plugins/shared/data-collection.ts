@@ -79,6 +79,11 @@ export function formatValueAsText(value: unknown): string {
  */
 const FORMULA_TRIGGER_RE = /^[=+\-@\t\r]/;
 
+/** Prefix `'` onto a string that a spreadsheet would read as a formula (CWE-1236). */
+export function escapeFormulaText(text: string): string {
+  return FORMULA_TRIGGER_RE.test(text) ? `'${text}` : text;
+}
+
 /**
  * Options for {@link formatDelimitedValue}.
  *
@@ -121,7 +126,7 @@ export interface DelimitedFormatOptions {
 export function formatDelimitedValue(value: unknown, opts: DelimitedFormatOptions): string {
   // Hot path: strings (most cells).
   if (typeof value === 'string') {
-    const text = opts.escapeFormulas !== false && FORMULA_TRIGGER_RE.test(value) ? `'${value}` : value;
+    const text = opts.escapeFormulas !== false ? escapeFormulaText(value) : value;
     const quoting = opts.quoting ?? 'auto';
     if (
       quoting === 'always' ||

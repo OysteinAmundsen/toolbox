@@ -145,8 +145,21 @@ const typeRegistriesByGrid = new WeakMap<HTMLElement, Map<string, TypeRegistry>>
 const fallbackTypeRegistries = new Map<string, TypeRegistry>();
 const registeredTypeNames = new Set<string>();
 
+// Cache the owning grid for an element so that, across keyed replacements and
+// React reconciliation, a detached element (whose `closest()` no longer
+// resolves) can still reach the grid-scoped type registry instead of the
+// unscoped fallback. Populated whenever resolution succeeds.
+const owningGridByElement = new WeakMap<HTMLElement, HTMLElement>();
+
 function resolveOwningGrid(element: HTMLElement): HTMLElement | undefined {
-  return (element.closest('tbw-grid, [data-tbw-grid]') as HTMLElement | null) ?? undefined;
+  const direct = (element.closest('tbw-grid, [data-tbw-grid]') as HTMLElement | null) ?? undefined;
+  if (direct) {
+    owningGridByElement.set(element, direct);
+    return direct;
+  }
+  // Fall back to the cached owning grid for detached elements (e.g. a
+  // retained view marker after a keyed GridType replacement).
+  return owningGridByElement.get(element);
 }
 
 function getTypeRegistryMap(element: HTMLElement, create: boolean): Map<string, TypeRegistry> | undefined {
@@ -163,12 +176,21 @@ function getTypeRegistryMap(element: HTMLElement, create: boolean): Map<string, 
   return created;
 }
 
+const owningTypeByElement = new WeakMap<HTMLElement, HTMLElement | null>();
+
 function resolveTypeName(element: HTMLElement): string | null {
   const tag = element.tagName.toLowerCase();
   if (tag === 'tbw-grid-type') {
     return element.getAttribute('name');
   }
-  const parentType = element.closest('tbw-grid-type');
+  let parentType = element.closest('tbw-grid-type') as HTMLElement | null;
+  if (parentType) {
+    owningTypeByElement.set(element, parentType);
+  } else {
+    // Detached element: fall back to the cached owning type element.
+    const cached = owningTypeByElement.get(element);
+    if (cached) parentType = cached;
+  }
   return parentType?.getAttribute('name') ?? null;
 }
 
@@ -546,8 +568,10 @@ export class GridAdapter implements FrameworkAdapter {
       return undefined;
     }
 
-    // Resolve grid once from the column element (stable in the DOM)
-    const gridEl = element.closest('tbw-grid, [data-tbw-grid]') as HTMLElement | null;
+    // Resolve grid once from the column element (stable in the DOM). Fall back
+    // to the cached owning grid so detached view markers (e.g. after a keyed
+    // GridType replacement) still resolve to their grid.
+    const gridEl = resolveOwningGrid(element) ?? null;
     // Cell cache for this field - maps cell element to its portal key + container
     const cellCache = new WeakMap<HTMLElement, CellPortalCache>();
     return (ctx: CellRenderContext<TRow, TValue>) => {
@@ -619,8 +643,9 @@ export class GridAdapter implements FrameworkAdapter {
       return () => document.createElement('div');
     }
 
-    // Resolve grid once from the column element (stable in the DOM)
-    const gridEl = (element.closest('tbw-grid, [data-tbw-grid]') as HTMLElement | null) ?? undefined;
+    // Resolve grid once from the column element (stable in the DOM). Fall back
+    // to the cached owning grid for detached view markers.
+    const gridEl = resolveOwningGrid(element) ?? undefined;
 
     return (ctx: ColumnEditorContext<TRow, TValue>) => {
       // Create container for React

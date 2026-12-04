@@ -1951,6 +1951,200 @@ describe('EditingPlugin', () => {
       expect(document.activeElement).not.toBe(grid);
     });
 
+    it('Tab at the last editable grid-mode cell is not cancelled', async () => {
+      grid.gridConfig = {
+        columns: [
+          { field: 'id', header: 'ID' },
+          { field: 'name', header: 'Name', editable: true },
+        ],
+        plugins: [new EditingPlugin({ mode: 'grid' })],
+      };
+      grid.rows = [{ id: 1, name: 'Alice' }];
+      await waitUpgrade(grid);
+
+      const internalGrid = grid as any;
+      internalGrid._focusRow = 0;
+      internalGrid._focusCol = 1;
+
+      const nameInput = grid.querySelector('.cell[data-col="1"] input') as HTMLInputElement;
+      nameInput.focus();
+      grid.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+
+      const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      grid.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(false);
+    });
+
+    it('Shift+Tab at the first editable grid-mode cell is not cancelled', async () => {
+      grid.gridConfig = {
+        columns: [
+          { field: 'name', header: 'Name', editable: true },
+          { field: 'email', header: 'Email', editable: true },
+        ],
+        plugins: [new EditingPlugin({ mode: 'grid' })],
+      };
+      grid.rows = [{ id: 1, name: 'Alice', email: 'alice@test.com' }];
+      await waitUpgrade(grid);
+
+      const internalGrid = grid as any;
+      internalGrid._focusRow = 0;
+      internalGrid._focusCol = 0;
+
+      const event = new KeyboardEvent('keydown', {
+        key: 'Tab',
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      grid.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(false);
+    });
+
+    it('Tab on an empty grid or with no editable columns is not cancelled', async () => {
+      grid.gridConfig = {
+        columns: [{ field: 'id', header: 'ID' }],
+        plugins: [new EditingPlugin({ mode: 'grid' })],
+      };
+      grid.rows = [];
+      await waitUpgrade(grid);
+
+      const emptyEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      grid.dispatchEvent(emptyEvent);
+      expect(emptyEvent.defaultPrevented).toBe(false);
+
+      grid.columns = [{ field: 'name', header: 'Name' }];
+      grid.rows = [{ id: 1, name: 'Alice' }];
+      await nextFrame();
+      await nextFrame();
+
+      const noEditableEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      grid.dispatchEvent(noEditableEvent);
+      expect(noEditableEvent.defaultPrevented).toBe(false);
+    });
+
+    it('Tab at the last editable cell does not step into a following read-only column', async () => {
+      grid.gridConfig = {
+        columns: [
+          { field: 'name', header: 'Name', editable: true },
+          { field: 'id', header: 'ID' },
+        ],
+        plugins: [new EditingPlugin({ mode: 'grid' })],
+      };
+      grid.rows = [{ id: 1, name: 'Alice' }];
+      await waitUpgrade(grid);
+
+      const internalGrid = grid as any;
+      internalGrid._focusRow = 0;
+      internalGrid._focusCol = 0;
+
+      const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      grid.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(false);
+      expect(internalGrid._focusCol).toBe(0);
+    });
+
+    it('row mode commits and exits at a Tab boundary without core stepping onto a read-only column', async () => {
+      grid.gridConfig = {
+        columns: [
+          { field: 'id', header: 'ID' },
+          { field: 'name', header: 'Name', editable: true },
+          { field: 'note', header: 'Note' },
+        ],
+        plugins: [new EditingPlugin({ mode: 'row', editOn: 'dblclick' })],
+      };
+      grid.rows = [{ id: 1, name: 'Alice', note: 'x' }];
+      await waitUpgrade(grid);
+
+      const editingPlugin = grid.getPluginByName('editing') as EditingPlugin;
+      const internalGrid = grid as any;
+      // Host-targeted keys: core `navigateTab` would otherwise move onto the read-only column.
+      for (const shiftKey of [false, true]) {
+        editingPlugin.beginBulkEdit(0);
+        await nextFrame();
+        await nextFrame();
+        internalGrid._focusRow = 0;
+        internalGrid._focusCol = 1;
+
+        const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+        grid.dispatchEvent(event);
+
+        expect(event.defaultPrevented).toBe(false);
+        expect(internalGrid._activeEditRows).toBe(-1);
+        expect(internalGrid._focusCol).toBe(1);
+      }
+    });
+
+    it('a yielded boundary Tab hands a locked editor focus instead of bouncing it to the host (#882)', async () => {
+      grid.gridConfig = {
+        columns: [
+          { field: 'name', header: 'Name', editable: true },
+          { field: 'email', header: 'Email', editable: true },
+        ],
+        plugins: [new EditingPlugin({ mode: 'grid' })],
+      };
+      grid.rows = [
+        { id: 1, name: 'Alice', email: 'alice@test.com' },
+        { id: 2, name: 'Bob', email: 'bob@test.com' },
+      ];
+      await waitUpgrade(grid);
+
+      const internalGrid = grid as any;
+      internalGrid._focusRow = 1;
+      internalGrid._focusCol = 1;
+      const lastInput = grid.querySelector('.cell[data-row="1"][data-col="1"] input') as HTMLInputElement;
+      lastInput.focus();
+      lastInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(document.activeElement).toBe(grid);
+
+      // The host precedes its descendants in tab order, so the browser moves a yielded Tab onto an
+      // editor. happy-dom does not traverse focus, so focus that editor the way the browser would.
+      const firstInput = grid.querySelector('.cell[data-row="0"][data-col="0"] input') as HTMLInputElement;
+      const pressTab = () => {
+        const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+        grid.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+
+      expect(pressTab()).toBe(false);
+      await new Promise((resolve) => setTimeout(resolve));
+      firstInput.focus();
+      expect(document.activeElement, 'a later programmatic focus is still bounced').toBe(grid);
+
+      expect(pressTab()).toBe(false);
+      firstInput.focus();
+      expect(document.activeElement, 'the yielded Tab must not loop back to the host').toBe(firstInput);
+    });
+
+    it('Tab skips rows without an editable cell', async () => {
+      grid.gridConfig = {
+        columns: [{ field: 'name', header: 'Name', editable: (row: { id: number }) => row.id !== 2 }],
+        plugins: [new EditingPlugin({ mode: 'grid' })],
+      };
+      grid.rows = [
+        { id: 1, name: 'Alice' },
+        { id: 2, name: 'Bob' },
+        { id: 3, name: 'Carol' },
+      ];
+      await waitUpgrade(grid);
+
+      const internalGrid = grid as any;
+      internalGrid._focusRow = 0;
+      internalGrid._focusCol = 0;
+
+      const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      grid.dispatchEvent(tab);
+      expect(tab.defaultPrevented).toBe(true);
+      expect(internalGrid._focusRow).toBe(2);
+
+      const shiftTab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+      grid.dispatchEvent(shiftTab);
+      expect(shiftTab.defaultPrevented).toBe(true);
+      expect(internalGrid._focusRow).toBe(0);
+    });
+
     it('ArrowDown originating from a focused <select> editor does not navigate cells', async () => {
       // Regression: when a native <select> dropdown opens it transiently
       // moves focus to a child <option>, which used to flip the cached

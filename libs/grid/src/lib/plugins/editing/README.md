@@ -48,6 +48,12 @@ Click/double-click a row to enter edit mode. One row at a time.
 
 All editable cells always show editors (spreadsheet-like).
 
+## Accessibility
+
+Tab and Shift+Tab move between editable cells, skipping rows that have none. At the first or last editable
+cell, on an empty grid, or when nothing is editable, the plugin leaves the key to the browser so focus can
+leave the grid (row mode commits the row first). This supports **WCAG 2.2 SC 2.1.2 (No Keyboard Trap)**.
+
 ## Column Configuration
 
 | Property       | Type                                  | Description                                        |

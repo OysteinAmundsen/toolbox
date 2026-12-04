@@ -551,9 +551,7 @@ test.describe('Accessibility: axe-core scans', () => {
       document.addEventListener('keydown', listener);
     });
     await page.keyboard.press(key);
-    return page.evaluate(
-      () => (window as Window & { __tabPrevented?: boolean }).__tabPrevented ?? null,
-    );
+    return page.evaluate(() => (window as Window & { __tabPrevented?: boolean }).__tabPrevented ?? null);
   }
 
   test('Tab is not cancelled past the last cell or on an empty grid (#746)', async ({ page }) => {
@@ -579,6 +577,58 @@ test.describe('Accessibility: axe-core scans', () => {
     expect(await pressAndReportPrevented(page, 'Tab'), 'Tab on an empty grid must reach the browser').toBe(false);
     await grid.focus();
     expect(await pressAndReportPrevented(page, 'Shift+Tab'), 'Shift+Tab on an empty grid too').toBe(false);
+  });
+
+  test('Editing grid mode: Tab leaves the grid at the edges, also from navigation mode (#882)', async ({ page }) => {
+    await page.goto(DEMOS.vanilla);
+    await waitForGridReady(page);
+
+    // A small grid-mode grid between two buttons, so Tab and Shift+Tab have somewhere to land.
+    await page.evaluate(() => {
+      const button = (id: string) => Object.assign(document.createElement('button'), { id, textContent: id });
+      const grid = document.createElement('tbw-grid') as HTMLElement & { gridConfig: unknown; rows: unknown[] };
+      grid.id = '__882_grid';
+      grid.style.cssText = 'display:block;height:240px';
+      grid.gridConfig = {
+        columns: [
+          { field: 'id', header: 'ID' },
+          { field: 'name', header: 'Name', editable: true },
+          { field: 'email', header: 'Email', editable: true },
+        ],
+        features: { editing: { mode: 'grid' } },
+      };
+      grid.rows = [1, 2, 3].map((id) => ({ id, name: `Name ${id}`, email: `user${id}@test.com` }));
+      document.body.prepend(button('__882_before'), grid, button('__882_after'));
+    });
+    const editor = (row: number, col: number) =>
+      page.locator(`#__882_grid .cell[data-row="${row}"][data-col="${col}"] input`);
+    await expect(editor(2, 2)).toBeVisible();
+
+    /** Press `key` until focus reaches `#id`; returns the press count, or -1 if it never does. */
+    const pressUntil = async (key: string, id: string, max = 20) => {
+      for (let i = 1; i <= max; i++) {
+        await page.keyboard.press(key);
+        if (await page.evaluate((target) => document.activeElement?.id === target, id)) return i;
+      }
+      return -1;
+    };
+
+    await editor(2, 2).click();
+    expect(await pressUntil('Tab', '__882_after', 1), 'Tab from the last editor leaves').toBe(1);
+
+    await editor(0, 1).click();
+    expect(await pressUntil('Shift+Tab', '__882_before'), 'Shift+Tab from the first editor leaves').toBeGreaterThan(0);
+
+    // Navigation mode: focus sits on the host, which precedes its own editors in tab order. The
+    // walk through them used to loop, because each one bounced focus back to the host.
+    await editor(2, 2).click();
+    await page.keyboard.press('Escape');
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('__882_grid');
+    expect(await pressUntil('Tab', '__882_after'), 'Tab from navigation mode leaves').toBeGreaterThan(0);
+
+    await editor(0, 1).click();
+    await page.keyboard.press('Escape');
+    expect(await pressUntil('Shift+Tab', '__882_before', 1), 'Shift+Tab from navigation mode leaves').toBe(1);
   });
 
   // #endregion

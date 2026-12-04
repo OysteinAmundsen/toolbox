@@ -1094,16 +1094,20 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     // window (#633) the key cannot come from a cell either — never reveal-and-render under them.
     if (isHeaderControlEvent(event) || this.#internalGrid._focusCol < 0) return false;
 
-    event.preventDefault();
-
     // In single-cell edit mode (F2), commit and close instead of navigating
     if (this.#singleCellEdit) {
+      event.preventDefault();
       this.#exitRowEdit(this.#activeEditRow, false);
       return true;
     }
 
-    this.#handleTabNavigation(!event.shiftKey);
-    return true;
+    if (this.#handleTabNavigation(!event.shiftKey)) {
+      event.preventDefault();
+      return true;
+    }
+    // Grid mode owns Tab between editable cells. At a boundary, stop core navigation
+    // (which could move to a read-only cell) but leave the browser default enabled.
+    return this.#isGridMode;
   }
 
   /** Space: toggle boolean cells (only when not editing — editors own their own space). */
@@ -1634,7 +1638,9 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (!editable) return;
 
     // Skip if already has editor
-    if (cellElement.classList.contains('editing')) return;
+    if (cellElement.classList.contains('editing')) {
+      return;
+    }
 
     // Inject editor (don't track in editingCells - we're always editing in grid mode)
     // Pass rowElement so incrementEditingCount works even when cell is in a DocumentFragment
@@ -2382,9 +2388,9 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     const cellEl = this.#getCell(focusRow, focusCol);
 
     if (cellEl?.classList.contains('editing')) {
+      this.#gridModeEditLocked = false;
       const editor = cellEl.querySelector(FOCUSABLE_EDITOR_SELECTOR) as HTMLElement | null;
       if (editor) {
-        this.#gridModeEditLocked = false; // Unlock edit mode - user pressed Enter
         editor.focus();
         this.#gridModeInputFocused = true;
         // Select all text in text inputs for quick replacement
@@ -2400,7 +2406,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    * Moves to next/previous editable cell, staying in edit mode.
    * Wraps to next/previous row when reaching row boundaries.
    */
-  #handleTabNavigation(forward: boolean): void {
+  #handleTabNavigation(forward: boolean): boolean {
     const internalGrid = this.#internalGrid;
     const rows = internalGrid._rows;
     // In grid mode, use focusRow since there's no active edit row
@@ -2411,7 +2417,10 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     // only a window, and Tab must continue past its edge (#640). Columns, not fields: a shared
     // field must not trap Tab on its first column.
     const editableCols = this.#editableColumns(currentRowData);
-    if (editableCols.length === 0) return;
+    if (editableCols.length === 0) {
+      if (!this.#isGridMode && currentRow >= 0) this.#exitRowEdit(currentRow, false);
+      return false;
+    }
 
     const focused = internalGrid._visibleColumns[internalGrid._focusCol];
     const currentIdx = focused ? indexOfColumn(editableCols, focused) : -1;
@@ -2426,7 +2435,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
         editor?.focus({ preventScroll: true });
       }
       ensureCellVisible(internalGrid, { forceHorizontalScroll: true });
-      return;
+      return true;
     }
 
     // Can move to adjacent row?
@@ -2435,7 +2444,10 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       const nextRowData = rows[nextRow] as T;
       // Compute editable columns for the next row
       const nextEditableCols = this.#editableColumns(nextRowData);
-      if (nextEditableCols.length === 0) return; // Next row has no editable cells
+      if (nextEditableCols.length === 0) {
+        if (!this.#isGridMode) this.#exitRowEdit(currentRow, false);
+        return false; // Next row has no editable cells
+      }
       const target = forward ? nextEditableCols[0] : nextEditableCols[nextEditableCols.length - 1];
 
       // In grid mode, just move focus (all rows are always editable)
@@ -2460,8 +2472,11 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
         this.beginBulkEdit(nextRow);
         ensureCellVisible(internalGrid, { forceHorizontalScroll: true });
       }
+      return true;
     }
-    // else: at boundary - stay put
+    // At a boundary, allow the browser to move focus out of the grid.
+    if (!this.#isGridMode) this.#exitRowEdit(currentRow, false);
+    return false;
   }
 
   /** Visible columns (all of them, not just a column window) editable for `rowData`. */

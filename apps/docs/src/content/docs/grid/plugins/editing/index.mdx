@@ -1221,6 +1221,10 @@ export class MyGridComponent {
 | **Shift+Tab** | Commit and move to previous editable cell |
 | **Escape** | Cancel edit, restore original value |
 
+## Accessibility
+
+**[WCAG 2.2 SC 2.1.2 No Keyboard Trap](https://www.w3.org/WAI/WCAG22/Understanding/no-keyboard-trap.html)** — Tab navigation stays inside editing while it can move to the next or previous editable cell. At the first or last editable boundary, on an empty grid, or when no editable columns exist, the plugin does not cancel Tab or Shift+Tab, so the browser moves focus out of the grid. This applies to both row mode and grid mode.
+
 ## Events
 
 <ShowSource file="demos/editing/EditingEditingEventsDemo.astro">

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { renderHeader } from './header';
 
@@ -102,7 +105,6 @@ describe('renderHeader', () => {
     expect(document.activeElement).toBe(g._headerRowEl.querySelector('button'));
     g._headerRowEl.parentElement.remove();
   });
-
 
   it('sets columnheader role on each cell', () => {
     const g = makeGrid();
@@ -261,6 +263,48 @@ describe('renderHeader', () => {
       renderHeader(g);
       const cell = g._headerRowEl.querySelector('.cell');
       expect(cell.getAttribute('aria-sort')).toBe('descending');
+    });
+
+    it('coarse-pointer sort-indicator rule selects the rendered indicator (#921)', () => {
+      // happy-dom cannot resolve nested CSS under a media query, so flatten the
+      // source rule's selector by hand and match it against the real DOM shape.
+      const css = readFileSync(
+        resolve(dirname(fileURLToPath(import.meta.url)), '../styles/header.css'),
+        'utf8',
+      ).replace(/\/\*[\s\S]*?\*\//g, '');
+      const stack: string[] = [];
+      let prelude = '';
+      let coarseSelector = '';
+      for (const ch of css) {
+        if (ch === '{') {
+          stack.push(prelude.trim());
+          prelude = '';
+          const selectors = stack.filter((p) => !p.startsWith('@'));
+          if (stack.includes('@media (pointer: coarse)') && selectors.at(-1)?.includes('sort-indicator')) {
+            coarseSelector = selectors.reduce((parent, child) =>
+              child.includes('&') ? child.replaceAll('&', parent) : `${parent} ${child}`,
+            );
+          }
+        } else if (ch === '}') {
+          stack.pop();
+          prelude = '';
+        } else if (ch === ';') {
+          prelude = '';
+        } else {
+          prelude += ch;
+        }
+      }
+      expect(coarseSelector).not.toBe('');
+
+      const host = document.createElement('tbw-grid');
+      const g = makeGrid({ columns: [{ field: 'id', sortable: true }] });
+      const root = document.createElement('div');
+      root.className = 'tbw-grid-root';
+      root.appendChild(g._headerRowEl);
+      host.appendChild(root);
+      renderHeader(g);
+      const indicator = g._headerRowEl.querySelector('[part~="sort-indicator"]');
+      expect(indicator.matches(coarseSelector)).toBe(true);
     });
   });
 

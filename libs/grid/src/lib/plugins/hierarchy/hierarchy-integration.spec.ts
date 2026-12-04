@@ -5,8 +5,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HeaderClickEvent } from '../../core/plugin/types';
+import { FilteringPlugin } from '../filtering/filtering-plugin';
 import { GroupingRowsPlugin } from '../grouping-rows/grouping-rows-plugin';
 import type { GroupingRowsConfig } from '../grouping-rows/types';
+import { MultiSortPlugin } from '../multi-sort/multi-sort-plugin';
 import { TreePlugin } from '../tree/tree-plugin';
 import { HierarchyPlugin } from './hierarchy-plugin';
 
@@ -34,12 +36,16 @@ async function setup(
   grouping: GroupingRowsConfig,
   rows: unknown[] = plans(),
   columns: ColumnConfig[] = [{ field: 'name', header: 'Name' }],
+  groupingFirst = false,
+  extraPlugins: Array<FilteringPlugin | MultiSortPlugin> = [],
 ) {
   const grid = document.createElement('tbw-grid') as GridElement;
+  const tree = new TreePlugin({ defaultExpanded: true });
+  const groupingRows = new GroupingRowsPlugin(grouping);
   document.body.appendChild(grid);
   grid.gridConfig = {
     columns,
-    plugins: [new TreePlugin({ defaultExpanded: true }), new GroupingRowsPlugin(grouping)],
+    plugins: [...(groupingFirst ? [groupingRows, tree] : [tree, groupingRows]), ...extraPlugins],
   };
   grid.rows = rows;
   await waitUpgrade(grid);
@@ -206,6 +212,297 @@ describe('hierarchy: Tree + GroupingRows', () => {
     await nextFrame();
 
     expect(labels(grid).slice(0, 6)).toEqual(['Plan 1', '[Deal]', 'Deal B', '[Cargo]', 'Cargo A', 'Cargo C']);
+  });
+
+  it.each([
+    { order: 'Tree first', groupingFirst: false },
+    { order: 'GroupingRows first', groupingFirst: true },
+  ])(
+    'applies descending grouped sort to earlier child lists with ambiguous fields ($order)',
+    async ({ groupingFirst }) => {
+      const rows = [
+        {
+          id: 'p1',
+          name: 'Plan 1',
+          children: [
+            { id: 'Alpha', name: 'Plan 1 Alpha', kind: 'Alpha' },
+            { id: 'Beta', name: 'Plan 1 Beta', kind: 'Beta' },
+          ],
+        },
+        {
+          id: 'p2',
+          name: 'Plan 2',
+          children: [
+            { id: 'id-charlie', name: 'Plan 2 Charlie', kind: 'Charlie' },
+            { id: 'id-delta', name: 'Plan 2 Delta', kind: 'Delta' },
+          ],
+        },
+      ];
+      const grid = await setup(
+        { groupOn: (row, { depth }) => (depth > 0 ? row.kind : null), defaultExpanded: true },
+        rows,
+        [
+          { field: 'name', header: 'Name' },
+          { field: 'id', header: 'ID', sortable: true },
+          { field: 'kind', header: 'Kind', sortable: true },
+        ],
+        groupingFirst,
+      );
+      const grouping = grid.getPluginByName('groupingRows');
+
+      expect(grouping?.handleQuery({ type: 'grouping:get-grouped-fields', context: null })).toEqual(['kind']);
+      expect(
+        grouping?.onHeaderClick({ field: 'kind', column: { field: 'kind', sortable: true } } as HeaderClickEvent),
+      ).toBe(true);
+      await nextFrame();
+
+      expect(labels(grid)).toEqual([
+        'Plan 1',
+        '[Beta]',
+        'Plan 1 Beta',
+        '[Alpha]',
+        'Plan 1 Alpha',
+        'Plan 2',
+        '[Delta]',
+        'Plan 2 Delta',
+        '[Charlie]',
+        'Plan 2 Charlie',
+      ]);
+    },
+  );
+
+  it.each([
+    { order: 'Tree first', groupingFirst: false },
+    { order: 'GroupingRows first', groupingFirst: true },
+  ])('applies restored MultiSort direction to earlier ambiguous child lists ($order)', async ({ groupingFirst }) => {
+    const multiSort = new MultiSortPlugin();
+    const rows = [
+      {
+        id: 'p1',
+        name: 'Plan 1',
+        children: [
+          { id: 'Alpha', name: 'Plan 1 Alpha', kind: 'Alpha' },
+          { id: 'Beta', name: 'Plan 1 Beta', kind: 'Beta' },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Plan 2',
+        children: [
+          { id: 'id-charlie', name: 'Plan 2 Charlie', kind: 'Charlie' },
+          { id: 'id-delta', name: 'Plan 2 Delta', kind: 'Delta' },
+        ],
+      },
+    ];
+    const grid = await setup(
+      { groupOn: (row, { depth }) => (depth > 0 ? row.kind : null), defaultExpanded: true },
+      rows,
+      [
+        { field: 'name', header: 'Name' },
+        { field: 'id', header: 'ID', sortable: true },
+        { field: 'kind', header: 'Kind', sortable: true },
+      ],
+      groupingFirst,
+      [multiSort],
+    );
+
+    multiSort.setSortModel([{ field: 'kind', direction: 'desc' }]);
+    await nextFrame();
+
+    expect(labels(grid)).toEqual([
+      'Plan 1',
+      '[Beta]',
+      'Plan 1 Beta',
+      '[Alpha]',
+      'Plan 1 Alpha',
+      'Plan 2',
+      '[Delta]',
+      'Plan 2 Delta',
+      '[Charlie]',
+      'Plan 2 Charlie',
+    ]);
+  });
+
+  it('fills a missing grouped depth sort after filtering leaves only one inferred field', async () => {
+    const filtering = new FilteringPlugin();
+    const multiSort = new MultiSortPlugin();
+    const rows = [
+      { id: 'id-1', region: 'North', dept: 'Alpha', cohort: 'all', name: 'North Alpha', children: [{ id: 'child-1' }] },
+      { id: 'id-2', region: 'North', dept: 'Zulu', cohort: 'all', name: 'North Zulu', children: [{ id: 'child-2' }] },
+      { id: 'id-3', region: 'South', dept: 'Beta', cohort: 'all', name: 'South Beta', children: [{ id: 'child-3' }] },
+      {
+        id: 'North',
+        region: 'North',
+        dept: 'Alpha',
+        cohort: 'filtered',
+        name: 'North Alpha filtered',
+        children: [{ id: 'child-4' }],
+      },
+      {
+        id: 'North',
+        region: 'North',
+        dept: 'Zulu',
+        cohort: 'filtered',
+        name: 'North Zulu filtered',
+        children: [{ id: 'child-5' }],
+      },
+    ];
+    const grid = await setup(
+      { groupOn: (row, { depth }) => (depth === 0 ? [row.region, row.dept] : null), defaultExpanded: true },
+      rows,
+      [
+        { field: 'name', header: 'Name' },
+        { field: 'id', header: 'ID', sortable: true },
+        { field: 'region', header: 'Region', sortable: true },
+        { field: 'dept', header: 'Department', sortable: true },
+        { field: 'cohort', header: 'Cohort' },
+      ],
+      false,
+      [multiSort, filtering],
+    );
+    const grouping = grid.getPluginByName('groupingRows');
+
+    expect(
+      grouping?.onHeaderClick({ field: 'region', column: { field: 'region', sortable: true } } as HeaderClickEvent),
+    ).toBe(true);
+    multiSort.setSortModel([{ field: 'dept', direction: 'desc' }]);
+    await nextFrame();
+
+    filtering.setFilter('cohort', { type: 'text', operator: 'equals', value: 'filtered' });
+    await nextFrame();
+
+    expect(labels(grid).filter((label) => label.startsWith('['))).toEqual(['[North]', '[Zulu]', '[Alpha]']);
+  });
+
+  it('does not infer sort fields from tree children hidden by collapsed groups', async () => {
+    const multiSort = new MultiSortPlugin();
+    const groupOn = vi.fn((row, { depth }) => (depth === 0 ? row.region : row.kind));
+    const rows = [
+      { id: 'North', region: 'North', name: 'North 1', children: [{ id: 'a', kind: 'Alpha', name: 'Alpha' }] },
+      { id: 'North', region: 'North', name: 'North 2', children: [{ id: 'b', kind: 'Beta', name: 'Beta' }] },
+    ];
+    await setup(
+      { groupOn, defaultExpanded: false },
+      rows,
+      [
+        { field: 'name', header: 'Name' },
+        { field: 'id', header: 'ID', sortable: true },
+        { field: 'region', header: 'Region', sortable: true },
+        { field: 'kind', header: 'Kind', sortable: true },
+      ],
+      false,
+      [multiSort],
+    );
+
+    multiSort.setSortModel([{ field: 'kind', direction: 'desc' }]);
+    await nextFrame();
+
+    expect(groupOn.mock.calls.some(([, context]) => context.depth > 0)).toBe(false);
+  });
+
+  it('does not apply one parent’s grouped field sort to another parent’s groups', async () => {
+    const multiSort = new MultiSortPlugin();
+    const rows = [
+      {
+        id: 'p1',
+        name: 'Plan 1',
+        children: [
+          { id: 'Alpha', name: 'Plan 1 Alpha', kind: 'Alpha', status: 'Open' },
+          { id: 'Beta', name: 'Plan 1 Beta', kind: 'Beta', status: 'Closed' },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Plan 2',
+        children: [
+          { id: 'id-alpha', name: 'Plan 2 Alpha', kind: 'Alpha', status: 'Alpha' },
+          { id: 'id-zulu', name: 'Plan 2 Zulu', kind: 'Zulu', status: 'Zulu' },
+        ],
+      },
+    ];
+    const grid = await setup(
+      {
+        groupOn: (row, { depth, parent }) => (depth > 0 ? (parent?.id === 'p1' ? row.kind : row.status) : null),
+        defaultExpanded: true,
+      },
+      rows,
+      [
+        { field: 'name', header: 'Name' },
+        { field: 'id', header: 'ID', sortable: true },
+        { field: 'kind', header: 'Kind', sortable: true },
+        { field: 'status', header: 'Status', sortable: true },
+      ],
+      false,
+      [multiSort],
+    );
+
+    multiSort.setSortModel([{ field: 'status', direction: 'desc' }]);
+    await nextFrame();
+
+    expect(labels(grid).filter((label) => label.startsWith('['))).toEqual(['[Alpha]', '[Beta]', '[Zulu]', '[Alpha]']);
+  });
+
+  it('applies restored MultiSort direction to ambiguous grandchild lists', async () => {
+    const multiSort = new MultiSortPlugin();
+    const rows = [
+      {
+        id: 'p1',
+        name: 'Plan 1',
+        children: [
+          {
+            id: 's1',
+            name: 'Section 1',
+            children: [
+              { id: 'Alpha', name: 'Plan 1 Alpha', kind: 'Alpha' },
+              { id: 'Beta', name: 'Plan 1 Beta', kind: 'Beta' },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Plan 2',
+        children: [
+          {
+            id: 's2',
+            name: 'Section 2',
+            children: [
+              { id: 'id-charlie', name: 'Plan 2 Charlie', kind: 'Charlie' },
+              { id: 'id-delta', name: 'Plan 2 Delta', kind: 'Delta' },
+            ],
+          },
+        ],
+      },
+    ];
+    const grid = await setup(
+      { groupOn: (row, { depth }) => (depth > 1 ? row.kind : null), defaultExpanded: true },
+      rows,
+      [
+        { field: 'name', header: 'Name' },
+        { field: 'id', header: 'ID', sortable: true },
+        { field: 'kind', header: 'Kind', sortable: true },
+      ],
+      false,
+      [multiSort],
+    );
+
+    multiSort.setSortModel([{ field: 'kind', direction: 'desc' }]);
+    await nextFrame();
+
+    expect(labels(grid)).toEqual([
+      'Plan 1',
+      'Section 1',
+      '[Beta]',
+      'Plan 1 Beta',
+      '[Alpha]',
+      'Plan 1 Alpha',
+      'Plan 2',
+      'Section 2',
+      '[Delta]',
+      'Plan 2 Delta',
+      '[Charlie]',
+      'Plan 2 Charlie',
+    ]);
   });
 });
 

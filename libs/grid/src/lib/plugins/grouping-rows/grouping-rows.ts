@@ -156,13 +156,69 @@ export function buildGroupedRowModel({
   return flat;
 }
 
+const MAX_GROUP_FIELD_DISAMBIGUATION_ROWS = 8;
+
+/**
+ * Find the first row that produces a group path.
+ */
+function findGroupSample(
+  rows: any[],
+  groupOn: NonNullable<GroupingRowsConfig['groupOn']>,
+  context: GroupOnContext,
+): { row: any; path: unknown[]; index: number } | undefined {
+  for (let index = 0; index < rows.length; index++) {
+    const path = groupOn(rows[index], context);
+    if (!isUngroupedPath(path)) {
+      return {
+        row: rows[index],
+        path: Array.isArray(path) ? path : [path],
+        index,
+      };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Narrow ambiguous grouped fields across up to eight following sibling rows.
+ */
+// fallow-ignore-next-line complexity -- sparse grouped paths require incremental candidate narrowing by depth
+function resolveAmbiguousFields(
+  rows: any[],
+  startIndex: number,
+  groupOn: NonNullable<GroupingRowsConfig['groupOn']>,
+  context: GroupOnContext,
+  ambiguousFieldsByDepth: Map<number, string[]>,
+): Map<number, string> {
+  const resolvedFields = new Map<number, string>();
+  const endIndex = Math.min(rows.length, startIndex + MAX_GROUP_FIELD_DISAMBIGUATION_ROWS + 1);
+  for (let index = startIndex + 1; index < endIndex; index++) {
+    const path = groupOn(rows[index], context);
+    if (isUngroupedPath(path)) continue;
+
+    const groupPath = Array.isArray(path) ? path : [path];
+    for (const [depth, fields] of ambiguousFieldsByDepth) {
+      if (depth >= groupPath.length) continue;
+      const matchingFields = fields.filter((field) => rows[index][field] === groupPath[depth]);
+      if (matchingFields.length === 0) ambiguousFieldsByDepth.delete(depth);
+      else ambiguousFieldsByDepth.set(depth, matchingFields);
+    }
+
+    if (ambiguousFieldsByDepth.size === 0) break;
+  }
+
+  for (const [depth, fields] of ambiguousFieldsByDepth) {
+    if (fields.length === 1) resolvedFields.set(depth, fields[0]);
+  }
+
+  return resolvedFields;
+}
+
 /**
  * Discover which column field produces the group value at each depth level.
  *
- * Samples the first grouped row's `groupOn` output to get the group path, then checks
- * which column fields produce matching values for that row. This mapping allows
- * the plugin to apply user-invoked column sort directions to the correct group
- * depth levels.
+ * Maps each depth to a unique matching column field. When the first grouped row has
+ * a value collision, later grouped rows with that depth disambiguate the fields.
  *
  * @param context - Passed to `groupOn` (default: the root list).
  * @returns Map from depth index to column field name, or empty map if unmappable
@@ -173,29 +229,51 @@ export function resolveGroupFields(
   columnFields: string[],
   context: GroupOnContext = ROOT_CONTEXT,
 ): Map<number, string> {
-  const depthToField = new Map<number, string>();
-  let sampleRow: any;
-  let path: any = null;
-  for (const row of rows) {
-    path = groupOn(row, context);
-    if (!isUngroupedPath(path)) {
-      sampleRow = row;
-      break;
-    }
-  }
-  if (sampleRow === undefined) return depthToField;
-  if (!Array.isArray(path)) path = [path];
+  return resolveGroupFieldsForSort(rows, groupOn, columnFields, context).groupedFields;
+}
 
-  for (let depth = 0; depth < path.length; depth++) {
-    const groupValue = path[depth];
-    for (const field of columnFields) {
-      if (sampleRow[field] === groupValue) {
-        depthToField.set(depth, field);
-        break;
-      }
+/**
+ * Resolve strict group fields and sort-only fields disambiguated by active sort columns.
+ */
+export function resolveGroupFieldsForSort(
+  rows: any[],
+  groupOn: NonNullable<GroupingRowsConfig['groupOn']>,
+  columnFields: string[],
+  context: GroupOnContext = ROOT_CONTEXT,
+  preferredSortFields: readonly string[] = [],
+): { groupedFields: Map<number, string>; sortFields: Map<number, string> } {
+  const depthToField = new Map<number, string>();
+  const sample = findGroupSample(rows, groupOn, context);
+  if (!sample) return { groupedFields: depthToField, sortFields: new Map() };
+
+  const matchingFieldsByDepth = sample.path.map((groupValue) =>
+    columnFields.filter((field) => sample.row[field] === groupValue),
+  );
+  const ambiguousFieldsByDepth = new Map<number, string[]>();
+  for (let depth = 0; depth < matchingFieldsByDepth.length; depth++) {
+    const fields = matchingFieldsByDepth[depth];
+    if (fields.length === 1) depthToField.set(depth, fields[0]);
+    else if (fields.length > 1) ambiguousFieldsByDepth.set(depth, fields);
+  }
+
+  if (ambiguousFieldsByDepth.size > 0) {
+    for (const [depth, field] of resolveAmbiguousFields(rows, sample.index, groupOn, context, ambiguousFieldsByDepth)) {
+      depthToField.set(depth, field);
     }
   }
-  return depthToField;
+
+  const sortDepthToField = new Map(depthToField);
+  const preferred = new Set(preferredSortFields);
+  for (const [depth, fields] of ambiguousFieldsByDepth) {
+    if (fields.length > 1) {
+      const matches = fields.filter((field) => preferred.has(field));
+      if (matches.length === 1) sortDepthToField.set(depth, matches[0]);
+    }
+  }
+
+  const sortByDepth = (fields: Map<number, string>) =>
+    new Map([...fields].sort(([leftDepth], [rightDepth]) => leftDepth - rightDepth));
+  return { groupedFields: sortByDepth(depthToField), sortFields: sortByDepth(sortDepthToField) };
 }
 
 /**

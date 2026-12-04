@@ -293,6 +293,11 @@ export class MyGridComponent {
 
 See [`GroupingRowsConfig`](./interfaces/groupingrowsconfig/) for the full list of options and their defaults.
 
+To sort groups from a column header, the group values must correspond to that column's
+values and identify it uniquely. For collisions, GroupingRows checks the first grouped
+row and up to eight following sibling rows. It leaves the depth unmapped if those rows
+disagree or multiple columns still match.
+
 ### Default Expanded Options
 
 The `defaultExpanded` option controls which groups are expanded on initial render:

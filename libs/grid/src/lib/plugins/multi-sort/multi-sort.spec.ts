@@ -77,6 +77,20 @@ describe('multiSort', () => {
   });
 
   describe('applySorts', () => {
+    it('sorts by a dotted (nested) field path (#770)', () => {
+      const rows = [
+        { id: 1, address: { city: 'Oslo' } },
+        { id: 2, address: { city: 'Bergen' } },
+        { id: 3, address: { city: 'Tromsø' } },
+        { id: 4, address: { city: 'Alta' } },
+      ];
+      const cols = [{ field: 'address.city', sortable: true }] as ColumnConfig<(typeof rows)[number]>[];
+
+      const result = applySorts(rows, [{ field: 'address.city', direction: 'asc' }], cols);
+
+      expect(result.map((r) => r.address.city)).toEqual(['Alta', 'Bergen', 'Oslo', 'Tromsø']);
+    });
+
     interface TestRow {
       name: string;
       age: number;

@@ -4,7 +4,7 @@
  * Pure functions for multi-column sorting operations.
  */
 
-import { resolveCellValue } from '../../core/internal/value-accessor';
+import { createFieldReader, isPlainField, resolveCellValue } from '../../core/internal/value-accessor';
 import type { ColumnConfig } from '../../core/types';
 import type { SortModel } from './types';
 
@@ -53,11 +53,13 @@ export function sortRowsInPlace<TRow = unknown>(rows: TRow[], sorts: SortModel[]
     // Pre-bind the value getter per link so the hot comparator path doesn't
     // re-evaluate `column?.valueAccessor` on every pair comparison. For the
     // common case (no valueAccessor) this collapses to a single property read.
-    // Documented precedence: sortComparator → valueAccessor → field.
+    // Documented precedence: sortComparator → valueAccessor → field (dotted paths via the field reader).
     const field = sort.field;
     const getValue: (row: TRow) => unknown = col?.valueAccessor
       ? (row: TRow) => resolveCellValue(row, col)
-      : (row: TRow) => (row as Record<string, unknown>)[field];
+      : isPlainField(field)
+        ? (row: TRow) => (row as Record<string, unknown>)[field]
+        : createFieldReader(field);
     return {
       field,
       asc: sort.direction === 'asc',

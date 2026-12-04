@@ -342,6 +342,13 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   #gridModeEditLocked = false;
 
   /**
+   * Grid mode: true for the task in which `#onTabKey` left a boundary Tab to the browser (#882).
+   * The host precedes its descendants in tab order, so that Tab can land on one of our editors;
+   * `focusin` must accept it rather than bounce focus back to the host (which looped forever).
+   */
+  #gridModeTabYielded = false;
+
+  /**
    * When true, only a single cell is being edited (triggered by F2 or `beginCellEdit`).
    * Tab and Arrow keys commit and close the editor instead of navigating to adjacent cells.
    */
@@ -658,11 +665,15 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
         if (target === this.gridElement) return;
         const cell = this.#gridModeEditorCell(target);
         if (cell) {
-          // If edit is locked (navigation mode), blur the input immediately
+          // If edit is locked (navigation mode), blur the input immediately — unless the browser
+          // moved focus here for a boundary Tab we yielded: that is the user tabbing on (#882).
           if (this.#gridModeEditLocked) {
-            target.blur();
-            this.gridElement.focus();
-            return;
+            if (!this.#gridModeTabYielded) {
+              target.blur();
+              this.gridElement.focus();
+              return;
+            }
+            this.#gridModeEditLocked = false;
           }
 
           // Snapshot cell value on initial focus or when moving to a different cell.
@@ -813,6 +824,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     this.#editorValueCallbacks.clear();
     this.#gridModeInputFocused = false;
     this.#gridModeEditLocked = false;
+    this.#gridModeTabYielded = false;
     this.#gridModeCellSnapshot = null;
     this.#singleCellEdit = false;
     this.#seededFromAttr = new WeakSet<HTMLElement>();
@@ -1105,9 +1117,14 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       event.preventDefault();
       return true;
     }
-    // Grid mode owns Tab between editable cells. At a boundary, stop core navigation
-    // (which could move to a read-only cell) but leave the browser default enabled.
-    return this.#isGridMode;
+    // At a boundary, claim the key without cancelling it: core navigation must not step onto a
+    // read-only cell (in row mode, the edit just closed), and the browser moves focus on.
+    if (this.#isGridMode) {
+      // The browser moves focus after this keydown, within the same task.
+      this.#gridModeTabYielded = true;
+      setTimeout(() => (this.#gridModeTabYielded = false));
+    }
+    return true;
   }
 
   /** Space: toggle boolean cells (only when not editing — editors own their own space). */
@@ -1638,9 +1655,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (!editable) return;
 
     // Skip if already has editor
-    if (cellElement.classList.contains('editing')) {
-      return;
-    }
+    if (cellElement.classList.contains('editing')) return;
 
     // Inject editor (don't track in editingCells - we're always editing in grid mode)
     // Pass rowElement so incrementEditingCount works even when cell is in a DocumentFragment
@@ -2388,9 +2403,9 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     const cellEl = this.#getCell(focusRow, focusCol);
 
     if (cellEl?.classList.contains('editing')) {
-      this.#gridModeEditLocked = false;
       const editor = cellEl.querySelector(FOCUSABLE_EDITOR_SELECTOR) as HTMLElement | null;
       if (editor) {
+        this.#gridModeEditLocked = false; // Unlock edit mode - user pressed Enter
         editor.focus();
         this.#gridModeInputFocused = true;
         // Select all text in text inputs for quick replacement
@@ -2404,7 +2419,9 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   /**
    * Handle Tab/Shift+Tab navigation while editing.
    * Moves to next/previous editable cell, staying in edit mode.
-   * Wraps to next/previous row when reaching row boundaries.
+   * Wraps to the nearest row with an editable cell when reaching row boundaries.
+   * Returns `false` at a boundary (nothing editable left in that direction); row mode then
+   * commits and closes the row edit so the key can move focus on.
    */
   #handleTabNavigation(forward: boolean): boolean {
     const internalGrid = this.#internalGrid;
@@ -2438,16 +2455,15 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       return true;
     }
 
-    // Can move to adjacent row?
-    const nextRow = currentRow + (forward ? 1 : -1);
-    if (nextRow >= 0 && nextRow < rows.length) {
-      const nextRowData = rows[nextRow] as T;
-      // Compute editable columns for the next row
-      const nextEditableCols = this.#editableColumns(nextRowData);
-      if (nextEditableCols.length === 0) {
-        if (!this.#isGridMode) this.#exitRowEdit(currentRow, false);
-        return false; // Next row has no editable cells
-      }
+    // Nearest row in the Tab direction with an editable cell — rows without one are skipped.
+    const step = forward ? 1 : -1;
+    let nextRow = currentRow + step;
+    let nextEditableCols: ColumnConfig<T>[] = [];
+    for (; nextRow >= 0 && nextRow < rows.length; nextRow += step) {
+      nextEditableCols = this.#editableColumns(rows[nextRow] as T);
+      if (nextEditableCols.length > 0) break;
+    }
+    if (nextEditableCols.length > 0) {
       const target = forward ? nextEditableCols[0] : nextEditableCols[nextEditableCols.length - 1];
 
       // In grid mode, just move focus (all rows are always editable)

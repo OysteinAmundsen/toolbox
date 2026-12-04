@@ -781,7 +781,7 @@ onMounted(() => {
   }
 
   // Pass type defaults to the adapter
-  adapter.setTypeDefaults(typeDefaults ?? null);
+  adapter.setTypeDefaults(typeDefaults ?? null, grid);
 
   // Subscribe to grid events and store unsubscribe functions
   // Subscribe to all grid events and forward as Vue emits
@@ -969,8 +969,9 @@ watch(
 watch(
   () => typeDefaults,
   (newTypeDefaults) => {
-    const adapter = ensureAdapterRegistered();
-    adapter.setTypeDefaults(newTypeDefaults ?? null);
+    const grid = gridRef.value;
+    if (!grid) return;
+    ensureAdapterRegistered().setTypeDefaults(newTypeDefaults ?? null, grid);
   },
   { deep: true },
 );

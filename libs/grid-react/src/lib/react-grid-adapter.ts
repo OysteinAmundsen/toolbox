@@ -473,15 +473,23 @@ export class GridAdapter implements FrameworkAdapter {
    */
   private editorBeforeCloseUnsubs = new Map<string, () => void>();
   private typeDefaults: TypeDefaultsMap | null = null;
+  // One shared adapter serves every DataGrid, so each grid's provider map is kept
+  // separately; sibling grids under different providers must not overwrite each other (#957).
+  private typeDefaultsByGrid = new WeakMap<HTMLElement, TypeDefaultsMap | null>();
 
   /**
    * Sets the type defaults map for this adapter.
-   * Called by DataGrid when it receives type defaults from context.
+   * Called by DataGrid with its nearest `GridTypeProvider` map and its grid element.
+   * Without `gridEl`, sets the fallback map used by grids that never registered one.
    *
    * @internal
    */
-  setTypeDefaults(defaults: TypeDefaultsMap | null): void {
-    this.typeDefaults = defaults;
+  setTypeDefaults(defaults: TypeDefaultsMap | null, gridEl?: HTMLElement): void {
+    if (gridEl) {
+      this.typeDefaultsByGrid.set(gridEl, defaults);
+    } else {
+      this.typeDefaults = defaults;
+    }
   }
 
   /**
@@ -831,13 +839,15 @@ export class GridAdapter implements FrameworkAdapter {
    * ```
    */
   getTypeDefault<TRow = unknown>(type: string, gridEl?: HTMLElement): TypeDefault<TRow> | undefined {
-    if (!this.typeDefaults) {
+    const defaults =
+      gridEl && this.typeDefaultsByGrid.has(gridEl) ? this.typeDefaultsByGrid.get(gridEl) : this.typeDefaults;
+    if (!defaults) {
       return undefined;
     }
 
     // TypeDefault stored in registry uses unknown since it's framework-agnostic storage.
     // We cast to TRow for type-safe usage at consumption time.
-    const reactDefault = this.typeDefaults[type] as ReactTypeDefault<TRow> | undefined;
+    const reactDefault = defaults[type] as ReactTypeDefault<TRow> | undefined;
     if (!reactDefault) {
       return undefined;
     }

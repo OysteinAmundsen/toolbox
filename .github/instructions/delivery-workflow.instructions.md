@@ -191,7 +191,7 @@ Invoking `/next [issue]` is explicit consent, for the one issue it selects and t
 
 ### Always allowed (local writes)
 
-- `git add`, `git restore`, `git stash`
+- `git add`, `git restore`, `git stash` — but the stash stack is **shared by every worktree** of this repo, and parallel agent sessions use it. Never `git stash pop` / bare `git stash drop`: another session's entry may now be `stash@{0}`. Prefer copying files aside (`git show HEAD:<path>` for a red-check). If you must stash, record `git rev-parse stash@{0}` right after the push, `git stash apply <sha>`, then drop the ref whose SHA matches.
 - `git checkout <existing-local-branch>`, `git switch -c <new-local-branch>`
 - `git merge` / `git rebase` between **local** branches when the user asked
 - `git branch -d <local-branch>` (only if the user asked for the cleanup)

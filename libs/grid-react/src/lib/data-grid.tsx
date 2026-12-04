@@ -633,10 +633,11 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
     getRowIdRef.current = processedGridConfig?.getRowId as ((row: TRow) => string) | undefined;
   }, [processedGridConfig]);
 
-  // Sync type defaults to the global adapter
+  // Sync this grid's type defaults to the shared adapter
   useEffect(() => {
-    const adapter = ensureAdapterRegistered();
-    adapter.setTypeDefaults(typeDefaults);
+    const grid = gridRef.current;
+    if (!grid) return;
+    ensureAdapterRegistered().setTypeDefaults(typeDefaults, grid);
   }, [typeDefaults]);
 
   // Sync rows — with smart diffing when getRowId is configured.
@@ -923,7 +924,7 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
               // the grid's first merge already inherits them (#942). The mount effect below
               // re-asserts the adapter; a later attach would rebuild populated columns.
               const adapter = ensureAdapterRegistered();
-              adapter.setTypeDefaults(typeDefaults);
+              adapter.setTypeDefaults(typeDefaults, grid);
               (grid as any).__frameworkAdapter = adapter;
               // Use processedGridConfig which has React renderers/editors wrapped as DOM functions
               if (processedGridConfig) {

@@ -23,6 +23,7 @@ import '../features/server-side';
 import TbwGrid from './TbwGrid.vue';
 import { clearFeaturePropKeys, getFeaturePropKeys, registerFeaturePropKey } from './feature-prop-keys';
 import type { FeatureName } from './feature-registry';
+import { GridTypeProvider } from './grid-type-registry';
 import { getTeleportManager, renderToContainer } from './teleport-bridge';
 import { useGrid } from './use-grid';
 
@@ -76,6 +77,37 @@ describe('TbwGrid integration', () => {
     const tm = getTeleportManager(gridEl!);
     expect(tm).not.toBeNull();
     expect(typeof tm!.renderTeleport).toBe('function');
+  });
+
+  it('keeps each grid on its own GridTypeProvider when sibling grids use different providers (#957)', async () => {
+    const rows = [{ id: 1, price: 5 }];
+    const columns = [{ field: 'price', type: 'money' }];
+    const grid = () => h(TbwGrid, { rows, columns });
+    const provided = (prefix: string) =>
+      h(GridTypeProvider, { defaults: { money: { format: (v: unknown) => `${prefix} ${v}` } } }, { default: grid });
+    app = createApp({
+      setup: () => () => [
+        h('div', { class: 'a' }, [provided('AAA')]),
+        h('div', { class: 'b' }, [provided('BBB')]),
+        h('div', { class: 'c' }, [grid()]),
+      ],
+    });
+    app.mount(mountEl);
+
+    const text = (cls: string) => mountEl.querySelector(`.${cls} tbw-grid`)?.textContent ?? '';
+    await vi.waitFor(() => {
+      expect(text('a')).toContain('AAA 5');
+      expect(text('b')).toContain('BBB 5');
+    });
+    // Re-render every grid after all three have synced their (shared) adapter.
+    mountEl.querySelectorAll<DataGridElement>('tbw-grid').forEach((el) => (el.rows = [{ id: 1, price: 6 }]));
+    await vi.waitFor(() => {
+      expect(text('a')).toContain('AAA 6');
+      expect(text('b')).toContain('BBB 6');
+      expect(text('c')).toContain('6');
+    });
+    expect(text('a')).not.toContain('BBB');
+    expect(text('c')).not.toMatch(/AAA|BBB/);
   });
 
   it.each([false, undefined])('removes the last feature when filtering becomes %s', async (disabled) => {

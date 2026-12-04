@@ -552,6 +552,9 @@ export class GridAdapter implements FrameworkAdapter {
    */
   private editorBeforeCloseUnsubs: Map<HTMLElement, () => void> = new Map();
   private typeDefaults: TypeDefaultsMap | null = null;
+  // One shared adapter serves every TbwGrid, so each grid's provider map is kept
+  // separately; sibling grids under different providers must not overwrite each other (#957).
+  private typeDefaultsByGrid = new WeakMap<HTMLElement, TypeDefaultsMap | null>();
 
   // #region Config Processing
 
@@ -1090,12 +1093,17 @@ export class GridAdapter implements FrameworkAdapter {
 
   /**
    * Sets the type defaults map for this adapter.
-   * Called by TbwGrid when it receives type defaults from context.
+   * Called by TbwGrid with its nearest `GridTypeProvider` map and its grid element.
+   * Without `gridEl`, sets the fallback map used by grids that never registered one.
    *
    * @internal
    */
-  setTypeDefaults(defaults: TypeDefaultsMap | null): void {
-    this.typeDefaults = defaults;
+  setTypeDefaults(defaults: TypeDefaultsMap | null, gridEl?: HTMLElement): void {
+    if (gridEl) {
+      this.typeDefaultsByGrid.set(gridEl, defaults);
+    } else {
+      this.typeDefaults = defaults;
+    }
   }
 
   /**
@@ -1373,12 +1381,14 @@ export class GridAdapter implements FrameworkAdapter {
    * </template>
    * ```
    */
-  getTypeDefault<TRow = unknown>(type: string, _gridEl?: HTMLElement): BaseTypeDefault<TRow> | undefined {
-    if (!this.typeDefaults) {
+  getTypeDefault<TRow = unknown>(type: string, gridEl?: HTMLElement): BaseTypeDefault<TRow> | undefined {
+    const defaults =
+      gridEl && this.typeDefaultsByGrid.has(gridEl) ? this.typeDefaultsByGrid.get(gridEl) : this.typeDefaults;
+    if (!defaults) {
       return undefined;
     }
 
-    const vueDefault = this.typeDefaults[type] as TypeDefault<TRow> | undefined;
+    const vueDefault = defaults[type] as TypeDefault<TRow> | undefined;
     if (!vueDefault) {
       return undefined;
     }
@@ -1404,7 +1414,7 @@ export class GridAdapter implements FrameworkAdapter {
     // type-default filter panels are dropped silently (filtering itself also
     // requires the feature import, so this is not a new precondition).
     if (filterPanelRenderer && filterPanelTypeDefaultBridge) {
-      typeDefault.filterPanelRenderer = filterPanelTypeDefaultBridge(filterPanelRenderer, _gridEl, this.bridgeContext);
+      typeDefault.filterPanelRenderer = filterPanelTypeDefaultBridge(filterPanelRenderer, gridEl, this.bridgeContext);
     }
 
     return typeDefault;

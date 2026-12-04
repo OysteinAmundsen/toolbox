@@ -54,9 +54,6 @@ function isInsideMenu(e: Event): boolean {
   return target instanceof Element && target.closest('.tbw-context-menu') !== null;
 }
 
-/** Clicks that started inside a menu, recorded in the capture phase. */
-const menuClicks = new WeakSet<Event>();
-
 /** Default menu items when none are configured */
 const defaultItems: ContextMenuItem[] = [
   {
@@ -403,20 +400,15 @@ export class ContextMenuPlugin extends BaseGridPlugin<ContextMenuConfig> {
 
       // Close menu on click outside. Clicks inside the menu belong to it — a disabled
       // item, a flyout parent, or interactive `subPanel` content must not close it.
-      // Classified while capturing, before any handler can detach the target.
+      // Decided while capturing: before any handler can detach the target, and before
+      // a handler that calls `stopPropagation()` (e.g. a header filter button) can
+      // hide the click from the document (#972).
       document.addEventListener(
         'click',
         (e: MouseEvent) => {
-          if (isInsideMenu(e)) menuClicks.add(e);
+          if (!isInsideMenu(e)) closeAllMenus();
         },
         { capture: true, signal },
-      );
-      document.addEventListener(
-        'click',
-        (e: MouseEvent) => {
-          if (!menuClicks.has(e)) closeAllMenus();
-        },
-        { signal },
       );
 
       // Close on escape — the innermost open flyout first (e.g. one opened by hover

@@ -1901,6 +1901,28 @@ describe('contextMenu', () => {
       expect(cleanup).toHaveBeenCalledTimes(1);
     });
 
+    it('closes on an outside click whose handler stops propagation (#972)', () => {
+      const filterButton = document.createElement('button');
+      filterButton.addEventListener('click', (e) => e.stopPropagation());
+      document.body.appendChild(filterButton);
+
+      filterButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+      expect(plugin.isMenuOpen()).toBe(false);
+      expect(document.querySelector('.tbw-context-menu')).toBeNull();
+    });
+
+    it('keeps a menu opened by the outside click handler itself', () => {
+      const moreButton = document.createElement('button');
+      moreButton.addEventListener('click', () => plugin.showMenu(10, 10, { rowIndex: 0, field: 'id' }));
+      document.body.appendChild(moreButton);
+
+      moreButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+      expect(plugin.isMenuOpen()).toBe(true);
+      expect(document.querySelectorAll('.tbw-context-menu')).toHaveLength(1);
+    });
+
     it('runs the subPanel cleanup on hideMenu', () => {
       plugin.hideMenu();
       expect(cleanup).toHaveBeenCalledTimes(1);

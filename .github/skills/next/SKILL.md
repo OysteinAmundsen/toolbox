@@ -129,6 +129,12 @@ the blocker instead.
 1. Read the whole pick: `gh issue view <n> --comments`.
 2. Run the **Step 0 Issue Evaluation** (`delivery-workflow.instructions.md`). Also check that the issue
    fits one PR and needs no unresolved design decision.
+   - **State-surface gate.** If the fix needs new long-lived state that must stay consistent across async
+     boundaries or re-entrant calls (request tokens, caches, replay/pending flags, held events), first
+     look for a narrower contract: apply the result only where the caller can wait, document the rest as
+     unsupported, or delegate to an existing plugin (e.g. ServerSidePlugin for server-owned ordering).
+     Implement the narrow contract and write its boundary into the PR body (see `/qa-pr` → "Contract
+     boundary"). An issue's "Proposed fix" is a suggestion, not a spec (#743).
 3. **Rejected** (fails Step 0, needs a decision, too big, or `existingRemoteBranches` holds unmerged work)
    → do not implement. Note the reason and take the next issue in the urgency table. After three
    rejections, stop and report. Do **not** comment on the issue (outside consent). Put the suggested
@@ -235,8 +241,9 @@ preflight (`HEAD` == `headRefOid`), and script details. Each round:
 
 **Termination.** Quit at step 7 when there are no threads. Also quit when every thread in a round was a
 pushback that changed no code: re-reviewing an unchanged commit only re-litigates (same rule as `/qa-pr`).
-Do not stop after a fixed number of rounds. Continue repeating the review loop until Copilot has no
-unresolved threads. Follow `/qa-pr` for timeout handling and all other termination behavior.
+Keep repeating the review loop until Copilot has no unresolved threads, up to the `/qa-pr` **round cap of
+20**; apply its **divergence check** from round 3 (stop and report rather than keep patching a design the
+reviewer keeps breaking). Follow `/qa-pr` for timeout handling and all other termination behavior.
 
 ## Final message
 

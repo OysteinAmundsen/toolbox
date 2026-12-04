@@ -2941,6 +2941,17 @@ export interface GridConfig<TRow = any, TField extends string = ColumnFieldKey<T
    *
    * Return the sorted array (sync) or a Promise that resolves to it (async).
    *
+   * **Async handlers** are applied to the sort the user or `grid.sort()` requested: only the
+   * latest request's result is applied, and if the latest request rejects the grid logs `TBW065`
+   * and clears the sort. Return the original row objects in sorted order: the order is carried
+   * across later view changes by row identity, so a result of row copies is lost on the next
+   * rebuild. Row-model rebuilds (filter changes, `requestRender()`, row inserts) cannot wait for a
+   * Promise: they keep the current row order, append rows the view doesn't have yet, and don't call
+   * the handler again for the same sort. Replacing `rows` shows the new data in its own order —
+   * call `grid.sort(field, direction)` to request it sorted. Sorting that a rebuild must start on
+   * its own (an async `initialSort`, GroupingRows/Tree) is not supported with an async handler —
+   * use `ServerSideConfig.dataSource` for server-owned ordering.
+   *
    * @example
    * ```ts
    * // Replace the entire client-side sort engine with a custom stable sort

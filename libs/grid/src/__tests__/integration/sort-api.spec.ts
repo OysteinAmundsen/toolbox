@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../lib/core/grid';
 import '../../lib/features/filtering';
 import { EditingPlugin } from '../../lib/plugins/editing';
@@ -554,5 +554,175 @@ describe('grid.sort() API', () => {
     expect(phases).toContain(4); // RenderPhase.ROWS — delegated clear
     expect(grid.sortModel).toBeNull();
     expect(shape()).toEqual(unsorted);
+  });
+});
+
+describe('async sortHandler (#743)', () => {
+  type Row = { id: number; v: number; w: number; keep?: boolean };
+  const source = (): Row[] => [
+    { id: 3, v: 3, w: 1, keep: true },
+    { id: 1, v: 1, w: 3, keep: true },
+    { id: 2, v: 2, w: 5, keep: false },
+    { id: 5, v: 5, w: 2, keep: true },
+    { id: 4, v: 4, w: 4, keep: true },
+  ];
+  const byField = (rows: Row[], field: string, dir: number) =>
+    [...rows].sort((a, b) => ((a as any)[field] - (b as any)[field]) * dir);
+
+  /** Async handler whose responses the test settles explicitly, in any order. */
+  function deferredHandler() {
+    const calls: { resolve: () => void; reject: (e: unknown) => void }[] = [];
+    const handler = vi.fn((rows: Row[], state: { field: string; direction: 1 | -1 }) => {
+      const sorted = byField(rows, state.field, state.direction);
+      return new Promise<Row[]>((resolve, reject) => calls.push({ resolve: () => resolve(sorted), reject }));
+    });
+    return { handler, calls };
+  }
+
+  async function mount(config: Record<string, unknown> = {}) {
+    const grid = document.createElement('tbw-grid') as any;
+    grid.gridConfig = { columns: [{ field: 'id' }, { field: 'v' }, { field: 'w' }, { field: 'keep' }], ...config };
+    grid.rows = source();
+    document.body.appendChild(grid);
+    await waitUpgrade(grid);
+    return grid;
+  }
+
+  const ids = (grid: any) => grid._rows.map((r: Row) => r.id);
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('applies only the latest request when responses arrive out of order', async () => {
+    const { handler, calls } = deferredHandler();
+    const grid = await mount({ sortHandler: handler });
+
+    grid.sort('v', 'asc');
+    grid.sort('w', 'desc');
+    calls[1].resolve();
+    await nextFrame(2);
+    calls[0].resolve(); // stale `v asc` response arrives last
+    await nextFrame(2);
+
+    expect(grid.sortModel).toEqual({ field: 'w', direction: 'desc' });
+    expect(ids(grid)).toEqual([2, 4, 1, 5, 3]);
+  });
+
+  it('keeps the sorted view across rebuilds without calling the handler again', async () => {
+    const { handler, calls } = deferredHandler();
+    const grid = await mount({ sortHandler: handler });
+
+    grid.sort('v', 'asc');
+    calls[0].resolve();
+    await nextFrame(2);
+    grid.requestRender();
+    await nextFrame(2);
+    grid.requestRender();
+    await nextFrame(2);
+
+    expect(ids(grid)).toEqual([1, 2, 3, 4, 5]);
+    expect(grid.sortModel).toEqual({ field: 'v', direction: 'asc' });
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('orders the current rows when the view changed while the request was pending', async () => {
+    const { handler, calls } = deferredHandler();
+    const grid = await mount({ sortHandler: handler, features: { filtering: true } });
+
+    grid.sort('v', 'desc');
+    grid.getPluginByName('filtering').setFilter('keep', { type: 'boolean', operator: 'equals', value: true });
+    await nextFrame(2);
+    await grid.insertRow(0, { id: 6, v: 0, w: 0, keep: true }, false);
+    calls[0].resolve(); // computed over the unfiltered view without row 6
+    await nextFrame(2);
+
+    expect(ids(grid)).toEqual([5, 4, 3, 1, 6]);
+  });
+
+  it('keeps sorting synchronous columns of a mixed handler on rebuilds', async () => {
+    const handler = vi.fn((rows: Row[], state: { field: string; direction: 1 | -1 }) =>
+      state.field === 'w'
+        ? Promise.resolve(byField(rows, 'w', state.direction))
+        : byField(rows, state.field, state.direction),
+    );
+    const grid = await mount({ sortHandler: handler });
+
+    grid.sort('w', 'asc');
+    await nextFrame(2);
+    grid.sort('v', 'desc');
+    grid.rows = source();
+    await nextFrame(2);
+
+    expect(ids(grid)).toEqual([5, 4, 3, 2, 1]);
+  });
+
+  it('clears the sort and warns when the latest request rejects', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { handler, calls } = deferredHandler();
+    const grid = await mount({ sortHandler: handler });
+    const events: unknown[] = [];
+    grid.addEventListener('sort-change', (e: CustomEvent) => events.push(e.detail));
+
+    grid.sort('v', 'asc');
+    calls[0].reject(Object.create(null));
+    await nextFrame(2);
+
+    expect(grid.sortModel).toBeNull();
+    expect(ids(grid)).toEqual([3, 1, 2, 5, 4]);
+    expect(events).toEqual([{ field: 'v', direction: 0 }]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('TBW065'));
+  });
+
+  it('calls the handler on rebuilds again once the same sort returns synchronously', async () => {
+    let async = true;
+    const handler = vi.fn((rows: Row[], state: { field: string; direction: 1 | -1 }) => {
+      const sorted = byField(rows, state.field, state.direction);
+      return async ? Promise.resolve(sorted) : sorted;
+    });
+    const grid = await mount({ sortHandler: handler });
+
+    grid.sort('v', 'desc');
+    await nextFrame(2);
+    async = false; // e.g. a cache hit
+    grid.sort('v', 'desc');
+    grid.requestRender();
+    await nextFrame(2);
+
+    expect(handler).toHaveBeenCalledTimes(3);
+  });
+
+  it('clears the sort even when the rejection reason cannot be read', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { handler, calls } = deferredHandler();
+    const grid = await mount({ sortHandler: handler });
+    const reason = new Error();
+    Object.defineProperty(reason, 'message', {
+      get() {
+        throw new Error('getter');
+      },
+    });
+
+    grid.sort('v', 'asc');
+    calls[0].reject(reason);
+    await nextFrame(2);
+
+    expect(grid.sortModel).toBeNull();
+  });
+
+  it('ignores rejections of superseded and rebuild-issued requests', async () => {
+    const { handler, calls } = deferredHandler();
+    const grid = await mount({ sortHandler: handler, initialSort: { field: 'v', direction: 'asc' } });
+
+    calls[0].reject(new Error('initialSort request')); // rebuild-issued: swallowed
+    grid.sort('v', 'desc');
+    grid.sort('w', 'asc');
+    calls[1].reject(new Error('aborted'));
+    calls[2].resolve();
+    await nextFrame(2);
+
+    expect(grid.sortModel).toEqual({ field: 'w', direction: 'asc' });
+    expect(ids(grid)).toEqual([3, 5, 1, 4, 2]);
   });
 });

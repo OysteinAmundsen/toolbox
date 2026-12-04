@@ -193,9 +193,28 @@ git status --porcelain
    - **Nothing to fix** (no new threads, or every thread was answered with a pushback or a reply that
      changed no code) → **quit**. Re-requesting a review of an unchanged commit only re-litigates
      pushbacks.
+   - **Round cap: 20.** After round 20, stop and report to the user even if threads remain — the loop
+     is no longer converging (PR #915 ran ~150 rounds).
 
 Record a theme the reviewer raises again after a pushback as a `DECIDED` entry, so later pushbacks can
 cite it (PR #644: duplicate column `field` values).
+
+### Divergence check (every round from round 3)
+
+Before fixing, count this round's threads that target **code written to answer an earlier round**. If
+that is half or more, or the thread count has not dropped for two rounds, the design — not the code — is
+the problem: stop fixing threads, report the trend to the user, and propose a narrower contract (fewer
+states, a documented boundary, or delegation to an existing plugin). Async/concurrency fixes are the
+usual cause: each new guard (token, cache, replay flag, held event, freshness snapshot) multiplies the
+interleavings the reviewer can construct (#743: PR #915 and PR #925 v1 were both replaced by a narrow
+contract).
+
+### Contract boundary (write it before the first review)
+
+State in the PR body — and in the `DECIDED` entry — what the change guarantees **and what it does not**
+(e.g. "config changes / re-entrant handlers / listeners mutating the grid mid-request are out of
+scope"). A thread whose trigger needs an out-of-boundary interleaving is a pushback citing the boundary,
+not a fix: fixing it adds code that becomes the next round's target.
 
 **Final message:** one line per round (threads fixed / pushed back, pushed SHA), the final review's
 verdict, and the `📦` line naming the amended commit's subject, marked as already pushed.

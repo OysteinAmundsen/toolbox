@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.7.0](https://github.com/OysteinAmundsen/toolbox/compare/grid-angular-2.6.5...grid-angular-2.7.0) (2026-12-04)
+
+
+### Features
+
+* **grid-angular/grid-vue:** accept an explicit grid target in feature accessors ([#891](https://github.com/OysteinAmundsen/toolbox/issues/891)) ([#986](https://github.com/OysteinAmundsen/toolbox/issues/986)) ([55071ee](https://github.com/OysteinAmundsen/toolbox/commit/55071ee047c051f4d94b19fe721f0d5161dc1e1d))
+
+
+### Bug Fixes
+
+* **grid-angular:** commit BaseGridEditor edits once with an explicit (commit) binding ([#817](https://github.com/OysteinAmundsen/toolbox/issues/817)) ([#943](https://github.com/OysteinAmundsen/toolbox/issues/943)) ([a86783d](https://github.com/OysteinAmundsen/toolbox/commit/a86783d844c01279e16c7371b3fe98f8c4e84d8d))
+* **grid-react:** apply columns-prop renderers, GridTypeProvider format and deprecate onRowsChange ([#828](https://github.com/OysteinAmundsen/toolbox/issues/828)) ([#944](https://github.com/OysteinAmundsen/toolbox/issues/944)) ([6cd254a](https://github.com/OysteinAmundsen/toolbox/commit/6cd254a4a473692d1a1476f1d16db29fd1042bee))
+* **grid-vue:** resolve the grid for composables called in the component that renders TbwGrid ([#834](https://github.com/OysteinAmundsen/toolbox/issues/834)) ([#945](https://github.com/OysteinAmundsen/toolbox/issues/945)) ([99cf9e0](https://github.com/OysteinAmundsen/toolbox/commit/99cf9e0b56a3b8c965c49dd40273b69d62ea0707))
+* **grid:** make every plugin icon themable; submenu arrow supports -mask ([#938](https://github.com/OysteinAmundsen/toolbox/issues/938)) ([#941](https://github.com/OysteinAmundsen/toolbox/issues/941)) ([292ba97](https://github.com/OysteinAmundsen/toolbox/commit/292ba97e2e1ce6ba5d89cce460c765432b8fcf0a))
+
 ## [2.6.5](https://github.com/OysteinAmundsen/toolbox/compare/grid-angular-2.6.4...grid-angular-2.6.5) (2026-12-03)
 
 

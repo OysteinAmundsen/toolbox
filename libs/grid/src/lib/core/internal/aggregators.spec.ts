@@ -53,6 +53,12 @@ describe('aggregators', () => {
       expect(runAggregator('min', rows, 'value')).toBe(100);
     });
 
+    it('min skips whitespace-only strings as blank cells (#875)', () => {
+      const rows = [{ value: 5 }, { value: '   ' }, { value: 7 }];
+      expect(runAggregator('min', rows, 'value')).toBe(5);
+      expect(runAggregator('avg', rows, 'value')).toBe(6);
+    });
+
     it('min returns 0 for empty array', () => {
       const result = runAggregator('min', [], 'value');
       expect(result).toBe(0);

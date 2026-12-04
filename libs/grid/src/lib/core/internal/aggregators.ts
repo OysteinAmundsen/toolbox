@@ -71,16 +71,16 @@ function readCell(row: any, field: string, column?: any): unknown {
 
 /**
  * Check whether a cell value should be treated as blank and skipped by numeric
- * aggregators. Matches the semantics used by the filter engine:
- * `null` / `undefined` / `''` / `NaN` are all considered absent values.
+ * aggregators: `null` / `undefined` / `''` / `NaN` (the filter engine's blanks) plus
+ * whitespace-only strings, which `Number()` would also coerce to `0`.
  *
- * Without this guard, `Number('')` coerces to `0` and `null` coerces to `0`,
+ * Without this guard, `Number('')` and `Number('   ')` coerce to `0` and `null` coerces to `0`,
  * which silently pulls blank cells into sums, averages, and min/max comparisons
  * (a blank cell would otherwise "win" a min/max against any positive/negative
  * dataset). Skipping blanks mirrors how Excel treats empty cells in SUM/AVG/MIN/MAX.
  */
 function isBlankCell(v: unknown): boolean {
-  return v == null || v === '' || (typeof v === 'number' && isNaN(v));
+  return v == null || (typeof v === 'string' && v.trim() === '') || (typeof v === 'number' && isNaN(v));
 }
 
 /**

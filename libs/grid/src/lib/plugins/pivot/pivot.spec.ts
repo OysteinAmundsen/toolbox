@@ -166,7 +166,15 @@ describe('pivot-model', () => {
 describe('pivot-engine', () => {
   describe('aggregateValues', () => {
     it('preserves built-in aggregation semantics while skipping blanks', () => {
-      const rows = [{ value: null }, { value: 4 }, { value: '' }, { value: 2 }, { value: Number.NaN }, { value: 8 }];
+      const rows = [
+        { value: null },
+        { value: 4 },
+        { value: '' },
+        { value: '   ' },
+        { value: 2 },
+        { value: Number.NaN },
+        { value: 8 },
+      ];
       const valueFields: PivotValueField[] = [
         { field: 'value', aggFunc: 'sum' },
         { field: 'value', aggFunc: 'avg' },
@@ -185,6 +193,13 @@ describe('pivot-engine', () => {
         'value|value|max': 8,
         'value|value|first': 4,
         'value|value|last': 8,
+      });
+    });
+
+    it('skips whitespace-only strings on the single-aggregator path (#875)', () => {
+      const rows = [{ value: 5 }, { value: '   ' }, { value: 7 }];
+      expect(aggregateValues(rows, [], ['value'], [{ field: 'value', aggFunc: 'min' }])).toEqual({
+        'value|value': 5,
       });
     });
 

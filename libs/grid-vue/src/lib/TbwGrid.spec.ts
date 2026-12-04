@@ -334,6 +334,24 @@ describe('TbwGrid integration', () => {
     });
   });
 
+  it('accepts the documented EditingConfig object form for the editing prop (#868)', async () => {
+    const warnings: string[] = [];
+    app = createApp({
+      setup: () => () =>
+        h(TbwGrid, {
+          rows: [{ name: 'A' }],
+          gridConfig: { columns: [{ field: 'name', editable: true }] },
+          editing: { mode: 'row', editOn: 'dblclick' },
+        }),
+    });
+    app.config.warnHandler = (msg) => warnings.push(msg);
+    app.mount(mountEl);
+    const grid = mountEl.querySelector('tbw-grid') as DataGridElement;
+    await vi.waitFor(() => expect(grid.getPluginByName('editing')).toBeDefined());
+
+    expect(warnings.filter((msg) => msg.includes('"editing"'))).toEqual([]);
+  });
+
   it('should unregister the TeleportManager when TbwGrid is unmounted', async () => {
     app = createApp({
       setup() {

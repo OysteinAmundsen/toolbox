@@ -67,6 +67,7 @@ related: [adapters, adapters-react, adapters-angular, grid-core, grid-features]
 - `onScopeDispose` is INVALID inside `onMounted` — use a scope-level `let unsub` + `onBeforeUnmount` (hit in `features/selection.ts` and `features/undo-redo.ts`).
 - A literal `</script>` inside a JSDoc `@example` terminates the SFC's script block. Write the example as a plain ```ts fence.
 - INVARIANT: optional boolean props forwarded to light-DOM attributes MUST default to `undefined` (`withDefaults(..., { flag: undefined })` / `default: undefined`). Vue casts absent Booleans to `false` → `attr="false"` → explicit opt-out, overriding core column/type defaults (React/Angular omit the attr). Test: `TbwGridColumn.spec.ts` "omits boolean attributes".
+- INVARIANT (#868): `TbwGrid.vue` feature props' runtime `type: [...]` MUST list a constructor for every branch of the `feature-props.ts` type (`Object` for any config form). `PropType<>` is compile-time only; a missing constructor works at runtime but logs `Invalid prop` warnings.
 
 ## composables outside a component instance
 

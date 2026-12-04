@@ -105,6 +105,7 @@ export type { FeatureName, PluginFactory } from './lib/feature-registry';
 // Hooks
 export { useGrid, type UseGridReturn } from './lib/use-grid';
 export { useGridOverlay, type UseGridOverlayOptions } from './lib/use-grid-overlay';
+export type { GridTarget } from './lib/grid-element-context';
 
 // React adapter (for advanced manual registration - most users don't need this)
 export { GridAdapter } from './lib/react-grid-adapter';

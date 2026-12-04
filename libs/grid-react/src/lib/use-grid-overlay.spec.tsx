@@ -3,24 +3,28 @@
  *
  * @vitest-environment happy-dom
  */
+import type { DataGridElement } from '@toolbox-web/grid';
 import { createElement, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DataGridRef } from './data-grid';
+import type { GridTarget } from './grid-element-context';
 import { useGridOverlay } from './use-grid-overlay';
 
 // #region Test harness
 
-interface FakeGrid extends HTMLElement {
+type FakeGrid = DataGridElement & {
   registerExternalFocusContainer: ReturnType<typeof vi.fn>;
   unregisterExternalFocusContainer: ReturnType<typeof vi.fn>;
-}
+};
 
 function createFakeGrid(): FakeGrid {
-  const el = document.createElement('tbw-grid') as FakeGrid;
-  el.registerExternalFocusContainer = vi.fn();
-  el.unregisterExternalFocusContainer = vi.fn();
-  return el;
+  const el = document.createElement('tbw-grid') as DataGridElement;
+  return Object.assign(el, {
+    registerExternalFocusContainer: vi.fn(),
+    unregisterExternalFocusContainer: vi.fn(),
+  });
 }
 
 interface MountResult {
@@ -30,20 +34,26 @@ interface MountResult {
   unmount: () => void;
 }
 
-function mountOverlay(grid: FakeGrid, initialOpen: boolean): MountResult {
+function mountOverlay(
+  grid: FakeGrid,
+  initialOpen: boolean,
+  gridElement: Exclude<GridTarget, string> = grid,
+  panelParent: HTMLElement = document.body,
+): MountResult {
   const container = document.createElement('div');
   document.body.appendChild(container);
+  if (!grid.isConnected) document.body.appendChild(grid);
   const panel = document.createElement('div');
   // Simulate a portal: panel lives at <body>, but its ref is shared with
   // the React component that uses the hook. We pass `gridElement` to bypass
   // the closest('tbw-grid') resolution.
-  document.body.appendChild(panel);
+  panelParent.appendChild(panel);
 
   let setOpen: ((value: boolean) => void) | null = null;
 
   function TestComponent({ open }: { open: boolean }) {
     const panelRef = useRef<HTMLDivElement | null>(panel);
-    useGridOverlay(panelRef as RefObject<HTMLElement | null>, { open, gridElement: grid });
+    useGridOverlay(panelRef as RefObject<HTMLElement | null>, { open, gridElement });
     return null;
   }
 
@@ -81,6 +91,41 @@ describe('useGridOverlay', () => {
     unmount();
   });
 
+  it('resolves an explicit grid element ref when the panel is outside the grid DOM', () => {
+    const grid = createFakeGrid();
+    const gridRef: RefObject<DataGridRef | null> = {
+      current: { element: grid as DataGridElement } as DataGridRef,
+    };
+    const { panel, unmount } = mountOverlay(grid, true, gridRef);
+
+    expect(grid.registerExternalFocusContainer).toHaveBeenCalledWith(panel);
+
+    unmount();
+  });
+
+  it('does not fall back to the panel grid while an explicit ref is unresolved', () => {
+    const grid = createFakeGrid();
+    const gridRef: RefObject<DataGridRef | null> = { current: null };
+    document.body.appendChild(grid);
+    const { unmount } = mountOverlay(grid, true, gridRef, grid);
+
+    expect(grid.registerExternalFocusContainer).not.toHaveBeenCalled();
+
+    unmount();
+  });
+
+  it('registers the panel when its explicit ref becomes available', async () => {
+    const grid = createFakeGrid();
+    const gridRef: RefObject<DataGridRef | null> = { current: null };
+    const { panel, unmount } = mountOverlay(grid, true, gridRef);
+
+    gridRef.current = { element: grid } as DataGridRef;
+    document.body.appendChild(grid);
+    await vi.waitFor(() => expect(grid.registerExternalFocusContainer).toHaveBeenCalledWith(panel));
+
+    unmount();
+  });
+
   it('does not register when open=false', () => {
     const grid = createFakeGrid();
     const { unmount } = mountOverlay(grid, false);
@@ -113,6 +158,23 @@ describe('useGridOverlay', () => {
 
     rerender(true);
     expect(grid.registerExternalFocusContainer).toHaveBeenCalledTimes(2);
+
+    unmount();
+    expect(grid.unregisterExternalFocusContainer).toHaveBeenCalledTimes(2);
+  });
+
+  it('unregisters and re-registers an explicit grid target across disconnect and reconnect', async () => {
+    const grid = createFakeGrid();
+    const { unmount } = mountOverlay(grid, true);
+
+    expect(grid.registerExternalFocusContainer).toHaveBeenCalledTimes(1);
+
+    grid.remove();
+    await vi.waitFor(() => expect(grid.unregisterExternalFocusContainer).toHaveBeenCalledTimes(1));
+    expect(grid.registerExternalFocusContainer).toHaveBeenCalledTimes(1);
+
+    document.body.appendChild(grid);
+    await vi.waitFor(() => expect(grid.registerExternalFocusContainer).toHaveBeenCalledTimes(2));
 
     unmount();
     expect(grid.unregisterExternalFocusContainer).toHaveBeenCalledTimes(2);

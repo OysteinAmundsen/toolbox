@@ -25,6 +25,7 @@ export function useGridIsReady(getGrid: () => DataGridElement | null): boolean {
 
   useEffect(() => {
     let disposed = false;
+    setIsReady(false);
     const grid = getGrid();
     if (!grid) return;
     Promise.resolve(grid.ready?.()).then(() => {

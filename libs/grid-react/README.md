@@ -440,6 +440,38 @@ function MyComponent() {
 }
 ```
 
+### Feature Hooks and DataGridRef
+
+Feature hooks accept a CSS selector, grid element, `DataGridRef`, or a ref to either. Pass the
+`DataGrid` ref when a toolbar or other parent component needs to control a grid rendered below it:
+
+```tsx
+import { useRef } from 'react';
+import { DataGrid, type DataGridRef } from '@toolbox-web/grid-react';
+import { useGridSelection } from '@toolbox-web/grid-react/features/selection';
+import { useGridExport } from '@toolbox-web/grid-react/features/export';
+
+function EmployeePage() {
+  const gridRef = useRef<DataGridRef<Employee>>(null);
+  const { selectAll } = useGridSelection(gridRef);
+  const { exportToCsv } = useGridExport(gridRef);
+
+  return (
+    <>
+      <button onClick={selectAll}>Select all</button>
+      <button onClick={() => exportToCsv('employees.csv')}>Export CSV</button>
+      <DataGrid ref={gridRef} rows={employees} selection="row" export />
+    </>
+  );
+}
+```
+
+When a feature hook is used inside the `<DataGrid>` subtree, its argument may be omitted and the
+grid is resolved from React context. Selector strings remain supported for existing integrations;
+selector and ref targets are re-resolved when a grid mounts or disconnects, a selector match changes,
+or a ref points to a different grid on render. Hook methods resolve the current target when called, so retained
+methods do not keep using an earlier grid.
+
 ## Event Handling
 
 ### Via Props
@@ -675,6 +707,7 @@ import type {
   GridDetailContext,
   GridToolPanelContext,
   DataGridRef,
+  GridTarget,
   DataGridProps,
   // Feature props
   FeatureProps,
@@ -745,6 +778,9 @@ import type {
 | `editor`    | `(ctx: ColumnEditorContext<TRow, TValue>) => ReactNode` | Custom editor (context type from `@toolbox-web/grid`)   |
 
 ### DataGridRef Methods
+
+`DataGridRef` can also be passed directly to React feature hooks, or through the ref object returned
+by `useRef`, to target a grid from a parent component.
 
 | Method                    | Description                 |
 | ------------------------- | --------------------------- |

@@ -32,10 +32,9 @@
  * @packageDocumentation
  */
 
-import type { DataGridElement } from '@toolbox-web/grid';
 import { type UndoRedoAction, type UndoRedoPlugin } from '@toolbox-web/grid/plugins/undo-redo';
 import { useCallback, useContext, useEffect, useState } from 'react';
-import { GridElementContext } from '../lib/grid-element-context';
+import { GridElementContext, useGridTarget, type GridTarget } from '../lib/grid-element-context';
 import { useGridIsReady } from '../lib/use-grid-is-ready';
 
 // Delegate to core feature registration
@@ -120,7 +119,8 @@ export interface UndoRedoMethods {
 /**
  * Hook for programmatic undo/redo control.
  *
- * Must be used within a DataGrid component tree with undoRedo and editing enabled.
+ * UndoRedo and editing must be enabled on the target grid. When used outside
+ * the DataGrid subtree, pass the grid's ref or selector as `target`.
  *
  * @example
  * ```tsx
@@ -138,16 +138,12 @@ export interface UndoRedoMethods {
  *   );
  * }
  * ```
- * @param selector - Optional CSS selector to target a specific grid element via
- *   DOM query instead of using React context. Use when the component contains
- *   multiple grids, e.g. `'tbw-grid.primary'` or `'#my-grid'`.
+ * @param target - Optional CSS selector, grid element, ref, or `DataGridRef`.
+ *   When omitted, the hook uses the nearest `<DataGrid>` context.
  */
-export function useGridUndoRedo(selector?: string): UndoRedoMethods {
+export function useGridUndoRedo<TRow = unknown>(target?: GridTarget<TRow>): UndoRedoMethods {
   const gridRef = useContext(GridElementContext);
-
-  const getGrid = useCallback((): DataGridElement | null => {
-    return (selector ? document.querySelector(selector) : gridRef?.current) as DataGridElement | null;
-  }, [gridRef, selector]);
+  const { getGrid } = useGridTarget(target, gridRef);
 
   const getPlugin = useCallback((): UndoRedoPlugin | undefined => {
     return getGrid()?.getPluginByName('undoRedo');

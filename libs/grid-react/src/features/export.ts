@@ -29,10 +29,9 @@
  * @packageDocumentation
  */
 
-import type { DataGridElement } from '@toolbox-web/grid';
 import { type ExportFormat, type ExportParams, type ExportPlugin } from '@toolbox-web/grid/plugins/export';
 import { useCallback, useContext } from 'react';
-import { GridElementContext } from '../lib/grid-element-context';
+import { GridElementContext, useGridTarget, type GridTarget } from '../lib/grid-element-context';
 import { useGridIsReady } from '../lib/use-grid-is-ready';
 
 // Delegate to core feature registration
@@ -88,7 +87,8 @@ export interface ExportMethods {
 /**
  * Hook for programmatic export control.
  *
- * Must be used within a DataGrid component tree with the export feature enabled.
+ * Export must be enabled on the target grid. When used outside the DataGrid
+ * subtree, pass the grid's ref or selector as `target`.
  *
  * @example
  * ```tsx
@@ -106,16 +106,12 @@ export interface ExportMethods {
  *   );
  * }
  * ```
- * @param selector - Optional CSS selector to target a specific grid element via
- *   DOM query instead of using React context. Use when the component contains
- *   multiple grids, e.g. `'tbw-grid.primary'` or `'#my-grid'`.
+ * @param target - Optional CSS selector, grid element, ref, or `DataGridRef`.
+ *   When omitted, the hook uses the nearest `<DataGrid>` context.
  */
-export function useGridExport(selector?: string): ExportMethods {
+export function useGridExport<TRow = unknown>(target?: GridTarget<TRow>): ExportMethods {
   const gridRef = useContext(GridElementContext);
-
-  const getGrid = useCallback((): DataGridElement | null => {
-    return (selector ? document.querySelector(selector) : gridRef?.current) as DataGridElement | null;
-  }, [gridRef, selector]);
+  const { getGrid } = useGridTarget(target, gridRef);
 
   const getPlugin = useCallback((): ExportPlugin | undefined => {
     return getGrid()?.getPluginByName('export');

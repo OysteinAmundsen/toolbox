@@ -14,22 +14,29 @@
  */
 import type { DataGridElement, GridConfig } from '@toolbox-web/grid';
 import { EditingPlugin } from '@toolbox-web/grid/plugins/editing';
+import type { ExportPlugin } from '@toolbox-web/grid/plugins/export';
 import { GroupingRowsPlugin } from '@toolbox-web/grid/plugins/grouping-rows';
-import { act, createContext, StrictMode, useContext, useEffect, useState, type ReactNode } from 'react';
+import { act, createContext, StrictMode, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import '../features/filtering';
+import '../features/editing';
 import '../features/grouping-columns';
 import '../features/grouping-rows';
 import '../features/master-detail';
 import '../features/pinned-rows';
-import '../features/selection';
+import { useGridExport } from '../features/export';
+import { useGridFiltering } from '../features/filtering';
+import { useGridPrint } from '../features/print';
+import { useGridSelection } from '../features/selection';
+import { useGridUndoRedo } from '../features/undo-redo';
 import { DataGrid } from './data-grid';
 import { GridColumn } from './grid-column';
 import { GridDetailPanel } from './grid-detail-panel';
 import { GridTypeProvider } from './grid-type-registry';
 import { getPortalManager, setPortalManager } from './portal-bridge';
 import type { GridConfig as ReactGridConfig } from './react-column-config';
+import type { DataGridRef } from './data-grid';
 
 beforeAll(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -685,6 +692,338 @@ describe('DataGrid feature props', () => {
 describe('DataGrid ref callback', () => {
   afterEach(() => {
     document.body.innerHTML = '';
+  });
+
+  it('resolves feature hooks passed the DataGrid ref from their parent', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const rows: Row[] = [{ id: 1, name: 'Alice' }];
+    let readiness: boolean[] = [];
+    let exportMethods: ReturnType<typeof useGridExport> | null = null;
+
+    function Toolbar() {
+      const gridRef = useRef<DataGridRef<Row>>(null);
+      const selection = useGridSelection<Row>(gridRef);
+      const filtering = useGridFiltering(gridRef);
+      const exporter = useGridExport(gridRef);
+      const printing = useGridPrint(gridRef);
+      const undoRedo = useGridUndoRedo(gridRef);
+
+      readiness = [selection.isReady, filtering.isReady, exporter.isReady, printing.isReady, undoRedo.isReady];
+      exportMethods = exporter;
+
+      return <DataGrid ref={gridRef} rows={rows} selection="row" filtering export print editing="dblclick" undoRedo />;
+    }
+
+    await act(async () => root.render(<Toolbar />));
+    await act(async () => vi.waitFor(() => expect(readiness).toEqual([true, true, true, true, true])));
+
+    const grid = container.querySelector('tbw-grid') as DataGridElement;
+    const exportPlugin = grid.getPluginByName('export') as ExportPlugin | undefined;
+    if (!exportPlugin) throw new Error('Export plugin was not attached');
+    const exportCsv = vi.spyOn(exportPlugin, 'exportCsv');
+    exportMethods?.exportToCsv('employees.csv');
+    expect(exportCsv).toHaveBeenCalledWith({ fileName: 'employees.csv' });
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('resolves a ref target when its grid mounts after the hook', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const rows: Row[] = [{ id: 1, name: 'Alice' }];
+    let mountGrid!: () => void;
+    let selectionIsReady = false;
+
+    function Parent() {
+      const [showGrid, setShowGrid] = useState(false);
+      const gridRef = useRef<DataGridRef<Row>>(null);
+      selectionIsReady = useGridSelection<Row>(gridRef).isReady;
+      mountGrid = () => setShowGrid(true);
+
+      return showGrid ? <DataGrid ref={gridRef} rows={rows} selection="row" /> : null;
+    }
+
+    await act(async () => root.render(<Parent />));
+    expect(selectionIsReady).toBe(false);
+
+    await act(async () => mountGrid());
+    await act(async () => vi.waitFor(() => expect(selectionIsReady).toBe(true)));
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('resolves a retained selector-target method against the current grid after selector attributes change', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const rows: Row[] = [{ id: 1, name: 'Alice' }];
+    let initialExporter: ReturnType<typeof useGridExport> | null = null;
+    let exporterIsReady = false;
+
+    function Parent() {
+      const exporter = useGridExport('#target');
+      const initialExporterRef = useRef<ReturnType<typeof useGridExport> | null>(null);
+      initialExporterRef.current ??= exporter;
+      initialExporter = initialExporterRef.current;
+      exporterIsReady = exporter.isReady;
+      return (
+        <>
+          <DataGrid rows={rows} export />
+          <DataGrid rows={rows} export />
+        </>
+      );
+    }
+
+    await act(async () => root.render(<Parent />));
+    const [firstGrid, secondGrid] = container.querySelectorAll('tbw-grid') as NodeListOf<DataGridElement>;
+
+    await act(async () => {
+      firstGrid.id = 'target';
+      secondGrid.id = 'other';
+    });
+    await act(async () => vi.waitFor(() => expect(exporterIsReady).toBe(true)));
+
+    let resolveSecondGridReady!: () => void;
+    const secondGridReady = vi
+      .spyOn(secondGrid, 'ready')
+      .mockReturnValue(new Promise<void>((resolve) => (resolveSecondGridReady = resolve)));
+
+    await act(async () => {
+      firstGrid.id = 'other';
+      secondGrid.id = 'target';
+    });
+    await act(async () => vi.waitFor(() => expect(exporterIsReady).toBe(false)));
+    await act(async () => resolveSecondGridReady());
+    await act(async () => vi.waitFor(() => expect(exporterIsReady).toBe(true)));
+
+    const exportPlugin = secondGrid.getPluginByName('export') as ExportPlugin | undefined;
+    if (!exportPlugin) throw new Error('Export plugin was not attached to the new target');
+    const exportCsv = vi.spyOn(exportPlugin, 'exportCsv');
+    initialExporter?.exportToCsv('employees.csv');
+    expect(exportCsv).toHaveBeenCalledWith({ fileName: 'employees.csv' });
+
+    await act(async () => root.unmount());
+    secondGridReady.mockRestore();
+    container.remove();
+  });
+
+  it('clears feature hook readiness when its target grid unmounts', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const rows: Row[] = [{ id: 1, name: 'Alice' }];
+    let setGridVisible!: (visible: boolean) => void;
+    let selectionIsReady = false;
+
+    function Parent() {
+      const [gridVisible, setVisible] = useState(true);
+      const gridRef = useRef<DataGridRef<Row>>(null);
+      selectionIsReady = useGridSelection<Row>(gridRef).isReady;
+      setGridVisible = setVisible;
+
+      return gridVisible ? <DataGrid ref={gridRef} rows={rows} selection="row" /> : null;
+    }
+
+    await act(async () => root.render(<Parent />));
+    await act(async () => vi.waitFor(() => expect(selectionIsReady).toBe(true)));
+
+    await act(async () => setGridVisible(false));
+    await act(async () => vi.waitFor(() => expect(selectionIsReady).toBe(false)));
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('clears selection readiness and state when a retained ref target disconnects', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const rows: Row[] = [{ id: 1, name: 'Alice' }];
+    let selection: ReturnType<typeof useGridSelection<Row>> | null = null;
+
+    function Parent() {
+      const gridRef = useRef<DataGridRef<Row>>(null);
+      selection = useGridSelection<Row>(gridRef);
+      return (
+        <div>
+          <DataGrid ref={gridRef} rows={rows} selection="row" />
+        </div>
+      );
+    }
+
+    await act(async () => root.render(<Parent />));
+    await act(async () => vi.waitFor(() => expect(selection?.isReady).toBe(true)));
+    await act(async () => {
+      selection?.selectAll();
+      await vi.waitFor(() => expect(selection?.selection).not.toBeNull());
+    });
+
+    const wrapper = container.firstElementChild;
+    if (!(wrapper instanceof HTMLElement)) throw new Error('Grid wrapper was not rendered');
+    await act(async () => wrapper.remove());
+    await act(async () => vi.waitFor(() => expect(selection?.isReady).toBe(false)));
+    expect(selection?.selection).toBeNull();
+
+    await act(async () => container.append(wrapper));
+    await act(async () => vi.waitFor(() => expect(selection?.isReady).toBe(true)));
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('resets selection readiness when the target changes to another initializing grid', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const rows: Row[] = [{ id: 1, name: 'Alice' }];
+    let setTarget!: (target: 'first' | 'second') => void;
+    let selectionIsReady = false;
+
+    function Parent() {
+      const [target, setActiveTarget] = useState<'first' | 'second'>('first');
+      const firstGridRef = useRef<DataGridRef<Row>>(null);
+      const secondGridRef = useRef<DataGridRef<Row>>(null);
+      selectionIsReady = useGridSelection<Row>(target === 'first' ? firstGridRef : secondGridRef).isReady;
+      setTarget = setActiveTarget;
+
+      return (
+        <>
+          <DataGrid ref={firstGridRef} rows={rows} selection="row" />
+          <DataGrid ref={secondGridRef} rows={rows} selection="row" />
+        </>
+      );
+    }
+
+    await act(async () => root.render(<Parent />));
+    await act(async () => vi.waitFor(() => expect(selectionIsReady).toBe(true)));
+
+    const secondGrid = container.querySelectorAll('tbw-grid')[1] as DataGridElement;
+    let resolveSecondGridReady!: () => void;
+    const secondGridReady = vi
+      .spyOn(secondGrid, 'ready')
+      .mockReturnValue(new Promise<void>((resolve) => (resolveSecondGridReady = resolve)));
+
+    await act(async () => setTarget('second'));
+    expect(selectionIsReady).toBe(false);
+
+    await act(async () => root.unmount());
+    resolveSecondGridReady();
+    secondGridReady.mockRestore();
+    container.remove();
+  });
+
+  it('resets readiness and rebinds selection when a stable ref targets another mounted grid', async () => {
+    const gridContainer = document.createElement('div');
+    const hookContainer = document.createElement('div');
+    document.body.append(gridContainer, hookContainer);
+    const gridRoot = createRoot(gridContainer);
+    const hookRoot = createRoot(hookContainer);
+    const rows: Row[] = [{ id: 1, name: 'Alice' }];
+    const targetRef: { current: DataGridRef<Row> | null } = { current: null };
+    let selection: ReturnType<typeof useGridSelection<Row>> | null = null;
+    let retainedSelection: ReturnType<typeof useGridSelection<Row>> | null = null;
+    let rerender!: () => void;
+
+    function Parent() {
+      const [, setVersion] = useState(0);
+      const currentSelection = useGridSelection<Row>(targetRef);
+      const retainedSelectionRef = useRef<ReturnType<typeof useGridSelection<Row>> | null>(null);
+      retainedSelectionRef.current ??= currentSelection;
+      selection = currentSelection;
+      retainedSelection = retainedSelectionRef.current;
+      rerender = () => setVersion((version) => version + 1);
+      return null;
+    }
+
+    await act(async () =>
+      gridRoot.render(
+        <>
+          <DataGrid rows={rows} selection="row" />
+          <DataGrid rows={rows} selection="row" />
+        </>,
+      ),
+    );
+    const [firstGrid, secondGrid] = gridContainer.querySelectorAll('tbw-grid') as NodeListOf<DataGridElement>;
+    targetRef.current = { element: firstGrid } as DataGridRef<Row>;
+
+    let resolveSecondGridReady!: () => void;
+    const secondGridReady = vi
+      .spyOn(secondGrid, 'ready')
+      .mockReturnValue(new Promise<void>((resolve) => (resolveSecondGridReady = resolve)));
+
+    await act(async () => hookRoot.render(<Parent />));
+    await act(async () => vi.waitFor(() => expect(selection?.isReady).toBe(true)));
+    await act(async () => retainedSelection?.selectAll());
+    await act(async () => vi.waitFor(() => expect(selection?.selection).not.toBeNull()));
+
+    targetRef.current = { element: secondGrid } as DataGridRef<Row>;
+    await act(async () => rerender());
+
+    expect(selection?.isReady).toBe(false);
+    expect(selection?.selection).toBeNull();
+    expect(secondGridReady).toHaveBeenCalled();
+
+    await act(async () => resolveSecondGridReady());
+    await act(async () => vi.waitFor(() => expect(selection?.isReady).toBe(true)));
+    await act(async () => retainedSelection?.selectAll());
+    await act(async () => vi.waitFor(() => expect(selection?.selectedRows).toEqual(rows)));
+
+    await act(async () => hookRoot.unmount());
+    await act(async () => gridRoot.unmount());
+    secondGridReady.mockRestore();
+    gridContainer.remove();
+    hookContainer.remove();
+  });
+
+  it('server-renders feature hooks with selector targets', () => {
+    function ExportStatus() {
+      return <span>{String(useGridExport('#grid').isReady)}</span>;
+    }
+
+    vi.stubGlobal('document', undefined);
+    try {
+      expect(() => renderToString(<ExportStatus />)).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('passes grid context to feature hooks rendered through the PortalManager', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const rows: Row[] = [{ id: 1, name: 'Alice' }];
+    let hookIsReady = false;
+
+    function ExportStatus() {
+      hookIsReady = useGridExport().isReady;
+      return <span>export-hook</span>;
+    }
+
+    await act(async () =>
+      root.render(
+        <DataGrid
+          rows={rows}
+          export
+          groupingRows={{
+            groupOn: (row: Row) => row.name,
+            groupRowRenderer: () => <ExportStatus />,
+          }}
+        />,
+      ),
+    );
+
+    const grid = container.querySelector('tbw-grid') as DataGridElement;
+    await act(async () => vi.waitFor(() => expect(grid.textContent).toContain('export-hook')));
+    await act(async () => vi.waitFor(() => expect(hookIsReady).toBe(true)));
+
+    await act(async () => root.unmount());
+    container.remove();
   });
 
   it('renders identical fields independently in two grids', async () => {

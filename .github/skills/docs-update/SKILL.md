@@ -124,7 +124,11 @@ Detailed rules live in sibling files — read the one that matches the job:
 
 ## Verification
 
-After updating docs, run all three gates:
+Run docs gates only when files under `apps/docs/` change. `bun run check` generates
+the four libraries' gitignored TypeDoc pages before auditing links, then selects the
+applicable checks; a library edit alone does not require a docs build. For manual
+audits on a fresh checkout, first run `bun nx run-many -t typedoc --projects=grid,grid-angular,grid-react,grid-vue --parallel=2`.
+Available gates:
 
 ```bash
 # 1. Internal links + anchors + redirects + casing (fast, no build needed)
@@ -148,8 +152,11 @@ bun nx build docs
 >
 > Scale the gates to the change: a pure prose/MDX edit only needs gate 1; gate 2 only when
 > API-reference pages changed; gate 3 only when `.astro`/`.ts`/config under `apps/docs/`
-> changed. Markdown outside `apps/docs/` (READMEs, `.github/**`) needs only
-> `bunx prettier --check <files>`.
+> changed. Executable docs changes also run docs lint and related tests; configuration
+> and CSS changes run the full docs test suite (CSS contrast tests read files outside
+> the import graph). Both audit scripts exit nonzero when they report findings.
+> Markdown outside `apps/docs/` (READMEs, `.github/**`)
+> needs only `bunx prettier --check --end-of-line auto <files>`.
 
 > **Inserted a section into an existing page? Diff its headings against `main`.** An edit anchored on
 > the next heading (`old_str: '## Events'`) silently drops that heading when `new_str` forgets to

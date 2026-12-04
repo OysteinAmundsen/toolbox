@@ -97,6 +97,23 @@ chore: update dependencies
 
 ## Pull Request Process
 
+For quick local validation, run `bun run check`. It includes staged, unstaged,
+untracked, deleted, and committed branch changes since the merge base with
+`origin/main` (`--base <ref>` overrides it; `--dry-run` previews the commands).
+Code changes use incremental lint, changed/related tests, and Nx-cached affected
+builds. Docs checks run only when docs files change. Dependency or configuration
+changes, including CSS read by filesystem-based tests, run full affected test
+suites; CI retains full validation for every PR.
+Builds are project-level, not changed-file-only.
+Docs checks generate the gitignored TypeDoc pages before auditing links, without
+building the docs site for prose-only edits. Changes to adapter feature-key
+registries also run the cross-adapter parity spec, which reads sources as text.
+
+If Nx is slow before tasks start, inspect `bun nx daemon`. A stale disabled
+daemon can be recovered with `bun nx reset --onlyDaemon`; the next Nx command
+restarts it without clearing task caches. Avoid a full cache reset when
+investigating slow warm runs.
+
 1. **Fork & Branch**: Create a feature branch from `main`
 
    ```bash
@@ -105,17 +122,13 @@ chore: update dependencies
 
 2. **Make Changes**: Follow existing code patterns and conventions
 
-3. **Test**: Ensure all tests pass
+3. **Validate locally**: Run the change-scoped checks
 
    ```bash
-   bun nx test grid
+   bun run check
    ```
 
-4. **Lint**: Check for linting errors
-
-   ```bash
-   bun run lint
-   ```
+4. **Review**: Check the diff; CI runs the full validation suites
 
 5. **Commit**: Use conventional commit format
 

@@ -32,10 +32,11 @@ reply payloads can be generated after fixes.
 
 ## Validation
 
-Use Nx commands for project validation where applicable:
+Use the shared change-scoped local gate after applying the batch:
 
-- `bun nx affected -t lint,test`
-- Fallback to per-project `bun nx lint <project>` and `bun nx test <project>` when needed.
+- `bun run check` (or `--base <review-base>`).
+- It runs incremental lint, changed/related tests and cached affected builds for code; docs checks only when docs files changed.
+- A targeted `bun nx test <project> <spec-filter>` is appropriate while iterating. Do not automatically run the full CI gate locally.
 
 ## Output Contract
 

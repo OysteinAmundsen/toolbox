@@ -152,7 +152,7 @@ writes below, on this PR only (`delivery-workflow.instructions.md` → "Standing
 **Preflight (once, before the first amend).** Stop and ask the user if any check fails:
 
 ```bash
-gh pr view <pr> --json headRefName,headRefOid,state,isCrossRepository
+gh pr view <pr> --json headRefName,headRefOid,baseRefName,state,isCrossRepository
 git branch --show-current
 git status --porcelain
 ```
@@ -164,7 +164,7 @@ git status --porcelain
 **Each round:**
 
 1. **Gate.** The changes from step 2 must pass the delivery-workflow gates
-   (`bun nx affected -t lint test build`) before anything is committed.
+   (`bun run check --base origin/<baseRefName>`: applicable local code/docs checks, related tests, Nx cache on) before anything is committed. Use the PR's actual base branch from preflight. Full affected validation remains in CI.
 2. **Amend.** Stage only the files this round changed (`git add <paths>` — never `git add -A`), then
    `git commit --amend --no-edit`. Only the tip commit is amended; keep its message and trailers.
 3. **Push.** Lease against the head SHA recorded before the amend, so a concurrent push is never overwritten

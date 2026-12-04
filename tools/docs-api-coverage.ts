@@ -150,3 +150,4 @@ for (const [lib, { entries, docRoot }] of Object.entries(ENTRY_POINTS)) {
 }
 
 console.log(`\n${docPages.size} documented symbols; ${missing} exports without a page or reference section.`);
+process.exitCode = missing > 0 ? 1 : 0;

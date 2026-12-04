@@ -118,7 +118,8 @@ for (const file of files) {
     }
     if (!raw.startsWith('/') && !raw.startsWith('.')) continue; // bare filenames / external
 
-    let [path, frag] = raw.split('#');
+    const [linkPath, frag] = raw.split('#');
+    let path = linkPath;
     if (raw.startsWith('.')) {
       // Every docs page is served with a trailing slash, so relative links resolve
       // from the page's own URL — including non-index pages (a common 404 source).
@@ -157,11 +158,13 @@ for (const file of files) {
 
 const byKind = new Map<string, Issue[]>();
 for (const i of issues) {
-  if (!byKind.has(i.kind)) byKind.set(i.kind, []);
-  byKind.get(i.kind)!.push(i);
+  const list = byKind.get(i.kind) ?? [];
+  list.push(i);
+  byKind.set(i.kind, list);
 }
 for (const [kind, list] of [...byKind].sort((a, b) => b[1].length - a[1].length)) {
   console.log(`\n=== ${kind} (${list.length}) ===`);
   for (const i of list) console.log(`  ${i.file}: ${i.detail}`);
 }
 console.log(`\nTotal issues: ${issues.length} across ${files.length} files`);
+process.exitCode = issues.length > 0 ? 1 : 0;

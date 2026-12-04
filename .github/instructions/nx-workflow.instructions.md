@@ -19,6 +19,7 @@ bun nx build grid          # Build grid library
 bun nx test grid           # Run grid tests
 bun nx test grid group-drag.spec.ts   # positional file filter (no `--`; `--testFile` is rejected by Vitest 4)
 bun run lint               # Lint all projects
+bun run check              # Quick local gate: changed code/docs independently; Nx cache on
 bun run lint && bun run test && bun run build  # CI flow
 bun nx affected -t test    # Run affected tests
 bun nx serve demo-vanilla  # Serve a demo app

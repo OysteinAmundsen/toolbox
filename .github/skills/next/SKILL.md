@@ -175,7 +175,7 @@ Run delivery steps 1–6 exactly as written in `delivery-workflow.instructions.m
 1. Read the knowledge files.
 2. Implement.
 3. Write and run the tests.
-4. Gate with `bun nx affected -t lint test build`.
+4. Gate with `bun run check` (see delivery Step 4: code-only changes do not build docs; local tests select changed/related files; Nx caching stays enabled).
 5. Update the docs (`docs-update` skill).
 6. Do the retrospective.
 
@@ -193,7 +193,7 @@ issue (standing consent in delivery-workflow); do not widen the PR.
 ## 4. Local QA
 
 Run `/qa branch`: follow `.github/skills/qa/SKILL.md` with the argument `branch`, base `origin/main`, in fix
-mode. If QA changed code, rerun `bun nx affected -t lint test build`. **All gates must be green before step 5.**
+mode. If QA changed files, rerun `bun run check`; it selects code, docs, and formatting checks independently. Do not substitute the full CI gate locally. **All applicable local gates must be green before step 5.**
 If a failure can't be fixed, stop and report. Never open a PR with red gates.
 
 ## 5. Commit, push, open the PR
@@ -228,7 +228,7 @@ preflight (`HEAD` == `headRefOid`), and script details. Each round:
      self-review of each fix). Fix what's valid. Reply to and resolve **every** thread with
      `reply-resolve.mjs`.
 8. **Amend + push**, only if the round changed code:
-   1. Gate with `bun nx affected -t lint test build`.
+   1. Gate with `bun run check` (only the applicable local code/docs checks).
    2. `git add <paths>`, then `git commit --amend --no-edit`.
    3. `git push --force-with-lease=<branch>:<sha before amend> origin HEAD:<branch>`.
 9. **Go to 6.**

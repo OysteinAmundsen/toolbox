@@ -22,18 +22,20 @@ const ISOLATION_STYLE_ID = 'tbw-print-isolation-style';
  * Uses the grid's ID to target it specifically.
  */
 function createIsolationStylesheet(gridId: string, orientation: PrintOrientation): HTMLStyleElement {
+  // Ids from e.g. React useId() (`:r1:`) or containing a dot are not valid CSS identifiers.
+  const id = CSS.escape(gridId);
   const style = document.createElement('style');
   style.id = ISOLATION_STYLE_ID;
   style.textContent = `
     /* Print isolation: hide everything except the target grid */
     @media print {
       /* Hide all body children by default */
-      body > *:not(#${gridId}) {
+      body > *:not(#${id}) {
         display: none !important;
       }
 
       /* But show the grid and ensure it's not hidden by ancestor rules */
-      #${gridId} {
+      #${id} {
         display: block !important;
         position: static !important;
         visibility: visible !important;
@@ -48,14 +50,14 @@ function createIsolationStylesheet(gridId: string, orientation: PrintOrientation
       }
 
       /* If grid is nested, we need to show its ancestors too */
-      #${gridId},
-      #${gridId} * {
+      #${id},
+      #${id} * {
         visibility: visible !important;
       }
 
       /* Walk up the DOM and show all ancestors of the grid */
-      body *:has(> #${gridId}),
-      body *:has(#${gridId}) {
+      body *:has(> #${id}),
+      body *:has(#${id}) {
         display: block !important;
         visibility: visible !important;
         opacity: 1 !important;
@@ -70,7 +72,7 @@ function createIsolationStylesheet(gridId: string, orientation: PrintOrientation
       }
 
       /* Hide siblings of ancestors (everything that's not in the path to the grid) */
-      body *:has(#${gridId}) > *:not(:has(#${gridId})):not(#${gridId}) {
+      body *:has(#${id}) > *:not(:has(#${id})):not(#${id}) {
         display: none !important;
       }
 

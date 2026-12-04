@@ -38,6 +38,7 @@ export function booleanCellHTML(value: boolean): string {
  * Format a date value for display.
  * Handles Date objects, timestamps, and date strings.
  * Returns empty string for invalid dates.
+ * @internal Reused by core and plugins for civil date-only formatting.
  */
 export function formatDateValue(value: unknown): string {
   if (value == null || value === '') return '';

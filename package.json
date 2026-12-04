@@ -13,6 +13,7 @@
   },
   "scripts": {
     "nx": "nx",
+    "check": "bun tools/local-gate.ts",
     "start": "nx serve docs",
     "build": "nx run-many --target=build --exclude=docs --output-style=stream && bun run cem",
     "cem": "cd libs/grid && bunx cem analyze",

@@ -57,6 +57,13 @@
       }
     },
     "test": {
+      "inputs": [
+        "default",
+        "^production",
+        { "externalDependencies": ["vitest"] },
+        "{workspaceRoot}/libs/grid-vue/src/lib/feature-prop-keys.ts",
+        "{workspaceRoot}/libs/grid-angular/src/lib/directives/grid.directive.ts"
+      ],
       "outputs": ["{projectRoot}/{options.coverage.reportsDirectory}", "{workspaceRoot}/coverage/libs/grid-react"],
       "options": {
         "passWithNoTests": true,

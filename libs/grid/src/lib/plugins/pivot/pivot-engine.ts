@@ -101,6 +101,11 @@ export function groupByFields(rows: PivotDataRow[], fields: string[]): Map<strin
   return groups;
 }
 
+/** Blank cells (null/undefined/empty or whitespace-only strings) are skipped, like core numeric aggregators. */
+function isBlankRaw(raw: unknown): boolean {
+  return raw == null || (typeof raw === 'string' && raw.trim() === '');
+}
+
 // Built-in branches must stay in sync with `builtInValueAggregators` in core/internal/aggregators.ts;
 // they are inlined here to aggregate without materializing a number[] per group.
 function aggregateValueField(rows: PivotDataRow[], valueField: PivotValueField): number | null {
@@ -109,7 +114,7 @@ function aggregateValueField(rows: PivotDataRow[], valueField: PivotValueField):
     const numbers: number[] = [];
     for (let i = 0; i < rows.length; i++) {
       const raw = rows[i][field];
-      if (raw == null || raw === '') continue;
+      if (isBlankRaw(raw)) continue;
       const value = Number(raw);
       if (!isNaN(value)) numbers.push(value);
     }
@@ -119,7 +124,7 @@ function aggregateValueField(rows: PivotDataRow[], valueField: PivotValueField):
   if (aggFunc === 'first') {
     for (let i = 0; i < rows.length; i++) {
       const raw = rows[i][field];
-      if (raw == null || raw === '') continue;
+      if (isBlankRaw(raw)) continue;
       const value = Number(raw);
       if (!isNaN(value)) return value;
     }
@@ -129,7 +134,7 @@ function aggregateValueField(rows: PivotDataRow[], valueField: PivotValueField):
   if (aggFunc === 'last') {
     for (let i = rows.length - 1; i >= 0; i--) {
       const raw = rows[i][field];
-      if (raw == null || raw === '') continue;
+      if (isBlankRaw(raw)) continue;
       const value = Number(raw);
       if (!isNaN(value)) return value;
     }
@@ -140,7 +145,7 @@ function aggregateValueField(rows: PivotDataRow[], valueField: PivotValueField):
   let count = 0;
   for (let i = 0; i < rows.length; i++) {
     const raw = rows[i][field];
-    if (raw == null || raw === '') continue;
+    if (isBlankRaw(raw)) continue;
     const value = Number(raw);
     if (isNaN(value)) continue;
 
@@ -176,7 +181,7 @@ function aggregateSharedBuiltIns(
 
   for (let i = 0; i < rows.length; i++) {
     const raw = rows[i][field];
-    if (raw == null || raw === '') continue;
+    if (isBlankRaw(raw)) continue;
     const value = Number(raw);
     if (isNaN(value)) continue;
 

@@ -597,6 +597,7 @@ describe('ExportPlugin', () => {
     it('exportCsv({ mode: "formatted" }) does not formula-escape formatted numbers, but escapes everything else (#866)', async () => {
       const { downloadCsv } = await import('./csv');
       const plugin = new ExportPlugin({ fileName: 'snap' });
+      const longRejectedLabel = '-1' + ' '.repeat(32000) + '!';
       const columns = [
         { field: 'name', header: '=Name' },
         { field: 'n', header: 'N', type: 'number' as const, format: (v: unknown) => (v as number).toFixed(2) },
@@ -614,6 +615,9 @@ describe('ExportPlugin', () => {
           { name: 'w', n: 0, tags: [], m: 6, id: 6, label: '-$A$1' },
           { name: 'v', n: 0, tags: [], m: 7, id: 7, label: '- A1' },
           { name: 'u', n: 0, tags: [], m: 8, id: 8, label: '-5 kr' },
+          { name: 't', n: 0, tags: [], m: 9, id: 9, label: '-1.5e-7' },
+          { name: 's', n: -1e21, tags: [], m: 10, id: 10, label: '-1e+21' },
+          { name: 'r', n: 0, tags: [], m: 11, id: 11, label: longRejectedLabel },
         ],
         columns,
       );
@@ -636,6 +640,9 @@ describe('ExportPlugin', () => {
       expect(lines[6]).toBe("w,0.00,,6,'-$A$1");
       expect(lines[7]).toBe("v,0.00,,7,'- A1");
       expect(lines[8]).toBe('u,0.00,,8,-5 kr');
+      expect(lines[9]).toBe('t,0.00,,9,-1.5e-7');
+      expect(lines[10]).toBe('s,-1e+21,,10,-1e+21');
+      expect(lines[11]).toContain("'" + longRejectedLabel);
     });
 
     it('formatCsv() and exportCsv() produce the same output for the same data + params', async () => {

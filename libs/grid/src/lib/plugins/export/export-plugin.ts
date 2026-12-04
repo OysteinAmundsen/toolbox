@@ -39,11 +39,12 @@ export type FormatCsvParams = Pick<ExportParams, 'columns' | 'includeHeaders' | 
 export type FormatExcelParams = FormatCsvParams & Pick<ExportParams, 'excelStyles'>;
 
 /**
- * Formatted number text such as `-5.00`, `-$1,234.50`, `-5 %` or `-5 kr`: a sign,
- * an optional currency symbol, a digit-led mantissa and an optional trailing
- * currency/percent/code. Cell references (`-A1`, `-$A$1`) and calls never match.
+ * Formatted number text such as `-5.00`, `-$1,234.50`, `-1.5e-7`, `-5 %` or `-5 kr`:
+ * a sign, an optional currency symbol, a digit-led mantissa with an optional
+ * exponent, and an optional trailing currency/percent/code. Cell references
+ * (`-A1`, `-$A$1`) and calls never match.
  */
-const SIGNED_NUMBER_TEXT_RE = /^[-+]\s*(?:\p{Sc}\s*)?\d[\d.,'’\s]*(?:\p{Sc}|%|[A-Za-z]{1,3})?$/u;
+const SIGNED_NUMBER_TEXT_RE = /^[-+]\s*(?:\p{Sc}\s*)?\d[\d.,'’\s]*(?:[eE][-+]?\d+\s*)?(?:\p{Sc}|%|[A-Za-z]{1,3})?$/u;
 
 /**
  * A formatted number or date is exempt from formula escaping (#866) — but only

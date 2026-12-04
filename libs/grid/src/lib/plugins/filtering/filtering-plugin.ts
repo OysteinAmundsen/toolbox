@@ -32,6 +32,7 @@ import {
   normalizeValuesHandlerResult,
 } from './filter-model';
 import { renderDateFilterPanel } from './filter-panel-date';
+import { copyColumnStateFilterValue, sameFilterState } from './filter-state';
 import { renderDefaultFilterPanel, type FilterValueLabelSource } from './filter-panel-default';
 import { closeOnOutsidePress } from './filter-panel-dismiss';
 import { renderNumberFilterPanel } from './filter-panel-number';
@@ -42,60 +43,6 @@ import type { BlankMode, FilterChangeDetail, FilterConfig, FilterModel, FilterPa
 
 /** A data-source loading placeholder (e.g. ServerSide's `{ __loading: true, __index }`). */
 const isLoadingRow = (row: Record<string, unknown>): boolean => row.__loading === true;
-
-const sameFilterValue = (a: unknown, b: unknown, seen = new WeakMap<object, object>()): boolean => {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) return false;
-
-  const paired = seen.get(a);
-  if (paired !== undefined) return paired === b;
-  seen.set(a, b);
-
-  if (a instanceof Date || b instanceof Date) {
-    return a instanceof Date && b instanceof Date && Object.is(a.getTime(), b.getTime());
-  }
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((value, index) => sameFilterValue(value, b[index], seen))
-    );
-  }
-
-  const prototype = Object.getPrototypeOf(a);
-  if (prototype !== Object.getPrototypeOf(b) || (prototype !== Object.prototype && prototype !== null)) return false;
-
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  return (
-    keysA.length === keysB.length &&
-    keysA.every(
-      (key) =>
-        Object.prototype.hasOwnProperty.call(b, key) && sameFilterValue(Reflect.get(a, key), Reflect.get(b, key), seen),
-    )
-  );
-};
-
-const sameSetFilterValues = (a: unknown, b: unknown): boolean => {
-  if (!Array.isArray(a) || !Array.isArray(b)) return sameFilterValue(a, b);
-  const left = new Set(a);
-  const right = new Set(b);
-  return left.size === right.size && [...left].every((value) => right.has(value));
-};
-
-/** Whether two filter models are equivalent, with type-aware values and Set membership for set operators. */
-const sameFilterState = (a: FilterModel, b: FilterModel): boolean =>
-  a.type === b.type &&
-  a.operator === b.operator &&
-  (a.operator === 'in' || a.operator === 'notIn'
-    ? sameSetFilterValues(a.value, b.value) && sameFilterValue(a.valueTo, b.valueTo)
-    : sameFilterValue(a.value, b.value) && sameFilterValue(a.valueTo, b.valueTo));
-
-const copyColumnStateFilterValue = (value: unknown): unknown => {
-  if (value instanceof Date) return new Date(value.getTime());
-  return Array.isArray(value) ? [...value] : value;
-};
 
 /**
  * Filtering Plugin for tbw-grid
@@ -351,6 +298,11 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    * reference (see `attach`).
    */
   private cachedInputRows: readonly unknown[] | null = null;
+  /**
+   * Last pipeline input to {@link processRows} and the `sourceRows` it came from; the `filter-change`
+   * row count (#856) is computed from it. A different `source` means `grid.rows` was replaced since.
+   */
+  private lastInput: { rows: readonly unknown[]; source: readonly unknown[] } | null = null;
   private openPanelField: string | null = null;
   private panelElement: HTMLElement | null = null;
   private panelAnchorElement: HTMLElement | null = null; // For CSS anchor positioning cleanup
@@ -459,20 +411,34 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    * Emit `filter-change` to consumers and plugins, then optionally request a
    * column-state save. `silent` skips the public DOM event but still notifies
    * plugins via the internal plugin-event bus so they stay in sync.
+   * Omit `filteredRowCount` on the local path: it is computed by an extra filter pass now (#856).
    */
-  private notifyFilterChange(filters: FilterModel[], filteredRowCount: number, silent: boolean | undefined): void {
+  private notifyFilterChange(filters: FilterModel[], silent: boolean | undefined, filteredRowCount?: number): void {
     if (silent) {
       this.emitPluginEvent('filter-change', { filters });
       return;
     }
     this.broadcast<FilterChangeDetail>('filter-change', {
       filters,
-      filteredRowCount,
+      filteredRowCount: filteredRowCount ?? this.localFilteredRowCount(),
       selected: this.computeSelected(),
     });
     if (this.config.trackColumnState) {
       this.grid.requestStateChange?.();
     }
+  }
+
+  /**
+   * Run the filter pass on the input of the last pipeline pass. When `grid.rows` was
+   * replaced since (its render is still queued), count the new source rows instead.
+   * The pass must not prime the cache: a same-tick `grid.columns` change (e.g. a new
+   * `filterValue`) would otherwise make the next render serve a stale result.
+   */
+  private localFilteredRowCount(): number {
+    const { lastInput, sourceRows, cachedResult, cacheKey, cachedInputRows } = this;
+    const count = this.processRows(lastInput?.source === sourceRows ? lastInput.rows : sourceRows).length;
+    Object.assign(this, { lastInput, cachedResult, cacheKey, cachedInputRows });
+    return count;
   }
 
   private syncExcludedValues(field: string, filter: FilterModel | null): void {
@@ -532,6 +498,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     super.detach();
     this.filters.clear();
     this.invalidateCache();
+    this.lastInput = null;
     this.columnLookup = null;
     this.columnLookupRef = null;
     this.searchText.clear();
@@ -728,6 +695,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
 
   /** @internal */
   override processRows(rows: readonly unknown[]): unknown[] {
+    this.lastInput = { rows, source: this.sourceRows };
     if (!this.filters.size) return rows as unknown[];
     const filterList = [...this.filters.values()];
 
@@ -900,8 +868,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       this.syncExcludedValues(field, fullFilter);
     }
     this.invalidateCache();
-    // filteredRowCount = 0 here; processRows will produce the accurate count.
-    this.notifyFilterChange([...this.filters.values()], 0, options?.silent);
+    this.notifyFilterChange([...this.filters.values()], options?.silent);
     if (!options?.silent) {
       const header = this.getColumnByField(field)?.header ?? field;
       announce(
@@ -947,7 +914,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       this.syncExcludedValues(filter.field, filter);
     }
     this.invalidateCache();
-    this.notifyFilterChange([...this.filters.values()], 0, options?.silent);
+    this.notifyFilterChange([...this.filters.values()], options?.silent);
     this.requestRender();
   }
 
@@ -1592,7 +1559,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
         // Update grid rows directly for async filtering
         this.grid.rows = rows;
 
-        this.notifyFilterChange(filterList, rows.length, silent);
+        this.notifyFilterChange(filterList, silent, rows.length);
 
         // Trigger afterRender to update filter button active state
         this.requestRender();
@@ -1607,7 +1574,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     }
 
     // Sync path: emit event and re-render (processRows will handle filtering)
-    this.notifyFilterChange(filterList, 0, silent);
+    this.notifyFilterChange(filterList, silent);
     this.requestRender();
   }
   // #endregion

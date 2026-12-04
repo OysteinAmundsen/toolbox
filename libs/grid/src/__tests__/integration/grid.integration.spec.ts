@@ -2517,6 +2517,64 @@ describe('tbw-grid integration: async filtering state persistence', () => {
     expect(events).toHaveLength(1);
     expect(events[0].selected.dept).toEqual(expect.arrayContaining(['Eng', 'HR']));
   });
+
+  it('reports the real filteredRowCount on the local filter-change path (#856)', async () => {
+    const { FilteringPlugin } = await import('../../lib/plugins/filtering');
+
+    const plugin = new FilteringPlugin({});
+    grid.gridConfig = {
+      columns: [
+        { field: 'id', header: 'ID' },
+        { field: 'dept', header: 'Dept', filterable: true },
+      ],
+      plugins: [plugin],
+    };
+    grid.rows = [
+      { id: 1, dept: 'Eng' },
+      { id: 2, dept: 'HR' },
+      { id: 3, dept: 'Eng' },
+    ];
+    await waitUpgrade(grid);
+    await nextFrame();
+
+    const counts: number[] = [];
+    grid.on('filter-change', (detail: any) => counts.push(detail.filteredRowCount));
+
+    plugin.setFilter('dept', { type: 'text', operator: 'equals', value: 'HR' });
+    plugin.setFilterModel([{ field: 'dept', type: 'text', operator: 'equals', value: 'Eng' }]);
+    plugin.clearFieldFilter('dept');
+    await waitUpgrade(grid);
+
+    expect(counts).toEqual([1, 2, 3]);
+    expect(grid._rows).toHaveLength(3);
+
+    // `grid.rows` replaced in the same tick as the filter: count the new rows, not the last rendered ones
+    grid.rows = [
+      { id: 4, dept: 'HR' },
+      { id: 5, dept: 'HR' },
+    ];
+    plugin.setFilter('dept', { type: 'text', operator: 'equals', value: 'HR' });
+    await waitUpgrade(grid);
+
+    expect(counts.at(-1)).toBe(2);
+    expect(grid._rows).toHaveLength(2);
+
+    // Same-tick column change: the count pass must not cache a result built with the old `filterValue`
+    grid.rows = [
+      { id: 6, dept: 'HR', code: 'A' },
+      { id: 7, dept: 'Eng', code: 'HR' },
+      { id: 8, dept: 'Eng', code: 'B' },
+    ];
+    await waitUpgrade(grid);
+    grid.columns = [
+      { field: 'id', header: 'ID' },
+      { field: 'dept', header: 'Dept', filterable: true, filterValue: (_v: unknown, row: any) => row.code },
+    ];
+    plugin.setFilter('dept', { type: 'text', operator: 'equals', value: 'HR' });
+    await waitUpgrade(grid);
+
+    expect(grid._rows.map((r: any) => r.id)).toEqual([7]);
+  });
 });
 
 describe('tbw-grid scroll height calculation', () => {

@@ -1010,7 +1010,10 @@ export interface FilterState {
 export interface FilterChangeDetail {
   /** Current active filters */
   filters: FilterModel[];
-  /** Number of rows after filtering */
+  /**
+   * Number of rows after filtering. With the Pivot plugin, filters on pivot output
+   * (generated) fields are applied to the aggregated rows later and are not reflected.
+   */
   filteredRowCount: number;
   /**
    * Inclusion map: field → selected (checked) values.

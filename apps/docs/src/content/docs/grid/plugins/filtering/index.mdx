@@ -673,6 +673,9 @@ apply filters to see the events:
 ```ts
 interface FilterChangeDetail {
   filters: FilterModel[];  // Active filter configurations
+  filteredRowCount: number; // Rows left after filtering (computed synchronously, also for local filtering;
+                            // filters on Pivot output fields are not reflected)
+  selected?: Record<string, unknown[]>; // Set filters only: field → checked values
 }
 ```
 

@@ -292,8 +292,10 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
    * @internal
    */
   override onKeyDown(event: KeyboardEvent): boolean {
-    const isUndo = (event.ctrlKey || event.metaKey) && event.key === 'z' && !event.shiftKey;
-    const isRedo = (event.ctrlKey || event.metaKey) && (event.key === 'y' || (event.key === 'z' && event.shiftKey));
+    // Shift and Caps Lock upper-case `key` ('Z' for Ctrl+Shift+Z), so compare case-insensitively.
+    const key = event.key?.toLowerCase();
+    const isUndo = (event.ctrlKey || event.metaKey) && key === 'z' && !event.shiftKey;
+    const isRedo = (event.ctrlKey || event.metaKey) && (key === 'y' || (key === 'z' && event.shiftKey));
 
     if (!isUndo && !isRedo) return false;
 

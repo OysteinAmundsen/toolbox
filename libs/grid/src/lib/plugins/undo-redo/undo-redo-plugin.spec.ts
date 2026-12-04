@@ -380,14 +380,27 @@ describe('UndoRedoPlugin', () => {
       rows[0]['name'] = 'Changed';
       plugin.onKeyDown(ctrlZ()); // undo
 
+      // Browsers report the shifted letter upper-case (#759).
       const ctrlShiftZ = new KeyboardEvent('keydown', {
-        key: 'z',
+        key: 'Z',
         ctrlKey: true,
         shiftKey: true,
         bubbles: true,
       });
       plugin.onKeyDown(ctrlShiftZ);
 
+      expect(grid.updateRow).toHaveBeenCalledTimes(2);
+      expect(grid.updateRow).toHaveBeenLastCalledWith('1', { name: 'Changed' }, 'history');
+    });
+
+    it('should handle Ctrl+Z and Ctrl+Y with Caps Lock on (#759)', () => {
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed');
+      rows[0]['name'] = 'Changed';
+
+      plugin.onKeyDown(new KeyboardEvent('keydown', { key: 'Z', ctrlKey: true, bubbles: true }));
+      expect(grid.updateRow).toHaveBeenLastCalledWith('1', { name: 'Alpha' }, 'history');
+
+      plugin.onKeyDown(new KeyboardEvent('keydown', { key: 'Y', ctrlKey: true, bubbles: true }));
       expect(grid.updateRow).toHaveBeenCalledTimes(2);
       expect(grid.updateRow).toHaveBeenLastCalledWith('1', { name: 'Changed' }, 'history');
     });
@@ -568,7 +581,7 @@ describe('UndoRedoPlugin', () => {
 
     it('should call preventDefault on Ctrl+Shift+Z (alternative redo)', () => {
       const event = new KeyboardEvent('keydown', {
-        key: 'z',
+        key: 'Z',
         ctrlKey: true,
         shiftKey: true,
         bubbles: true,

@@ -32,6 +32,7 @@ import type {
   DetailLoadErrorDetail,
   DirtyChangeDetail,
   EditCloseDetail,
+  EditingConfig,
   EditOpenDetail,
   ExportCompleteDetail,
   ExportConfig,
@@ -273,7 +274,7 @@ const props = defineProps({
   },
   /** Enable inline cell editing */
   editing: {
-    type: [Boolean, String] as PropType<boolean | 'click' | 'dblclick' | 'manual'>,
+    type: [Boolean, String, Object] as PropType<boolean | 'click' | 'dblclick' | 'manual' | EditingConfig>,
     default: undefined,
   },
   /** Enable clipboard copy/paste */

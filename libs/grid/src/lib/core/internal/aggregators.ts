@@ -78,8 +78,9 @@ function readCell(row: any, field: string, column?: any): unknown {
  * which silently pulls blank cells into sums, averages, and min/max comparisons
  * (a blank cell would otherwise "win" a min/max against any positive/negative
  * dataset). Skipping blanks mirrors how Excel treats empty cells in SUM/AVG/MIN/MAX.
+ * Also the blank check of the Pivot plugin's inlined aggregation loops.
  */
-function isBlankCell(v: unknown): boolean {
+export function isBlankCell(v: unknown): boolean {
   return v == null || (typeof v === 'string' && v.trim() === '') || (typeof v === 'number' && isNaN(v));
 }
 

@@ -28,8 +28,8 @@
  * @packageDocumentation
  */
 
-import { afterNextRender, DestroyRef, ElementRef, inject, signal, type Signal } from '@angular/core';
-import type { DataGridElement } from '@toolbox-web/grid';
+import { signal, type Signal } from '@angular/core';
+import { injectGridTarget, onGridPluginReady, type GridTarget } from '@toolbox-web/grid-angular';
 import '@toolbox-web/grid/features/print';
 import { PrintPlugin, type PrintParams } from '@toolbox-web/grid/plugins/print';
 export { GridPrintDirective } from './grid-print.directive';
@@ -92,56 +92,25 @@ export interface PrintMethods {
  * }
  * ```
  *
- * @param selector - Optional CSS selector to target a specific grid element.
- *   Defaults to `'tbw-grid'` (first grid in the component). Use when the
- *   component contains multiple grids, e.g. `'tbw-grid.primary'` or `'#my-grid'`.
+ * @param target - The grid to act on: a CSS selector (scoped to the component),
+ *   the grid element, an `ElementRef`, the `Grid` directive, or a `Signal` of
+ *   one such as `viewChild(Grid)`. Defaults to `'tbw-grid'` (first grid in the
+ *   component).
  */
-export function injectGridPrint(selector = 'tbw-grid'): PrintMethods {
-  const elementRef = inject(ElementRef);
-  const destroyRef = inject(DestroyRef);
+export function injectGridPrint(target: GridTarget = 'tbw-grid'): PrintMethods {
   const isReady = signal(false);
 
-  let cachedGrid: DataGridElement | null = null;
-  let readyPromiseStarted = false;
-
-  const getGrid = (): DataGridElement | null => {
-    if (cachedGrid) return cachedGrid;
-
-    const grid = elementRef.nativeElement.querySelector(selector) as DataGridElement | null;
-    if (grid) {
-      cachedGrid = grid;
-      if (!readyPromiseStarted) {
-        readyPromiseStarted = true;
-        grid.ready?.().then(() => {
-          if (grid.getPluginByName('print')) {
-            isReady.set(true);
-          } else {
-            setTimeout(() => isReady.set(true), 0);
-          }
-        });
-      }
-    }
-    return grid;
-  };
+  const getGrid = injectGridTarget(target, (grid) => {
+    const cancel = onGridPluginReady(grid, 'print', () => isReady.set(true));
+    return () => {
+      cancel();
+      isReady.set(false);
+    };
+  });
 
   const getPlugin = (): PrintPlugin | undefined => {
     return getGrid()?.getPluginByName('print') as PrintPlugin | undefined;
   };
-
-  // Eagerly discover the grid after the first render so isReady updates
-  // without requiring a programmatic method call. Falls back to a
-  // MutationObserver for lazy-rendered tabs, *ngIf, @defer, etc.
-  afterNextRender(() => {
-    if (getGrid()) return;
-
-    const host = elementRef.nativeElement as HTMLElement;
-    const observer = new MutationObserver(() => {
-      if (getGrid()) observer.disconnect();
-    });
-    observer.observe(host, { childList: true, subtree: true });
-
-    destroyRef.onDestroy(() => observer.disconnect());
-  });
 
   return {
     isReady: isReady.asReadonly(),

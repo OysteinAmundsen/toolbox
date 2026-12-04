@@ -35,14 +35,16 @@
  * @packageDocumentation
  */
 
-import { afterNextRender, DestroyRef, ElementRef, inject, signal, type Signal, type Type } from '@angular/core';
-import type { DataGridElement } from '@toolbox-web/grid';
+import { signal, type Signal, type Type } from '@angular/core';
 import {
+  injectGridTarget,
   isComponentClass,
+  onGridPluginReady,
   registerFeatureConfigPreprocessor,
   registerFilterPanelTypeDefaultBridge,
   type FilterPanel,
   type GridAdapter,
+  type GridTarget,
 } from '@toolbox-web/grid-angular';
 import '@toolbox-web/grid/features/filtering';
 import {
@@ -219,60 +221,27 @@ export interface FilteringMethods {
  * }
  * ```
  *
- * @param selector - Optional CSS selector to target a specific grid element.
- *   Defaults to `'tbw-grid'` (first grid in the component). Use when the
- *   component contains multiple grids, e.g. `'tbw-grid.primary'` or `'#my-grid'`.
+ * @param target - The grid to act on: a CSS selector (scoped to the component),
+ *   the grid element, an `ElementRef`, the `Grid` directive, or a `Signal` of
+ *   one such as `viewChild(Grid)`. Defaults to `'tbw-grid'` (first grid in the
+ *   component).
  */
-export function injectGridFiltering(selector = 'tbw-grid'): FilteringMethods {
-  const elementRef = inject(ElementRef);
-  const destroyRef = inject(DestroyRef);
+export function injectGridFiltering(target: GridTarget = 'tbw-grid'): FilteringMethods {
   const isReady = signal(false);
 
-  let cachedGrid: DataGridElement | null = null;
-  let readyPromiseStarted = false;
-
-  const getGrid = (): DataGridElement | null => {
-    if (cachedGrid) return cachedGrid;
-
-    const grid = elementRef.nativeElement.querySelector(selector) as DataGridElement | null;
-    if (grid) {
-      cachedGrid = grid;
-      if (!readyPromiseStarted) {
-        readyPromiseStarted = true;
-        grid.ready?.().then(() => {
-          // If the plugin is already attached, signal readiness immediately.
-          // Otherwise, Angular's Grid directive may not have applied gridConfig
-          // yet (it uses effect + queueMicrotask). Defer to let pending
-          // microtasks flush before signaling readiness.
-          if (grid.getPluginByName('filtering')) {
-            isReady.set(true);
-          } else {
-            setTimeout(() => isReady.set(true), 0);
-          }
-        });
-      }
-    }
-    return grid;
-  };
+  // If the plugin is not attached when ready() resolves, Angular's Grid directive
+  // may not have applied gridConfig yet; onGridPluginReady defers one macrotask.
+  const getGrid = injectGridTarget(target, (grid) => {
+    const cancel = onGridPluginReady(grid, 'filtering', () => isReady.set(true));
+    return () => {
+      cancel();
+      isReady.set(false);
+    };
+  });
 
   const getPlugin = (): FilteringPlugin | undefined => {
     return getGrid()?.getPluginByName('filtering') as FilteringPlugin | undefined;
   };
-
-  // Eagerly discover the grid after the first render so isReady updates
-  // without requiring a programmatic method call. Falls back to a
-  // MutationObserver for lazy-rendered tabs, *ngIf, @defer, etc.
-  afterNextRender(() => {
-    if (getGrid()) return;
-
-    const host = elementRef.nativeElement as HTMLElement;
-    const observer = new MutationObserver(() => {
-      if (getGrid()) observer.disconnect();
-    });
-    observer.observe(host, { childList: true, subtree: true });
-
-    destroyRef.onDestroy(() => observer.disconnect());
-  });
 
   return {
     isReady: isReady.asReadonly(),

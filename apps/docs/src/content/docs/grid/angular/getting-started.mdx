@@ -270,13 +270,34 @@ export class ExportGridComponent {
 
 See the **API Reference > Inject Functions** section for detailed method signatures, return types, and examples.
 
-All inject functions accept an optional `selector` parameter (defaults to `'tbw-grid'`) to target a specific grid when a component contains multiple grids:
+The feature inject functions (`injectGridSelection()`, `injectGridFiltering()`, `injectGridExport()`, `injectGridPrint()` and `injectGridUndoRedo()`) accept an optional target (defaults to `'tbw-grid'`, the first grid in the component). `injectGrid()` takes only a CSS selector. Pass the grid to act on when a component contains several grids, or when the grid is rendered inside `@if` / `@defer`. The target can be a CSS selector (scoped to the component), a `Signal` from `viewChild(Grid)` or `viewChild('grid', { read: ElementRef })`, the `Grid` directive, an `ElementRef`, or the grid element. Signal targets are re-read whenever they change, so the accessor follows the grid as it is created or destroyed:
 
 ```typescript
-// Target a specific grid by CSS selector
-gridSelection = injectGridSelection('tbw-grid.primary');
-gridExport = injectGridExport('#secondary-grid');
+import { Component, viewChild } from '@angular/core';
+import { Grid } from '@toolbox-web/grid-angular';
+import { GridExportDirective, injectGridExport } from '@toolbox-web/grid-angular/features/export';
+import { GridSelectionDirective, injectGridSelection } from '@toolbox-web/grid-angular/features/selection';
+
+@Component({
+  selector: 'app-two-grids',
+  imports: [Grid, GridSelectionDirective, GridExportDirective],
+  template: `
+    <tbw-grid [rows]="orders" [selection]="'row'" />
+    <tbw-grid #details [rows]="lines" [export]="true" />
+  `,
+})
+export class TwoGridsComponent {
+  orders = [/* ... */];
+  lines = [/* ... */];
+  readonly details = viewChild('details', { read: Grid });
+  readonly gridExport = injectGridExport(this.details);
+
+  // Or target a specific grid by CSS selector
+  readonly gridSelection = injectGridSelection('tbw-grid:first-of-type');
+}
 ```
+
+The `Grid` directive exposes its host element as `element`, so `this.details()?.element` gives you the typed `<tbw-grid>` element.
 
 | Function | Import | Key Methods |
 |----------|--------|-------------|

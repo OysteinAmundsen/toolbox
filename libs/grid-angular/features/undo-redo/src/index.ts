@@ -29,8 +29,8 @@
  * @packageDocumentation
  */
 
-import { afterNextRender, DestroyRef, ElementRef, inject, signal, type Signal } from '@angular/core';
-import type { DataGridElement } from '@toolbox-web/grid';
+import { signal, type Signal } from '@angular/core';
+import { injectGridTarget, onGridPluginReady, type GridTarget } from '@toolbox-web/grid-angular';
 import '@toolbox-web/grid/features/undo-redo';
 import { UndoRedoPlugin, type UndoRedoAction } from '@toolbox-web/grid/plugins/undo-redo';
 export { GridUndoRedoDirective } from './grid-undo-redo.directive';
@@ -156,22 +156,17 @@ export interface UndoRedoMethods {
  * }
  * ```
  *
- * @param selector - Optional CSS selector to target a specific grid element.
- *   Defaults to `'tbw-grid'` (first grid in the component). Use when the
- *   component contains multiple grids, e.g. `'tbw-grid.primary'` or `'#my-grid'`.
+ * @param target - The grid to act on: a CSS selector (scoped to the component),
+ *   the grid element, an `ElementRef`, the `Grid` directive, or a `Signal` of
+ *   one such as `viewChild(Grid)`. Defaults to `'tbw-grid'` (first grid in the
+ *   component).
  */
-export function injectGridUndoRedo(selector = 'tbw-grid'): UndoRedoMethods {
-  const elementRef = inject(ElementRef);
-  const destroyRef = inject(DestroyRef);
+export function injectGridUndoRedo(target: GridTarget = 'tbw-grid'): UndoRedoMethods {
   const isReady = signal(false);
 
   // Reactive undo/redo availability signals
   const canUndoSignal = signal(false);
   const canRedoSignal = signal(false);
-
-  let cachedGrid: DataGridElement | null = null;
-  let readyPromiseStarted = false;
-  let listenerAttached = false;
 
   /**
    * Sync canUndo/canRedo signals with the current plugin state.
@@ -184,80 +179,25 @@ export function injectGridUndoRedo(selector = 'tbw-grid'): UndoRedoMethods {
     }
   };
 
-  /**
-   * Attach the `history-change` listener that keeps the signals in sync.
-   * The plugin emits it on every undo/redo stack mutation.
-   */
-  const attachListeners = (grid: DataGridElement): void => {
-    if (listenerAttached) return;
-    listenerAttached = true;
-
-    const unsubs = [grid.on('history-change', syncSignals)];
-
-    destroyRef.onDestroy(() => {
-      unsubs.forEach((fn) => fn());
+  // The plugin emits `history-change` on every undo/redo stack mutation.
+  const getGrid = injectGridTarget(target, (grid) => {
+    const unsub = grid.on('history-change', syncSignals);
+    const cancel = onGridPluginReady(grid, 'undoRedo', () => {
+      isReady.set(true);
+      syncSignals();
     });
-  };
-
-  const getGrid = (): DataGridElement | null => {
-    if (cachedGrid) return cachedGrid;
-
-    const grid = elementRef.nativeElement.querySelector(selector) as DataGridElement | null;
-    if (grid) {
-      cachedGrid = grid;
-      attachListeners(grid);
-      if (!readyPromiseStarted) {
-        readyPromiseStarted = true;
-        grid.ready?.().then(() => {
-          if (grid.getPluginByName('undoRedo')) {
-            isReady.set(true);
-          } else {
-            setTimeout(() => isReady.set(true), 0);
-          }
-        });
-      }
-    }
-    return grid;
-  };
+    return () => {
+      unsub();
+      cancel();
+      isReady.set(false);
+      canUndoSignal.set(false);
+      canRedoSignal.set(false);
+    };
+  });
 
   const getPlugin = (): UndoRedoPlugin | undefined => {
     return getGrid()?.getPluginByName('undoRedo') as UndoRedoPlugin | undefined;
   };
-
-  // Eagerly discover the grid after the first render so event listeners
-  // are attached and isReady updates without requiring a programmatic
-  // method call. Falls back to MutationObserver for lazy-rendered content.
-  afterNextRender(() => {
-    const grid = getGrid();
-    if (grid) {
-      grid.ready?.().then(() => {
-        if (grid.getPluginByName('undoRedo')) {
-          syncSignals();
-        } else {
-          setTimeout(syncSignals, 0);
-        }
-      });
-      return;
-    }
-
-    const host = elementRef.nativeElement as HTMLElement;
-    const observer = new MutationObserver(() => {
-      const discovered = getGrid();
-      if (discovered) {
-        observer.disconnect();
-        discovered.ready?.().then(() => {
-          if (discovered.getPluginByName('undoRedo')) {
-            syncSignals();
-          } else {
-            setTimeout(syncSignals, 0);
-          }
-        });
-      }
-    });
-    observer.observe(host, { childList: true, subtree: true });
-
-    destroyRef.onDestroy(() => observer.disconnect());
-  });
 
   return {
     isReady: isReady.asReadonly(),

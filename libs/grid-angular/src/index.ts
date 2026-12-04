@@ -53,6 +53,12 @@ export { GRID_ICONS, GridIconRegistry, provideGridIcons } from './lib/grid-icon-
 export { injectGrid } from './lib/inject-grid';
 export type { InjectGridReturn } from './lib/inject-grid';
 
+// Grid targets for the feature accessors (`injectGridExport(this.grid)` with
+// `grid = viewChild(Grid)`). `injectGridTarget` and `onGridPluginReady` are internal
+// helpers shared with the feature secondary entries; not part of the supported API.
+export { injectGridTarget, onGridPluginReady, resolveGridTarget } from './lib/grid-target';
+export type { GridTarget, GridTargetSource } from './lib/grid-target';
+
 // Feature registry for tree-shakeable plugin registration
 export {
   clearFeatureRegistry,

@@ -31,10 +31,9 @@
  * @packageDocumentation
  */
 
-import type { DataGridElement } from '@toolbox-web/grid';
 import { type ExportFormat, type ExportParams, type ExportPlugin } from '@toolbox-web/grid/plugins/export';
-import { ref, type Ref } from 'vue';
-import { injectGridElement, warnNoGrid } from '../lib/use-grid';
+import type { Ref } from 'vue';
+import { useGridTarget, warnNoGrid, type GridTarget } from '../lib/use-grid';
 import { useGridIsReady } from '../lib/use-grid-is-ready';
 
 // Delegate to core feature registration
@@ -111,15 +110,13 @@ export interface ExportMethods {
  * }
  * </script>
  * ```
- * @param selector - Optional CSS selector to target a specific grid element via
- *   DOM query instead of using Vue's provide/inject. Use when the component
- *   contains multiple grids, e.g. `'tbw-grid.primary'` or `'#my-grid'`.
+ * @param target - The grid to act on: a CSS selector, the `<TbwGrid>` template
+ *   ref, the return value of `useGrid()`, or the grid element (or a ref or
+ *   getter of one). When omitted, resolves the grid the calling component
+ *   renders or is nested in.
  */
-export function useGridExport(selector?: string): ExportMethods {
-  const gridElement = selector ? ref(null) : injectGridElement();
-
-  const getGrid = (): DataGridElement | null =>
-    (selector ? document.querySelector(selector) : gridElement.value) as DataGridElement | null;
+export function useGridExport(target?: GridTarget): ExportMethods {
+  const getGrid = useGridTarget(target);
 
   const getPlugin = (): ExportPlugin | undefined => {
     return getGrid()?.getPluginByName('export');

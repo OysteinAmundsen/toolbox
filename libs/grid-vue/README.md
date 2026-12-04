@@ -407,6 +407,29 @@ const {
 | `unregisterStyles(id)`    | `(id: string) => void`                       | Remove custom stylesheet                  |
 | `getVisibleColumns()`     | `() => ColumnConfig[]`                       | Get non-hidden columns                    |
 
+### Feature Composables and Grid Targets
+
+`useGridSelection()`, `useGridFiltering()`, `useGridExport()`, `useGridPrint()` and `useGridUndoRedo()`
+resolve the grid the calling component renders, or the grid it is nested in. To pick a grid, pass a
+`GridTarget`: a CSS selector, a `<TbwGrid>` template ref, the return value of `useGrid()`, the grid
+element, or a ref or getter of one. Refs are read reactively, so state such as `isReady` follows the
+grid the ref points to:
+
+```vue
+<script setup lang="ts">
+import { useTemplateRef } from 'vue';
+import { useGridExport } from '@toolbox-web/grid-vue/features/export';
+
+const details = useTemplateRef('details');
+const { exportToCsv } = useGridExport(details);
+</script>
+
+<template>
+  <TbwGrid :rows="orders" />
+  <TbwGrid ref="details" :rows="lines" export />
+</template>
+```
+
 ## Providers
 
 ### GridTypeProvider
@@ -624,6 +647,7 @@ const props = defineProps<{
 | `CellEditor`            | Cell editor type               |
 | `TypeDefault`           | Type default configuration     |
 | `TypeDefaultsMap`       | Type defaults registry type    |
+| `GridTarget`            | Grid argument for composables  |
 
 ## Requirements
 

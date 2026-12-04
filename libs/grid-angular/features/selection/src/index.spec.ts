@@ -26,7 +26,10 @@ vi.mock('@angular/core', () => ({
   afterNextRender: vi.fn((cb: () => void) => {
     mockAfterNextRender = cb;
   }),
+  effect: vi.fn(),
+  untracked: <T>(fn: () => T) => fn(),
 }));
+vi.mock('@toolbox-web/grid-angular', () => import('../../../src/lib/grid-target'));
 vi.mock('@toolbox-web/grid/features/selection', () => ({}));
 vi.mock('@toolbox-web/grid/plugins/selection', () => ({ SelectionPlugin: class SelectionPlugin {} }));
 vi.mock('./grid-selection.directive', () => ({ GridSelectionDirective: class GridSelectionDirective {} }));

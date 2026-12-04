@@ -275,15 +275,28 @@ See the **API Reference > Composables** section for detailed method signatures, 
 
 Call `useGrid()` and the feature composables either in the component that renders `<TbwGrid>` (as above) or in any component nested inside it. In the rendering component they resolve the first `<TbwGrid>` that component renders, once it mounts. If no grid can be resolved, the methods log a `No grid resolved for …()` warning and do nothing.
 
-All composables accept an optional `selector` parameter to target a specific grid via DOM query instead of Vue's provide/inject. Use when a component contains multiple grids:
+The feature composables (`useGridSelection()`, `useGridFiltering()`, `useGridExport()`, `useGridPrint()` and `useGridUndoRedo()`) accept an optional target; `useGrid()` takes only a CSS selector. Pass it when a component renders several grids, or when the composable lives in a component that neither renders the grid nor is nested in it. The target can be a CSS selector, a `<TbwGrid>` template ref, the return value of `useGrid()`, the grid element, or a ref or getter of any of these. Refs are read reactively, so `isReady` and the selection and undo/redo state follow the grid the ref points to:
 
 ```html
-<script setup>
+<script setup lang="ts">
+import { useTemplateRef } from 'vue';
+import { TbwGrid } from '@toolbox-web/grid-vue';
+import { useGridExport } from '@toolbox-web/grid-vue/features/export';
 import { useGridSelection } from '@toolbox-web/grid-vue/features/selection';
 
-// Target a specific grid by CSS selector
+const orders = [/* ... */];
+const lines = [/* ... */];
+const details = useTemplateRef('details');
+const { exportToCsv } = useGridExport(details);
+
+// Or target a specific grid by CSS selector
 const selection = useGridSelection('tbw-grid.primary');
 </script>
+
+<template>
+  <TbwGrid class="primary" :rows="orders" selection="row" />
+  <TbwGrid ref="details" :rows="lines" export />
+</template>
 ```
 
 | Composable | Import | Key Methods |

@@ -74,6 +74,23 @@ describe('print-isolated', () => {
       expect(styleContent).toContain('@media print');
     });
 
+    it('should escape grid IDs that are not valid CSS identifiers (#865)', () => {
+      grid.id = ':r1:';
+      let styleContent = '';
+      vi.spyOn(window, 'print').mockImplementation(() => {
+        styleContent = document.getElementById(STYLE_ID)?.textContent ?? '';
+        window.dispatchEvent(new Event('afterprint'));
+      });
+
+      printGridIsolated(grid);
+
+      const escaped = `#${CSS.escape(':r1:')}`;
+      expect(styleContent).toContain(`body > *:not(${escaped})`);
+      expect(styleContent).toContain(`body *:has(${escaped}) > *:not(:has(${escaped})):not(${escaped})`);
+      expect(styleContent).not.toContain('#:r1:');
+      expect(() => document.querySelector(escaped)).not.toThrow();
+    });
+
     it('should use landscape orientation by default', () => {
       let styleContent = '';
       vi.spyOn(window, 'print').mockImplementation(() => {

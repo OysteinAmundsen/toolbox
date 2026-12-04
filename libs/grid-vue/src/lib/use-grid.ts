@@ -5,8 +5,12 @@ import {
   inject,
   provide,
   ref,
+  toValue,
+  unref,
   type ComponentInternalInstance,
   type InjectionKey,
+  type MaybeRef,
+  type MaybeRefOrGetter,
   type Ref,
 } from 'vue';
 import { useGridIsReady, watchGrid } from './use-grid-is-ready';
@@ -81,6 +85,66 @@ export function injectGridElement<TRow = unknown>(): Ref<DataGridElement<TRow> |
 }
 
 /**
+ * A grid the feature composables can act on: the `<tbw-grid>` element, a
+ * `<TbwGrid>` component instance (its exposed `gridElement`), or the return
+ * value of {@link useGrid} (its `element`).
+ *
+ * @since 2.7.0
+ */
+export type GridTargetSource =
+  | Element
+  | { readonly element: MaybeRef<Element | null | undefined> }
+  | { readonly gridElement: MaybeRef<Element | null | undefined> };
+
+/**
+ * Accepted ways to identify the grid a feature composable acts on.
+ *
+ * - A CSS selector, looked up in the document.
+ * - A {@link GridTargetSource}, or a ref or getter of one, such as the template
+ *   ref of a `<TbwGrid>` (`useTemplateRef('grid')`).
+ *
+ * Refs and getters are read on every call, so a grid that mounts later is
+ * picked up.
+ *
+ * @since 2.7.0
+ */
+export type GridTarget = string | MaybeRefOrGetter<GridTargetSource | null | undefined>;
+
+/**
+ * Resolve `target` to a grid element.
+ *
+ * @internal
+ */
+export function resolveGridTarget<TRow = unknown>(target: GridTarget): DataGridElement<TRow> | null {
+  if (typeof target === 'string') {
+    return typeof document === 'undefined' ? null : (document.querySelector(target) as DataGridElement<TRow> | null);
+  }
+  const source = toValue(target);
+  if (!source) return null;
+  let element: Element | null | undefined;
+  if ('element' in source) element = unref(source.element);
+  else if ('gridElement' in source) element = unref(source.gridElement);
+  else element = source;
+  return (element ?? null) as DataGridElement<TRow> | null;
+}
+
+/**
+ * Grid getter for a feature composable. Without a target it resolves the grid
+ * the calling component renders or is nested in ({@link injectGridElement}).
+ * Reads of refs and template refs are reactive, so `watchGrid` rebinds when the
+ * target changes; selector lookups are not.
+ *
+ * @internal
+ */
+export function useGridTarget<TRow = unknown>(target?: GridTarget): () => DataGridElement<TRow> | null {
+  if (target === undefined || target === '') {
+    const element = injectGridElement<TRow>();
+    return () => element.value;
+  }
+  return () => resolveGridTarget<TRow>(target);
+}
+
+/**
  * Warn that a composable found no grid at all — distinct from "plugin not
  * found", which would wrongly suggest enabling an already-enabled feature.
  *
@@ -90,7 +154,7 @@ export function warnNoGrid(feature: string, composable: string): void {
   console.warn(
     `[tbw-grid:${feature}] No grid resolved for ${composable}().\n\n` +
       `  → Call it in the component that renders <TbwGrid> or in a descendant of it,\n` +
-      `    or pass a CSS selector: ${composable}('#my-grid')`,
+      `    or pass the grid's template ref or a CSS selector: ${composable}(gridRef)`,
   );
 }
 

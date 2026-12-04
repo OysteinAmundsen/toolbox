@@ -26,7 +26,10 @@ vi.mock('@angular/core', () => ({
     return sig;
   },
   afterNextRender: vi.fn((cb: () => void) => afterNextRenderCallbacks.push(cb)),
+  effect: vi.fn(),
+  untracked: <T>(fn: () => T) => fn(),
 }));
+vi.mock('@toolbox-web/grid-angular', () => import('../../../src/lib/grid-target'));
 vi.mock('@toolbox-web/grid/features/undo-redo', () => ({}));
 vi.mock('@toolbox-web/grid/plugins/undo-redo', () => ({ UndoRedoPlugin: class UndoRedoPlugin {} }));
 vi.mock('./grid-undo-redo.directive', () => ({ GridUndoRedoDirective: class GridUndoRedoDirective {} }));

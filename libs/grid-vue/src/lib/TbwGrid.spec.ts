@@ -25,7 +25,7 @@ import { clearFeaturePropKeys, getFeaturePropKeys, registerFeaturePropKey } from
 import type { FeatureName } from './feature-registry';
 import { GridTypeProvider } from './grid-type-registry';
 import { getTeleportManager, renderToContainer } from './teleport-bridge';
-import { useGrid } from './use-grid';
+import { resolveGridTarget, useGrid, type GridTargetSource } from './use-grid';
 
 declare module '@toolbox-web/grid' {
   interface FeatureConfig<TRow> {
@@ -69,9 +69,7 @@ describe('TbwGrid integration', () => {
       app.mount(mountEl);
       await nextTick();
       await nextTick();
-      return Array.from(mountEl.querySelectorAll('tbw-grid')) as Array<
-        HTMLElement & { __frameworkAdapter?: unknown }
-      >;
+      return Array.from(mountEl.querySelectorAll('tbw-grid')) as Array<HTMLElement & { __frameworkAdapter?: unknown }>;
     };
 
     const [first, second] = await mountGrids();
@@ -638,6 +636,79 @@ describe('TbwGrid integration', () => {
 
       expect(a.element).toBe(b.element);
       expect(a.element.value).toBe(mountEl.querySelector('tbw-grid'));
+    });
+  });
+
+  describe('feature composables with an explicit grid target (#891)', () => {
+    it('acts on the grid a template ref points to, not the first grid the component renders', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const secondRef = ref<GridTargetSource | null>(null);
+      let selection!: ReturnType<typeof useGridSelection>;
+      let firstSelection!: ReturnType<typeof useGridSelection>;
+      app = createApp({
+        setup() {
+          selection = useGridSelection(secondRef);
+          firstSelection = useGridSelection('tbw-grid.first');
+          return () => [
+            h(TbwGrid, { rows: [{ id: 1 }], selection: 'row', class: 'first' }),
+            h(TbwGrid, { rows: [{ id: 2 }, { id: 3 }], selection: 'row', class: 'second', ref: secondRef }),
+          ];
+        },
+      });
+      app.mount(mountEl);
+
+      await vi.waitFor(() => expect(selection.isReady.value).toBe(true));
+      await vi.waitFor(() => expect(firstSelection.isReady.value).toBe(true));
+      selection.selectAll();
+      await vi.waitFor(() => expect(selection.selectedRows.value).toEqual([{ id: 2 }, { id: 3 }]));
+      expect(firstSelection.getSelectedRows()).toEqual([]);
+      expect(warnSpy).not.toHaveBeenCalled();
+      warnSpy.mockRestore();
+    });
+
+    it('rebinds readiness and selection state when the target ref changes', async () => {
+      const aRef = ref<GridTargetSource | null>(null);
+      const bRef = ref<GridTargetSource | null>(null);
+      const useB = ref(false);
+      let selection!: ReturnType<typeof useGridSelection>;
+      app = createApp({
+        setup() {
+          selection = useGridSelection(() => (useB.value ? bRef.value : aRef.value));
+          return () => [
+            h(TbwGrid, { rows: [{ id: 1 }], selection: 'row', ref: aRef }),
+            h(TbwGrid, { rows: [{ id: 2 }], selection: 'row', ref: bRef }),
+          ];
+        },
+      });
+      app.mount(mountEl);
+      await vi.waitFor(() => expect(selection.isReady.value).toBe(true));
+      selection.selectAll();
+      await vi.waitFor(() => expect(selection.selectedRows.value).toEqual([{ id: 1 }]));
+
+      useB.value = true;
+      await nextTick();
+      expect(selection.selectedRows.value).toEqual([]);
+      await vi.waitFor(() => expect(selection.isReady.value).toBe(true));
+      selection.selectAll();
+      await vi.waitFor(() => expect(selection.selectedRows.value).toEqual([{ id: 2 }]));
+    });
+
+    it('accepts the useGrid() return value, the element, a getter and a selector', () => {
+      let owner!: ReturnType<typeof useGrid>;
+      app = createApp({
+        setup() {
+          owner = useGrid();
+          return () => h(TbwGrid, { rows: [], id: 'target-grid' });
+        },
+      });
+      app.mount(mountEl);
+      const gridEl = mountEl.querySelector('tbw-grid')!;
+
+      expect(resolveGridTarget(owner)).toBe(gridEl);
+      expect(resolveGridTarget(gridEl)).toBe(gridEl);
+      expect(resolveGridTarget(() => gridEl)).toBe(gridEl);
+      expect(resolveGridTarget('#target-grid')).toBe(gridEl);
+      expect(resolveGridTarget(ref(null))).toBeNull();
     });
   });
 });

@@ -143,6 +143,19 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
   private viewContainerRef = inject(ViewContainerRef);
   private iconRegistry = inject(GridIconRegistry, { optional: true });
 
+  /**
+   * The `<tbw-grid>` element this directive is attached to.
+   *
+   * Lets `viewChild(Grid)` reach the grid, and lets the feature accessors take
+   * that signal as their target:
+   * `readonly grid = viewChild(Grid); readonly exporter = injectGridExport(this.grid);`
+   *
+   * @since 2.7.0
+   */
+  get element(): GridElement {
+    return this.elementRef.nativeElement;
+  }
+
   private adapter: GridAdapter | null = null;
   private configApplied = false;
 

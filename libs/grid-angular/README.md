@@ -1192,6 +1192,25 @@ export class TextFilterComponent extends BaseFilterPanel {
 | `gridConfig`   | `GridConfig<TRow>` | Grid config with optional component class support |
 | `customStyles` | `string`           | Custom CSS styles to inject into the grid         |
 
+### Grid Directive Properties
+
+| Property  | Type              | Description                                                                         |
+| --------- | ----------------- | ----------------------------------------------------------------------------------- |
+| `element` | `DataGridElement` | The `<tbw-grid>` host element. Reach it with `viewChild(Grid)` or a template query. |
+
+### Feature Accessor Targets
+
+`injectGridSelection()`, `injectGridFiltering()`, `injectGridExport()`, `injectGridPrint()` and
+`injectGridUndoRedo()` act on the first grid in the component by default. To pick a grid, pass a
+`GridTarget`: a CSS selector (scoped to the component), a `Signal` such as `viewChild(Grid)`, the
+`Grid` directive, an `ElementRef`, or the grid element. Signal targets are re-read when they change, so
+a grid inside `@if` or `@defer` is picked up when it renders:
+
+```typescript
+readonly details = viewChild('details', { read: Grid });
+readonly gridExport = injectGridExport(this.details);
+```
+
 ### Grid Directive Outputs
 
 | Output              | Type                                       | Description                  |
@@ -1254,6 +1273,9 @@ import type {
   // Events
   CellCommitEvent,
   RowCommitEvent,
+  // Feature accessor targets
+  GridTarget,
+  GridTargetSource,
   // Primary config exports - use these
   GridConfig,
   ColumnConfig,

@@ -31,7 +31,6 @@
  * @packageDocumentation
  */
 
-import type { DataGridElement } from '@toolbox-web/grid';
 import {
   FilteringPlugin,
   type BlankMode,
@@ -39,10 +38,10 @@ import {
   type FilterModel,
   type FilterPanelParams,
 } from '@toolbox-web/grid/plugins/filtering';
-import { createApp, ref, type Ref, type VNode } from 'vue';
+import { createApp, type Ref, type VNode } from 'vue';
 import { registerFeature } from '../lib/feature-registry';
 import { renderToContainer } from '../lib/teleport-bridge';
-import { injectGridElement, warnNoGrid } from '../lib/use-grid';
+import { useGridTarget, warnNoGrid, type GridTarget } from '../lib/use-grid';
 import { useGridIsReady } from '../lib/use-grid-is-ready';
 import { registerFilterPanelTypeDefaultBridge } from '../lib/vue-grid-adapter';
 
@@ -216,15 +215,13 @@ export interface FilteringMethods {
  *   <button @click="clearAllFilters">Clear Filters</button>
  * </template>
  * ```
- * @param selector - Optional CSS selector to target a specific grid element via
- *   DOM query instead of using Vue's provide/inject. Use when the component
- *   contains multiple grids, e.g. `'tbw-grid.primary'` or `'#my-grid'`.
+ * @param target - The grid to act on: a CSS selector, the `<TbwGrid>` template
+ *   ref, the return value of `useGrid()`, or the grid element (or a ref or
+ *   getter of one). When omitted, resolves the grid the calling component
+ *   renders or is nested in.
  */
-export function useGridFiltering(selector?: string): FilteringMethods {
-  const gridElement = selector ? ref(null) : injectGridElement();
-
-  const getGrid = (): DataGridElement | null =>
-    (selector ? document.querySelector(selector) : gridElement.value) as DataGridElement | null;
+export function useGridFiltering(target?: GridTarget): FilteringMethods {
+  const getGrid = useGridTarget(target);
 
   const getPlugin = (): FilteringPlugin | undefined => {
     return getGrid()?.getPluginByName('filtering');

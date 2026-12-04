@@ -29,8 +29,8 @@
  * @packageDocumentation
  */
 
-import { afterNextRender, DestroyRef, ElementRef, inject, signal, type Signal } from '@angular/core';
-import type { DataGridElement } from '@toolbox-web/grid';
+import { signal, type Signal } from '@angular/core';
+import { injectGridTarget, onGridPluginReady, type GridTarget } from '@toolbox-web/grid-angular';
 import '@toolbox-web/grid/features/export';
 import { ExportPlugin, type ExportFormat, type ExportParams } from '@toolbox-web/grid/plugins/export';
 export { GridExportDirective } from './grid-export.directive';
@@ -114,62 +114,32 @@ export interface ExportMethods {
  * }
  * ```
  *
- * @param selector - Optional CSS selector to target a specific grid element.
- *   Defaults to `'tbw-grid'` (first grid in the component). Use when the
- *   component contains multiple grids, e.g. `'tbw-grid.primary'` or `'#my-grid'`.
+ * @example Targeting a specific grid
+ * ```typescript
+ * readonly grid = viewChild(Grid);
+ * readonly gridExport = injectGridExport(this.grid);
+ * ```
+ *
+ * @param target - The grid to act on: a CSS selector (scoped to the component),
+ *   the grid element, an `ElementRef`, the `Grid` directive, or a `Signal` of
+ *   one such as `viewChild(Grid)`. Defaults to `'tbw-grid'` (first grid in the
+ *   component).
  */
-export function injectGridExport(selector = 'tbw-grid'): ExportMethods {
-  const elementRef = inject(ElementRef);
-  const destroyRef = inject(DestroyRef);
+export function injectGridExport(target: GridTarget = 'tbw-grid'): ExportMethods {
   const isReady = signal(false);
 
-  // Lazy discovery: cached grid reference
-  let cachedGrid: DataGridElement | null = null;
-  let readyPromiseStarted = false;
-
-  /**
-   * Lazily find the grid element. Called on each method invocation.
-   * Caches the reference once found and triggers ready() check.
-   */
-  const getGrid = (): DataGridElement | null => {
-    if (cachedGrid) return cachedGrid;
-
-    const grid = elementRef.nativeElement.querySelector(selector) as DataGridElement | null;
-    if (grid) {
-      cachedGrid = grid;
-      // Start ready() check only once
-      if (!readyPromiseStarted) {
-        readyPromiseStarted = true;
-        grid.ready?.().then(() => {
-          if (grid.getPluginByName('export')) {
-            isReady.set(true);
-          } else {
-            setTimeout(() => isReady.set(true), 0);
-          }
-        });
-      }
-    }
-    return grid;
-  };
+  // Resolved on each call; `isReady` follows the grid the target resolves to.
+  const getGrid = injectGridTarget(target, (grid) => {
+    const cancel = onGridPluginReady(grid, 'export', () => isReady.set(true));
+    return () => {
+      cancel();
+      isReady.set(false);
+    };
+  });
 
   const getPlugin = (): ExportPlugin | undefined => {
     return getGrid()?.getPluginByName('export') as ExportPlugin | undefined;
   };
-
-  // Eagerly discover the grid after the first render so isReady updates
-  // without requiring a programmatic method call. Falls back to a
-  // MutationObserver for lazy-rendered tabs, *ngIf, @defer, etc.
-  afterNextRender(() => {
-    if (getGrid()) return;
-
-    const host = elementRef.nativeElement as HTMLElement;
-    const observer = new MutationObserver(() => {
-      if (getGrid()) observer.disconnect();
-    });
-    observer.observe(host, { childList: true, subtree: true });
-
-    destroyRef.onDestroy(() => observer.disconnect());
-  });
 
   return {
     isReady: isReady.asReadonly(),

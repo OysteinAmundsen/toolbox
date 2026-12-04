@@ -32,10 +32,9 @@
  * @packageDocumentation
  */
 
-import type { DataGridElement } from '@toolbox-web/grid';
 import { type UndoRedoAction, type UndoRedoPlugin } from '@toolbox-web/grid/plugins/undo-redo';
 import { ref, type Ref } from 'vue';
-import { injectGridElement, warnNoGrid } from '../lib/use-grid';
+import { useGridTarget, warnNoGrid, type GridTarget } from '../lib/use-grid';
 import { useGridIsReady, watchGrid } from '../lib/use-grid-is-ready';
 
 // Delegate to core feature registration
@@ -139,15 +138,13 @@ export interface UndoRedoMethods {
  *   </div>
  * </template>
  * ```
- * @param selector - Optional CSS selector to target a specific grid element via
- *   DOM query instead of using Vue's provide/inject. Use when the component
- *   contains multiple grids, e.g. `'tbw-grid.primary'` or `'#my-grid'`.
+ * @param target - The grid to act on: a CSS selector, the `<TbwGrid>` template
+ *   ref, the return value of `useGrid()`, or the grid element (or a ref or
+ *   getter of one). When omitted, resolves the grid the calling component
+ *   renders or is nested in.
  */
-export function useGridUndoRedo(selector?: string): UndoRedoMethods {
-  const gridElement = selector ? ref(null) : injectGridElement();
-
-  const getGrid = (): DataGridElement | null =>
-    (selector ? document.querySelector(selector) : gridElement.value) as DataGridElement | null;
+export function useGridUndoRedo(target?: GridTarget): UndoRedoMethods {
+  const getGrid = useGridTarget(target);
 
   const getPlugin = (): UndoRedoPlugin | undefined => {
     return getGrid()?.getPluginByName('undoRedo');

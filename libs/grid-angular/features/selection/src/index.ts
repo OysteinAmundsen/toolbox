@@ -32,8 +32,8 @@
  * @packageDocumentation
  */
 
-import { afterNextRender, DestroyRef, ElementRef, inject, signal, type Signal } from '@angular/core';
-import type { DataGridElement } from '@toolbox-web/grid';
+import { signal, type Signal } from '@angular/core';
+import { injectGridTarget, onGridPluginReady, type GridTarget } from '@toolbox-web/grid-angular';
 import '@toolbox-web/grid/features/selection';
 import {
   SelectionPlugin,
@@ -190,24 +190,18 @@ export interface SelectionMethods<TRow = unknown> {
  * }
  * ```
  *
- * @param selector - Optional CSS selector to target a specific grid element.
- *   Defaults to `'tbw-grid'` (first grid in the component). Use when the
- *   component contains multiple grids, e.g. `'tbw-grid.primary'` or `'#my-grid'`.
+ * @param target - The grid to act on: a CSS selector (scoped to the component),
+ *   the grid element, an `ElementRef`, the `Grid` directive, or a `Signal` of
+ *   one such as `viewChild(Grid)`. Defaults to `'tbw-grid'` (first grid in the
+ *   component).
  */
-export function injectGridSelection<TRow = unknown>(selector = 'tbw-grid'): SelectionMethods<TRow> {
-  const elementRef = inject(ElementRef);
-  const destroyRef = inject(DestroyRef);
+export function injectGridSelection<TRow = unknown>(target: GridTarget = 'tbw-grid'): SelectionMethods<TRow> {
   const isReady = signal(false);
 
   // Reactive selection state
   const selectionSignal = signal<SelectionResult | null>(null);
   const selectedRowIndicesSignal = signal<number[]>([]);
   const selectedRowsSignal = signal<TRow[]>([]);
-
-  // Lazy discovery: cached grid reference
-  let cachedGrid: DataGridElement<TRow> | null = null;
-  let readyPromiseStarted = false;
-  let listenerAttached = false;
 
   /**
    * Refresh the reactive signals from the plugin. `mode` may be a single mode
@@ -223,97 +217,26 @@ export function injectGridSelection<TRow = unknown>(selector = 'tbw-grid'): Sele
     selectedRowsSignal.set(plugin.getSelectedRows<TRow>());
   };
 
-  const onSelectionChange = (detail: unknown): void => {
-    sync((detail as SelectionChangeDetail).mode);
-  };
-
-  /**
-   * Attach the selection-change event listener to the grid element.
-   * Called once when the grid is first discovered.
-   */
-  const attachListener = (grid: DataGridElement<TRow>): void => {
-    if (listenerAttached) return;
-    listenerAttached = true;
-
-    const unsub = grid.on('selection-change', onSelectionChange);
-
-    destroyRef.onDestroy(() => {
-      unsub();
+  // Bound to whichever grid the target resolves to; rebinding resets the state.
+  const getGrid = injectGridTarget<TRow>(target, (grid) => {
+    const unsub = grid.on('selection-change', (detail: unknown) => sync((detail as SelectionChangeDetail).mode));
+    const cancel = onGridPluginReady(grid, 'selection', () => {
+      isReady.set(true);
+      sync();
     });
-  };
-
-  /**
-   * Lazily find the grid element. Called on each method invocation.
-   * Caches the reference once found and triggers ready() check.
-   */
-  const getGrid = (): DataGridElement<TRow> | null => {
-    if (cachedGrid) return cachedGrid;
-
-    const grid = elementRef.nativeElement.querySelector(selector) as DataGridElement<TRow> | null;
-    if (grid) {
-      cachedGrid = grid;
-      attachListener(grid);
-      // Start ready() check only once
-      if (!readyPromiseStarted) {
-        readyPromiseStarted = true;
-        grid.ready?.().then(() => {
-          if (grid.getPluginByName('selection')) {
-            isReady.set(true);
-          } else {
-            setTimeout(() => isReady.set(true), 0);
-          }
-        });
-      }
-    }
-    return grid;
-  };
+    return () => {
+      unsub();
+      cancel();
+      isReady.set(false);
+      selectionSignal.set(null);
+      selectedRowIndicesSignal.set([]);
+      selectedRowsSignal.set([]);
+    };
+  });
 
   const getPlugin = (): SelectionPlugin | undefined => {
     return getGrid()?.getPluginByName('selection') as SelectionPlugin | undefined;
   };
-
-  /**
-   * Sync reactive signals with the current plugin state.
-   * Called once when the grid is first discovered and ready.
-   */
-  const syncSignals = (): void => sync();
-
-  // Discover the grid after the first render so the selection-change
-  // listener is attached without requiring a programmatic method call.
-  // Uses a MutationObserver as fallback for lazy-rendered tabs, *ngIf,
-  // @defer, etc. where the grid may not be in the DOM on first render.
-  afterNextRender(() => {
-    const grid = getGrid();
-    if (grid) {
-      grid.ready?.().then(() => {
-        if (grid.getPluginByName('selection')) {
-          syncSignals();
-        } else {
-          setTimeout(syncSignals, 0);
-        }
-      });
-      return;
-    }
-
-    // Grid not in DOM yet — watch for it to appear.
-    const host = elementRef.nativeElement as HTMLElement;
-    const observer = new MutationObserver(() => {
-      const discovered = getGrid();
-      if (discovered) {
-        observer.disconnect();
-        discovered.ready?.().then(() => {
-          if (discovered.getPluginByName('selection')) {
-            syncSignals();
-          } else {
-            setTimeout(syncSignals, 0);
-          }
-        });
-      }
-    });
-    observer.observe(host, { childList: true, subtree: true });
-
-    destroyRef.onDestroy(() => observer.disconnect());
-  });
 
   return {
     isReady: isReady.asReadonly(),

@@ -31,7 +31,6 @@
  * @packageDocumentation
  */
 
-import type { DataGridElement } from '@toolbox-web/grid';
 import {
   type CellRange,
   type SelectionChangeDetail,
@@ -39,7 +38,7 @@ import {
   type SelectionResult,
 } from '@toolbox-web/grid/plugins/selection';
 import { ref, type Ref } from 'vue';
-import { injectGridElement, warnNoGrid } from '../lib/use-grid';
+import { useGridTarget, warnNoGrid, type GridTarget } from '../lib/use-grid';
 import { watchGrid } from '../lib/use-grid-is-ready';
 
 // Delegate to core feature registration
@@ -152,17 +151,13 @@ export interface SelectionMethods<TRow = unknown> {
  * }
  * </script>
  * ```
- * @param selector - Optional CSS selector to target a specific grid element via
- *   DOM query instead of using Vue's provide/inject. Use when the component
- *   contains multiple grids, e.g. `'tbw-grid.primary'` or `'#my-grid'`.
+ * @param target - The grid to act on: a CSS selector, the `<TbwGrid>` template
+ *   ref, the return value of `useGrid()`, or the grid element (or a ref or
+ *   getter of one). When omitted, resolves the grid the calling component
+ *   renders or is nested in.
  */
-export function useGridSelection<TRow = unknown>(selector?: string): SelectionMethods<TRow> {
-  const gridElement = selector ? ref(null) : injectGridElement();
-
-  const getGrid = (): DataGridElement<TRow> | null => {
-    if (selector) return document.querySelector(selector) as DataGridElement<TRow> | null;
-    return gridElement.value as DataGridElement<TRow> | null;
-  };
+export function useGridSelection<TRow = unknown>(target?: GridTarget): SelectionMethods<TRow> {
+  const getGrid = useGridTarget<TRow>(target);
 
   const getPlugin = (): SelectionPlugin | undefined => {
     return getGrid()?.getPluginByName('selection');

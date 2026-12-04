@@ -402,6 +402,64 @@ describe('resolveGroupFields', () => {
     expect(result.size).toBe(1);
   });
 
+  it('uses another grouped row to resolve a first-row value collision', () => {
+    const rows = [
+      { id: 1, amount: 1 },
+      { id: 2, amount: 1 },
+    ];
+    const result = resolveGroupFields(rows, (r) => r.amount, ['id', 'amount']);
+    expect(result.get(0)).toBe('amount');
+  });
+
+  it('skips grouped rows without the ambiguous depth when resolving fields', () => {
+    const rows = [
+      { id: 'A', region: 'A', dept: 'A', short: false },
+      { id: 'B', region: 'B', dept: 'B', short: true },
+      { id: 'X', region: 'C', dept: 'A', short: false },
+    ];
+    const result = resolveGroupFields(rows, (row) => (row.short ? [row.region] : [row.region, row.dept]), [
+      'id',
+      'region',
+      'dept',
+    ]);
+    expect([...result]).toEqual([
+      [0, 'region'],
+      [1, 'dept'],
+    ]);
+  });
+
+  it('limits ambiguous field inference to a bounded row sample', () => {
+    let groupOnCalls = 0;
+    const rows = Array.from({ length: 10 }, (_, index) => ({
+      id: index === 9 ? 2 : 1,
+      amount: 1,
+    }));
+
+    const result = resolveGroupFields(
+      rows,
+      (row) => {
+        groupOnCalls++;
+        return row.amount;
+      },
+      ['id', 'amount'],
+    );
+
+    expect(result.size).toBe(0);
+    expect(groupOnCalls).toBe(9);
+  });
+
+  it('keeps ambiguous fields unresolved when sampled rows disagree', () => {
+    const rows = [
+      { a: 'x', b: 'x', chooseA: true },
+      { a: 'red', b: 'blue', chooseA: false },
+      { a: 'green', b: 'yellow', chooseA: true },
+    ];
+
+    const result = resolveGroupFields(rows, (row) => (row.chooseA ? row.a : row.b), ['a', 'b']);
+
+    expect(result.size).toBe(0);
+  });
+
   it('maps multi-level groupOn to matching column fields', () => {
     const rows = [{ name: 'Alice', country: 'Germany', dept: 'Engineering' }];
     const result = resolveGroupFields(rows, (r) => [r.country, r.dept], ['name', 'country', 'dept']);

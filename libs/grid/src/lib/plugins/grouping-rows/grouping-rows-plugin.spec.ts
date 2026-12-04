@@ -2206,6 +2206,76 @@ describe('GroupingRowsPlugin', () => {
       expect(result[0].__groupKey).toBe('Engineering');
       expect(result[1].__groupKey).toBe('Sales');
     });
+
+    it('keeps grouped-column sorting attached to its actual depth when an earlier depth is ambiguous', () => {
+      const plugin = new GroupingRowsPlugin({
+        groupOn: (row: any) => [row.region, row.dept],
+        defaultExpanded: true,
+      });
+      const rows = [
+        { id: 'A', region: 'A', dept: 'blue' },
+        { id: 'B', region: 'B', dept: 'red' },
+        { id: 'C', region: 'A', dept: 'red' },
+        { id: 'D', region: 'B', dept: 'blue' },
+      ];
+      const columns: ColumnConfig[] = [
+        { field: 'id', header: 'ID', sortable: true },
+        { field: 'region', header: 'Region', sortable: true },
+        { field: 'dept', header: 'Department', sortable: true },
+      ];
+      const grid = createMockGrid({ rows, columns });
+      plugin.attach(grid as any);
+      plugin.processRows(rows);
+
+      expect(plugin.handleQuery({ type: 'grouping:get-grouped-fields', context: null })).toEqual(['region', 'dept']);
+
+      plugin.onHeaderClick!({
+        colIndex: 2,
+        field: 'dept',
+        column: columns[2],
+        headerEl: document.createElement('div'),
+        originalEvent: new MouseEvent('click'),
+      });
+
+      const result = plugin.processRows(rows);
+      const groupKeys = result.filter((row) => row.__isGroupRow).map((row) => row.__groupKey);
+      expect(groupKeys).toEqual(['A', 'A||red', 'A||blue', 'B', 'B||red', 'B||blue']);
+    });
+
+    it('keeps a later grouped column at its depth when an earlier field stays ambiguous', () => {
+      const plugin = new GroupingRowsPlugin({
+        groupOn: (row: any) => [row.region, row.dept],
+        defaultExpanded: true,
+      });
+      const rows = [
+        { id: 'A', region: 'A', dept: 'blue' },
+        { id: 'A', region: 'A', dept: 'red' },
+        { id: 'B', region: 'B', dept: 'blue' },
+        { id: 'B', region: 'B', dept: 'red' },
+      ];
+      const columns: ColumnConfig[] = [
+        { field: 'id', header: 'ID', sortable: true },
+        { field: 'region', header: 'Region', sortable: true },
+        { field: 'dept', header: 'Department', sortable: true },
+      ];
+      const grid = createMockGrid({ rows, columns });
+      plugin.attach(grid as any);
+      plugin.processRows(rows);
+
+      expect(plugin.handleQuery({ type: 'grouping:get-grouped-fields', context: null })).toEqual(['dept']);
+
+      plugin.onHeaderClick!({
+        colIndex: 2,
+        field: 'dept',
+        column: columns[2],
+        headerEl: document.createElement('div'),
+        originalEvent: new MouseEvent('click'),
+      });
+
+      const result = plugin.processRows(rows);
+      const groupKeys = result.filter((row) => row.__isGroupRow).map((row) => row.__groupKey);
+      expect(groupKeys).toEqual(['A', 'A||red', 'A||blue', 'B', 'B||red', 'B||blue']);
+    });
   });
 
   describe('manifest hookPriority', () => {

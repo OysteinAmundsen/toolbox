@@ -11,7 +11,7 @@
  *
  * @vitest-environment happy-dom
  */
-import { BaseGridPlugin, type DataGridElement } from '@toolbox-web/grid';
+import { BaseGridPlugin, DataGridElement } from '@toolbox-web/grid';
 import { registerFeature } from '@toolbox-web/grid/features/registry';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, inject, KeepAlive, nextTick, reactive, ref, type App } from 'vue';
@@ -57,6 +57,34 @@ describe('TbwGrid integration', () => {
     clearFeaturePropKeys();
     featureKeys.forEach(registerFeaturePropKey);
     document.body.innerHTML = '';
+  });
+
+  it('shares one module-level adapter across grid instances and never re-registers it (#835)', async () => {
+    const mountGrids = async () => {
+      app = createApp({
+        setup() {
+          return () => [h(TbwGrid, { rows: [] }), h(TbwGrid, { rows: [] })];
+        },
+      });
+      app.mount(mountEl);
+      await nextTick();
+      await nextTick();
+      return Array.from(mountEl.querySelectorAll('tbw-grid')) as Array<
+        HTMLElement & { __frameworkAdapter?: unknown }
+      >;
+    };
+
+    const [first, second] = await mountGrids();
+    const adapterCount = DataGridElement.getAdapters().length;
+    expect(first.__frameworkAdapter).toBeDefined();
+    expect(second.__frameworkAdapter).toBe(first.__frameworkAdapter);
+    expect(DataGridElement.getAdapters()).toContain(first.__frameworkAdapter);
+
+    app.unmount();
+    const [remounted] = await mountGrids();
+
+    expect(remounted.__frameworkAdapter).toBe(first.__frameworkAdapter);
+    expect(DataGridElement.getAdapters().length).toBe(adapterCount);
   });
 
   it('should mount a TeleportManager and register it on the grid element', async () => {

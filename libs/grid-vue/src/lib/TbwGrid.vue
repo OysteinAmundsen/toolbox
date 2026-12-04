@@ -1,3 +1,23 @@
+<script lang="ts">
+import { DataGridElement as GridElement } from '@toolbox-web/grid';
+import { GridAdapter } from './vue-grid-adapter';
+
+// Must live in a plain <script> block: top-level statements in <script setup>
+// compile into setup() and would create + register a new adapter per <TbwGrid> (#835).
+let globalAdapter: GridAdapter | null = null;
+
+function ensureAdapterRegistered(): GridAdapter {
+  if (!globalAdapter) {
+    globalAdapter = new GridAdapter();
+    GridElement.registerAdapter(globalAdapter);
+  }
+  return globalAdapter;
+}
+
+// Register at module load so the adapter exists before any grid parses its light DOM.
+ensureAdapterRegistered();
+</script>
+
 <script setup lang="ts" generic="TRow = unknown">
 import type {
   BaseGridPlugin,
@@ -7,7 +27,6 @@ import type {
   FitMode,
   GridConfig,
 } from '@toolbox-web/grid';
-import { DataGridElement as GridElement } from '@toolbox-web/grid';
 import type {
   BaselinesCapturedDetail,
   BeforeEditCloseDetail,
@@ -109,26 +128,6 @@ import { TeleportManager, type TeleportManagerHandle } from './teleport-manager'
 import { GRID_ELEMENT_KEY, GRID_OWNER_KEY, registerOwnedGrid } from './use-grid';
 import { notifyPostMount } from './post-mount-refresh-hooks';
 import { computeRowDiff } from './row-diff';
-import { GridAdapter } from './vue-grid-adapter';
-
-// Track if adapter is registered
-let adapterRegistered = false;
-let globalAdapter: GridAdapter | null = null;
-
-/**
- * Ensure the Vue adapter is registered globally.
- */
-function ensureAdapterRegistered(): GridAdapter {
-  if (!adapterRegistered) {
-    globalAdapter = new GridAdapter();
-    GridElement.registerAdapter(globalAdapter);
-    adapterRegistered = true;
-  }
-  return globalAdapter as GridAdapter;
-}
-
-// Register adapter at module load
-ensureAdapterRegistered();
 
 // TbwGrid renders a fragment root (<TeleportManager> + <tbw-grid>). Disable
 // Vue's automatic attribute fallthrough — we forward `class`, `style` and any

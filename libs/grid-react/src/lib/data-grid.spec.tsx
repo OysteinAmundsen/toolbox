@@ -944,6 +944,39 @@ describe('DataGrid documented inputs (#828)', () => {
     await act(async () => root.unmount());
   });
 
+  it('keeps each grid on its own GridTypeProvider when sibling grids use different providers (#957)', async () => {
+    const rows = [{ id: 1, price: 5 }];
+    const columns = [{ field: 'price', type: 'money' }];
+    const { container, root } = await mount(
+      <>
+        <div className="a">
+          <GridTypeProvider defaults={{ money: { format: (v: unknown) => `AAA ${v}` } }}>
+            <DataGrid rows={rows} columns={columns} />
+          </GridTypeProvider>
+        </div>
+        <div className="b">
+          <GridTypeProvider defaults={{ money: { format: (v: unknown) => `BBB ${v}` } }}>
+            <DataGrid rows={rows} columns={columns} />
+          </GridTypeProvider>
+        </div>
+        <div className="c">
+          <DataGrid rows={rows} columns={columns} />
+        </div>
+      </>,
+    );
+
+    const text = (cls: string) => container.querySelector(`.${cls} tbw-grid`)?.textContent ?? '';
+    await act(async () =>
+      vi.waitFor(() => {
+        expect(text('a')).toContain('AAA 5');
+        expect(text('b')).toContain('BBB 5');
+      }),
+    );
+    expect(text('a')).not.toContain('BBB');
+    expect(text('c')).not.toMatch(/AAA|BBB/);
+    await act(async () => root.unmount());
+  });
+
   it('applies layout and class fields of a GridTypeProvider default (#942)', async () => {
     const rows = [{ id: 1, price: 5 }];
     const { container, root } = await mount(
@@ -967,12 +1000,14 @@ describe('DataGrid documented inputs (#828)', () => {
     const setGridConfig = Object.getOwnPropertyDescriptor(proto, 'gridConfig')!.set!;
     const seen: { adapter: boolean; width: unknown }[] = [];
     vi.spyOn(proto as { gridConfig: unknown }, 'gridConfig', 'set').mockImplementation(function (
-      this: HTMLElement & { __frameworkAdapter?: { getTypeDefault?(t: string): { width?: number } | undefined } },
+      this: HTMLElement & {
+        __frameworkAdapter?: { getTypeDefault?(t: string, gridEl?: HTMLElement): { width?: number } | undefined };
+      },
       value: unknown,
     ) {
       seen.push({
         adapter: !!this.__frameworkAdapter,
-        width: this.__frameworkAdapter?.getTypeDefault?.('money')?.width,
+        width: this.__frameworkAdapter?.getTypeDefault?.('money', this)?.width,
       });
       setGridConfig.call(this, value);
     });

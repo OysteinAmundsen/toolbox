@@ -375,6 +375,22 @@ describe('GridAdapter', () => {
         adapter.setTypeDefaults(null);
         expect(adapter.getTypeDefault('country')).toBeUndefined();
       });
+
+      it('keeps a separate map per grid element (#957)', () => {
+        const adapter = new GridAdapter();
+        const [gridA, gridB, gridC] = [1, 2, 3].map(() => document.createElement('tbw-grid'));
+        const fallback = (v: unknown) => `FB ${v}`;
+        const formatA = (v: unknown) => `AAA ${v}`;
+        adapter.setTypeDefaults({ money: { format: fallback } });
+        adapter.setTypeDefaults({ money: { format: formatA } }, gridA);
+        adapter.setTypeDefaults({ money: { format: (v: unknown) => `BBB ${v}` } }, gridB);
+        adapter.setTypeDefaults(null, gridC);
+
+        expect(adapter.getTypeDefault('money', gridA)?.format).toBe(formatA);
+        expect(adapter.getTypeDefault('money', gridB)?.format?.(5, {})).toBe('BBB 5');
+        expect(adapter.getTypeDefault('money', gridC)).toBeUndefined();
+        expect(adapter.getTypeDefault('money', document.createElement('tbw-grid'))?.format).toBe(fallback);
+      });
     });
   });
 

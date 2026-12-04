@@ -34,8 +34,8 @@ export function buildPivot(rows: PivotDataRow[], config: PivotConfig): PivotResu
   }
 
   // Calculate grand totals
-  const totals = calculateTotals(pivotRows, columnKeys, valueFields);
-  const grandTotal = Object.values(totals).reduce((a, b) => a + b, 0);
+  const totals = calculateTotals(pivotRows, columnKeys, valueFields, rows, columnGroupFields);
+  const grandTotal = calculateGrandTotal(rows, valueFields);
 
   return {
     rows: pivotRows,
@@ -117,6 +117,8 @@ function aggregateValueField(rows: PivotDataRow[], valueField: PivotValueField):
     return numbers.length > 0 ? aggFunc(numbers) : null;
   }
 
+  if (aggFunc === 'count') return rows.length;
+
   if (aggFunc === 'first') {
     for (let i = 0; i < rows.length; i++) {
       const raw = rows[i][field];
@@ -150,14 +152,13 @@ function aggregateValueField(rows: PivotDataRow[], valueField: PivotValueField):
       if (value < result) result = value;
     } else if (aggFunc === 'max') {
       if (value > result) result = value;
-    } else if (aggFunc !== 'count') {
+    } else {
       result += value;
     }
   }
 
   if (count === 0) return null;
   if (aggFunc === 'avg') return result / count;
-  if (aggFunc === 'count') return count;
   return result;
 }
 
@@ -169,7 +170,8 @@ function aggregateSharedBuiltIns(
   values: Record<string, number | null>,
 ): void {
   let sum = 0;
-  let count = 0;
+  let numericCount = 0;
+  const rowCount = rows.length;
   let min = Infinity;
   let max = -Infinity;
   let first: number | null = null;
@@ -181,10 +183,10 @@ function aggregateSharedBuiltIns(
     const value = Number(raw);
     if (isNaN(value)) continue;
 
-    if (count === 0) first = value;
+    if (numericCount === 0) first = value;
     last = value;
     sum += value;
-    count++;
+    numericCount++;
     if (value < min) min = value;
     if (value > max) max = value;
   }
@@ -194,12 +196,12 @@ function aggregateSharedBuiltIns(
     if (valueField.field !== field || typeof valueField.aggFunc === 'function') continue;
 
     let result: number | null;
-    if (count === 0) {
+    if (valueField.aggFunc === 'count') {
+      result = rowCount;
+    } else if (numericCount === 0) {
       result = null;
     } else if (valueField.aggFunc === 'avg') {
-      result = sum / count;
-    } else if (valueField.aggFunc === 'count') {
-      result = count;
+      result = sum / numericCount;
     } else if (valueField.aggFunc === 'min') {
       result = min;
     } else if (valueField.aggFunc === 'max') {
@@ -264,7 +266,7 @@ export function buildHierarchicalPivotRows(
     // This shouldn't normally happen as we need at least one grouping field
     // But handle it by creating a single aggregated row
     const values = aggregateValues(rows, columnFields, columnKeys, valueFields);
-    const total = calculateRowTotal(values);
+    const total = calculateRowTotal(rows, valueFields);
     result.push({
       rowKey: parentKey || 'all',
       rowLabel: parentKey || 'All',
@@ -290,7 +292,7 @@ export function buildHierarchicalPivotRows(
 
     // Aggregate values for this group (sum of all child rows)
     const values = aggregateValues(groupRows, columnFields, columnKeys, valueFields);
-    const total = calculateRowTotal(values);
+    const total = calculateRowTotal(groupRows, valueFields);
 
     // Build children if there are more grouping levels
     let children: PivotRow[] | undefined;
@@ -376,12 +378,30 @@ export function aggregateValues(
 /**
  * Calculate the total for a row's values.
  */
-export function calculateRowTotal(values: Record<string, number | null>): number {
-  let sum = 0;
-  for (const val of Object.values(values)) {
-    sum += val ?? 0;
+export function calculateRowTotal(rows: PivotDataRow[], valueFields: PivotValueField[]): number {
+  return calculateSourceTotal(rows, valueFields);
+}
+
+function calculateGrandTotal(rows: PivotDataRow[], valueFields: PivotValueField[]): number {
+  return calculateSourceTotal(rows, valueFields);
+}
+
+function calculateSourceTotal(rows: PivotDataRow[], valueFields: PivotValueField[]): number {
+  if (valueFields.length === 1) {
+    const valueField = valueFields[0];
+    const valueKey = createValueKeys(['value'], [valueField])[0];
+    const values = aggregateValues(rows, [], ['value'], [valueField]);
+    return values[valueKey] ?? 0;
   }
-  return sum;
+
+  let total = 0;
+  for (const valueField of valueFields) {
+    if (valueField.aggFunc !== 'sum' && valueField.aggFunc !== 'count') continue;
+    const valueKey = createValueKeys(['value'], [valueField])[0];
+    const values = aggregateValues(rows, [], ['value'], [valueField]);
+    total += values[valueKey] ?? 0;
+  }
+  return total;
 }
 
 /**
@@ -391,8 +411,21 @@ export function calculateTotals(
   pivotRows: PivotRow[],
   columnKeys: string[],
   valueFields: PivotValueField[],
+  sourceRows?: PivotDataRow[],
+  columnFields?: string[],
 ): Record<string, number> {
   const totals: Record<string, number> = {};
+
+  if (sourceRows && columnFields) {
+    const values = aggregateValues(sourceRows, columnFields, columnKeys, valueFields);
+    for (const colKey of columnKeys) {
+      for (const valueKey of createValueKeys([colKey], valueFields)) {
+        totals[valueKey] = values[valueKey] ?? 0;
+      }
+    }
+    return totals;
+  }
+
   const allValueKeys = columnKeys.flatMap((colKey) => createValueKeys([colKey], valueFields));
 
   // Recursively sum all rows (including nested children)

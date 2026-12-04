@@ -188,7 +188,7 @@ describe('pivot-engine', () => {
       expect(aggregateValues(rows, [], ['value'], valueFields)).toEqual({
         'value|value|sum': 14,
         'value|value|avg': 14 / 3,
-        'value|value|count': 3,
+        'value|value|count': 7,
         'value|value|min': 2,
         'value|value|max': 8,
         'value|value|first': 4,
@@ -602,6 +602,47 @@ describe('pivot-engine', () => {
       const categoryA = result.rows.find((r) => r.rowKey === 'A');
       expect(categoryA?.values['value|sales']).toBe(250);
       expect(categoryA?.values['value|profit']).toBe(25);
+    });
+
+    it('should reaggregate source rows for grand totals with non-additive aggregators (#782)', () => {
+      const rows = [
+        { region: 'EU', quarter: 'Q1', price: 10 },
+        { region: 'EU', quarter: 'Q1', price: 20 },
+        { region: 'EU', quarter: 'Q2', price: 30 },
+        { region: 'US', quarter: 'Q1', price: 100 },
+        { region: 'US', quarter: 'Q2', price: 5 },
+        { region: 'US', quarter: 'Q2', price: 15 },
+      ];
+
+      const result = buildPivot(rows, {
+        rowGroupFields: ['region'],
+        columnGroupFields: ['quarter'],
+        valueFields: [{ field: 'price', aggFunc: 'avg' }],
+      });
+
+      expect(result.totals['Q1|price']).toBeCloseTo(130 / 3);
+      expect(result.totals['Q2|price']).toBeCloseTo(50 / 3);
+      expect(result.rows.find((row) => row.rowKey === 'EU')?.values['Q1|price']).toBe(15);
+      expect(result.rows.find((row) => row.rowKey === 'EU')?.total).toBe(20);
+    });
+
+    it('should count text and blank rows rather than numeric values (#782)', () => {
+      const rows = [
+        { category: 'A', name: 'Alice' },
+        { category: 'A', name: null },
+        { category: 'B', name: 'Bob' },
+        { category: 'B', name: 'Carol' },
+      ];
+
+      const result = buildPivot(rows, {
+        rowGroupFields: ['category'],
+        valueFields: [{ field: 'name', aggFunc: 'count' }],
+      });
+
+      expect(result.rows.find((row) => row.rowKey === 'A')?.values['value|name']).toBe(2);
+      expect(result.rows.find((row) => row.rowKey === 'B')?.values['value|name']).toBe(2);
+      expect(result.totals['value|name']).toBe(4);
+      expect(result.grandTotal).toBe(4);
     });
 
     it('should keep different aggregations of the same value field distinct', () => {

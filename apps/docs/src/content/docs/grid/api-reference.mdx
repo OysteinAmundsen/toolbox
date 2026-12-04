@@ -499,6 +499,8 @@ grid.unregisterStyles('my-id');
 const styleIds = grid.getRegisteredStyles();
 ```
 
+Registered styles belong to the grid. They are adopted while it is in the document, removed when it is detached, and restored if it is re-inserted.
+
 :::caution
 Do not place `<style>` elements as **children of `<tbw-grid>`** — the grid calls `replaceChildren()` during renders, which removes child nodes. This only affects `<style>` tags placed *inside* the grid element itself. External stylesheets, `<style>` in `<head>`, and `<link>` tags are completely unaffected.
 :::

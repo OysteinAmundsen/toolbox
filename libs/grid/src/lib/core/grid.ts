@@ -1423,6 +1423,9 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     }
     this._rows = [...this.#rows];
 
+    // Re-adopt styles registered before connect or kept across a disconnect (#725).
+    if (this.#customStyleSheets.size) this.#updateAdoptedStyleSheets();
+
     // Create AbortController for all event listeners (grid internal + plugins)
     // This must happen BEFORE plugins attach so they can use disconnectSignal
     // Abort any previous controller first (in case of re-connect)
@@ -1517,7 +1520,7 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
 
     // Clear caches to prevent memory leaks
     invalidateCellCache(this);
-    this.#customStyleSheets.clear();
+    this.#removeAdoptedStyleSheets();
     this._virtualization.heightCache?.byKey.clear();
 
     // Clear plugin tracking to allow fresh initialization on reconnect
@@ -3807,6 +3810,8 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
    * Use this to style custom cell renderers, editors, or detail panels.
    *
    * Uses adoptedStyleSheets for efficiency - styles survive DOM rebuilds.
+   * Sheets are adopted while the grid is connected: removing the grid from the
+   * document un-adopts them, and re-inserting it adopts them again.
    *
    * @group Custom Styles
    * @param id - Unique identifier for the style block (for removal/updates)
@@ -3836,8 +3841,8 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     }
     sheet.replaceSync(css);
 
-    // Update adoptedStyleSheets to include all custom sheets
-    this.#updateAdoptedStyleSheets();
+    // A disconnected grid adopts its sheets on connect (see #725).
+    if (this.isConnected) this.#updateAdoptedStyleSheets();
   }
 
   /**
@@ -3847,9 +3852,10 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
    * @param id - The ID used when registering the styles
    */
   unregisterStyles(id: string): void {
-    if (this.#customStyleSheets.delete(id)) {
-      this.#updateAdoptedStyleSheets();
-    }
+    const sheet = this.#customStyleSheets.get(id);
+    if (!sheet) return;
+    this.#customStyleSheets.delete(id);
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
   }
 
   /**
@@ -3867,14 +3873,15 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
    */
   #updateAdoptedStyleSheets(): void {
     const customSheets = Array.from(this.#customStyleSheets.values());
-
-    // Start with document's existing sheets (excluding any we've added before)
-    // We track custom sheets by their presence in our map
-    const existingSheets = document.adoptedStyleSheets.filter(
-      (sheet) => !Array.from(this.#customStyleSheets.values()).includes(sheet),
-    );
-
+    const existingSheets = document.adoptedStyleSheets.filter((sheet) => !customSheets.includes(sheet));
     document.adoptedStyleSheets = [...existingSheets, ...customSheets];
+  }
+
+  /** Un-adopt this grid's sheets but keep them registered, so a reconnect can re-adopt them. */
+  #removeAdoptedStyleSheets(): void {
+    if (!this.#customStyleSheets.size) return;
+    const customSheets = Array.from(this.#customStyleSheets.values());
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => !customSheets.includes(sheet));
   }
   // #endregion
 

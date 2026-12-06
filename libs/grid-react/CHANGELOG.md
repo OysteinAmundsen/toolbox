@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.6.9](https://github.com/OysteinAmundsen/toolbox/compare/grid-react-2.6.8...grid-react-2.6.9) (2026-12-04)
+
+
+### Bug Fixes
+
+* **grid-react/grid-vue:** key GridTypeProvider defaults per grid element ([#957](https://github.com/OysteinAmundsen/toolbox/issues/957)) ([#962](https://github.com/OysteinAmundsen/toolbox/issues/962)) ([ea35048](https://github.com/OysteinAmundsen/toolbox/commit/ea35048cf95b42f043354fba00986bf97a9fc86d))
+* **grid-react:** apply columns-prop renderers, GridTypeProvider format and deprecate onRowsChange ([#828](https://github.com/OysteinAmundsen/toolbox/issues/828)) ([#944](https://github.com/OysteinAmundsen/toolbox/issues/944)) ([6cd254a](https://github.com/OysteinAmundsen/toolbox/commit/6cd254a4a473692d1a1476f1d16db29fd1042bee))
+* **grid-react:** portal config renderers into the owning grid when several DataGrids are mounted ([#826](https://github.com/OysteinAmundsen/toolbox/issues/826)) ([#946](https://github.com/OysteinAmundsen/toolbox/issues/946)) ([f1939f7](https://github.com/OysteinAmundsen/toolbox/commit/f1939f780a258b3a08330b86eda03208f08a10c6))
+* **grid-react:** support explicit grid targets for feature hooks ([#827](https://github.com/OysteinAmundsen/toolbox/issues/827)) ([#984](https://github.com/OysteinAmundsen/toolbox/issues/984)) ([0c1d974](https://github.com/OysteinAmundsen/toolbox/commit/0c1d974e0667582619b4dcc5a4c849871170118b))
+* **grid-vue:** resolve the grid for composables called in the component that renders TbwGrid ([#834](https://github.com/OysteinAmundsen/toolbox/issues/834)) ([#945](https://github.com/OysteinAmundsen/toolbox/issues/945)) ([99cf9e0](https://github.com/OysteinAmundsen/toolbox/commit/99cf9e0b56a3b8c965c49dd40273b69d62ea0707))
+* **grid:** apply adapter type defaults' width, cellClass and other column keys ([#942](https://github.com/OysteinAmundsen/toolbox/issues/942)) ([#956](https://github.com/OysteinAmundsen/toolbox/issues/956)) ([628912f](https://github.com/OysteinAmundsen/toolbox/commit/628912f094ec62eb875ac694d06b310a93ff22f5))
+* **grid:** make every plugin icon themable; submenu arrow supports -mask ([#938](https://github.com/OysteinAmundsen/toolbox/issues/938)) ([#941](https://github.com/OysteinAmundsen/toolbox/issues/941)) ([292ba97](https://github.com/OysteinAmundsen/toolbox/commit/292ba97e2e1ce6ba5d89cce460c765432b8fcf0a))
+
 ## [2.6.8](https://github.com/OysteinAmundsen/toolbox/compare/grid-react-2.6.7...grid-react-2.6.8) (2026-12-03)
 
 

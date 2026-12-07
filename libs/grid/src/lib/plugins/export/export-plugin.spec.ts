@@ -483,6 +483,65 @@ describe('ExportPlugin', () => {
   });
 
   describe('data accessors (export, formatCsv, formatExcel, getResolvedColumns)', () => {
+    it('export() excludes synthetic grouping and loading rows', () => {
+      const columns = [
+        { field: 'id', header: 'Id' },
+        { field: 'dept', header: 'Dept' },
+      ];
+      const rows = [
+        { id: 1, dept: 'A' },
+        {
+          __isGroupRow: true,
+          __groupKey: 'A',
+          __groupExpanded: false,
+          __groupRows: [{ id: 2, dept: 'A' }],
+        },
+        { __loading: true, __groupKey: 'B' },
+      ];
+      const plugin = new ExportPlugin();
+      const grid = createGridMock(rows, columns);
+      plugin.attach(grid as any);
+
+      expect(plugin.export()).toEqual([
+        { id: 1, dept: 'A' },
+        { id: 2, dept: 'A' },
+      ]);
+    });
+
+    it('export() preserves repeated row references', () => {
+      const row = { id: 1, dept: 'A' };
+      const plugin = new ExportPlugin();
+      const grid = createGridMock([row, row], [
+        { field: 'id', header: 'Id' },
+        { field: 'dept', header: 'Dept' },
+      ]);
+      plugin.attach(grid as any);
+
+      expect(plugin.export()).toEqual([
+        { id: 1, dept: 'A' },
+        { id: 1, dept: 'A' },
+      ]);
+    });
+
+    it('rowIndices excludes synthetic group headers instead of expanding their members', () => {
+      const rows = [
+        { id: 1, dept: 'A' },
+        { __isGroupRow: true, __groupKey: 'B', __groupExpanded: false, __groupRows: [{ id: 2, dept: 'B' }] },
+        { id: 3, dept: 'C' },
+      ];
+      const plugin = new ExportPlugin();
+      const grid = createGridMock(rows, [
+        { field: 'id', header: 'Id' },
+        { field: 'dept', header: 'Dept' },
+      ]);
+      plugin.attach(grid as any);
+
+      expect(plugin.export({ rowIndices: [0, 1, 2] })).toEqual([
+        { id: 1, dept: 'A' },
+        { id: 3, dept: 'C' },
+      ]);
+    });
+
     const formattedColumns = [
       { field: 'name', header: 'Name' },
       {

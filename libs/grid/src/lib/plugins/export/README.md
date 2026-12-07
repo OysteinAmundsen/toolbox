@@ -138,6 +138,8 @@ The plugin exposes data accessors so you can drive the export pipeline from JS w
 
 All accessors honour `onlyVisible`, `onlySelected`, `columns`, and `rowIndices` (which columns/rows are included), and `processCell` (per-cell transformation — applied once on the values that get written). Columns that `ColumnVirtualizationPlugin` has scrolled out of the rendered window are still included.
 
+Synthetic grouping headers and loading placeholders are excluded. Unrestricted exports flatten collapsed groups and preserve visible row order; `rowIndices` and selected-row exports never expand a group header beyond its explicit selection.
+
 `export()` additionally honours `mode` (it owns value resolution). `formatCsv()` / `formatExcel()` are pure formatters: they write whatever you pass in, after running `processCell`. They don't apply `mode` because the data is already resolved — use `export({ mode: 'formatted' })` upstream if you need displayed values.
 
 ```typescript

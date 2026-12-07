@@ -57,6 +57,34 @@ function isFormattedNumberText(raw: unknown, text: string): boolean {
   );
 }
 
+function resolveExportableRows(
+  rows: Record<string, unknown>[],
+  expandCollapsedGroups: boolean,
+): Record<string, unknown>[] {
+  const resolved: Record<string, unknown>[] = [];
+
+  const visit = (row: Record<string, unknown>): void => {
+    if ((row as { __isGroupRow?: unknown }).__isGroupRow === true) {
+      if (!expandCollapsedGroups) return;
+      if ((row as { __groupExpanded?: unknown }).__groupExpanded !== false) return;
+      const groupRows = (row as { __groupRows?: unknown }).__groupRows;
+      if (Array.isArray(groupRows)) {
+        for (const groupRow of groupRows) {
+          if (typeof groupRow === 'object' && groupRow !== null) {
+            visit(groupRow as Record<string, unknown>);
+          }
+        }
+      }
+      return;
+    }
+    if ((row as { __loading?: unknown }).__loading === true) return;
+    resolved.push(row);
+  };
+
+  for (const row of rows) visit(row);
+  return resolved;
+}
+
 /**
  * Export Plugin for tbw-grid
  *
@@ -189,18 +217,23 @@ export class ExportPlugin extends BaseGridPlugin<ExportConfig> {
     const columns = resolveColumns(this.columns, params?.columns, config.onlyVisible) as ColumnConfig[];
 
     let rows: Record<string, unknown>[];
+    let expandCollapsedGroups = true;
     if (params?.rowIndices) {
       rows = resolveRows(this.rows as Record<string, unknown>[], params.rowIndices);
+      expandCollapsedGroups = false;
     } else if (config.onlySelected) {
       const selected = this.getSelectedRowIndices();
       if (selected.length) {
         rows = resolveRows(this.rows as Record<string, unknown>[], selected);
+        expandCollapsedGroups = false;
       } else {
         rows = [...this.rows] as Record<string, unknown>[];
       }
     } else {
       rows = [...this.rows] as Record<string, unknown>[];
     }
+
+    rows = resolveExportableRows(rows, expandCollapsedGroups);
 
     // Resolve header rows.
     //

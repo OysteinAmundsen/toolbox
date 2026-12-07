@@ -1366,6 +1366,135 @@ describe('FilteringPlugin class', () => {
     grid._cleanup();
   });
 
+  it('ignores superseded async filterHandler responses', async () => {
+    let resolveFirst!: (rows: unknown[]) => void;
+    let resolveSecond!: (rows: unknown[]) => void;
+    const filterHandler = vi
+      .fn<(_: unknown[], __: unknown[]) => Promise<unknown[]>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+    const plugin = new FilteringPlugin({ filterHandler });
+    const grid = createGridMock();
+    plugin.attach(grid as any);
+
+    plugin.clearAllFilters();
+    plugin.setFilter('name', { type: 'text', operator: 'contains', value: 'Carol' });
+
+    resolveSecond([{ id: 2, name: 'Carol' }]);
+    await Promise.resolve();
+    expect(grid.rows).toEqual([{ id: 2, name: 'Carol' }]);
+
+    resolveFirst([{ id: 1, name: 'Alice' }]);
+    await Promise.resolve();
+    expect(grid.rows).toEqual([{ id: 2, name: 'Carol' }]);
+    grid._cleanup();
+  });
+
+  it('clears aria-busy when an async filterHandler rejects', async () => {
+    const plugin = new FilteringPlugin({ filterHandler: () => Promise.reject(new Error('unavailable')) });
+    const grid = createGridMock();
+    plugin.attach(grid as any);
+
+    plugin.clearAllFilters();
+    expect(grid._hostElement.hasAttribute('aria-busy')).toBe(true);
+    await Promise.resolve();
+
+    expect(grid._hostElement.hasAttribute('aria-busy')).toBe(false);
+    grid._cleanup();
+  });
+
+  it('discards a pending filterHandler result after source rows change', async () => {
+    let resolveHandler!: (rows: unknown[]) => void;
+    const originalRows = [{ id: 1, name: 'Alice' }];
+    const replacementRows = [{ id: 2, name: 'Dave' }];
+    const plugin = new FilteringPlugin({
+      filterHandler: () =>
+        new Promise((resolve) => {
+          resolveHandler = resolve;
+        }),
+    });
+    const grid = createGridMock(originalRows);
+    plugin.attach(grid as any);
+
+    plugin.setFilter('name', { type: 'text', operator: 'contains', value: 'A' });
+    expect(grid._hostElement.hasAttribute('aria-busy')).toBe(true);
+
+    grid.rows = replacementRows;
+    grid.sourceRows = replacementRows;
+    resolveHandler([originalRows[0]]);
+    await Promise.resolve();
+
+    expect(grid.rows).toBe(replacementRows);
+    expect(grid._hostElement.hasAttribute('aria-busy')).toBe(false);
+    grid._cleanup();
+  });
+
+  it('discards a pending filterHandler result after filters are cleared', async () => {
+    let resolveHandler!: (rows: unknown[]) => void;
+    let callCount = 0;
+    const plugin = new FilteringPlugin({
+      filterHandler: () =>
+        ++callCount === 1
+          ? new Promise((resolve) => {
+              resolveHandler = resolve;
+            })
+          : [],
+    });
+    const grid = createGridMock([{ id: 1, name: 'Alice' }]);
+    plugin.attach(grid as any);
+
+    plugin.setFilter('name', { type: 'text', operator: 'contains', value: 'A' });
+    plugin.setFilterModel([]);
+
+    resolveHandler([{ id: 1, name: 'Alice' }]);
+    await Promise.resolve();
+
+    expect(callCount).toBe(2);
+    expect(grid.rows).toEqual([]);
+    expect(grid._hostElement.hasAttribute('aria-busy')).toBe(false);
+    grid._cleanup();
+  });
+
+  it('discards a pending filterHandler result after column-state restoration', async () => {
+    let resolveHandler!: (rows: unknown[]) => void;
+    const originalRows = [{ id: 1, name: 'Alice' }];
+    const plugin = new FilteringPlugin({
+      trackColumnState: true,
+      filterHandler: () =>
+        new Promise((resolve) => {
+          resolveHandler = resolve;
+        }),
+    });
+    const grid = createGridMock(originalRows);
+    plugin.attach(grid as any);
+
+    plugin.setFilter('name', { type: 'text', operator: 'contains', value: 'A' });
+    plugin.applyColumnState('name', {
+      field: 'name',
+      order: 1,
+      visible: true,
+      filter: { type: 'text', operator: 'contains', value: 'Carol' },
+    });
+    plugin.onColumnStateOrderApplied();
+
+    resolveHandler([{ id: 2, name: 'Carol' }]);
+    await Promise.resolve();
+
+    expect(grid.rows).toBe(originalRows);
+    expect(grid._hostElement.hasAttribute('aria-busy')).toBe(false);
+    grid._cleanup();
+  });
+
   describe('context-menu slot (#922)', () => {
     type Item = { id: string; label: string; subMenu?: Item[]; action: () => void };
     const columns = [{ field: 'name' }, { field: 'age' }];
@@ -1854,6 +1983,35 @@ describe('FilteringPlugin class', () => {
           if (previousTz === undefined) delete process.env.TZ;
           else process.env.TZ = previousTz;
         }
+        grid._cleanup();
+      });
+
+      it('passes replacement rows through and keeps the async row count current', async () => {
+        let resolveHandler!: (rows: unknown[]) => void;
+        const filterHandler = vi.fn(
+          () =>
+            new Promise<unknown[]>((resolve) => {
+              resolveHandler = resolve;
+            }),
+        );
+        const { plugin, grid } = setup({ showInContextMenu: true, filterHandler });
+
+        cellMenu(plugin, rows[0])![0].subMenu![0].action();
+        expect(filterHandler).toHaveBeenCalledOnce();
+        resolveHandler([{ id: 1, name: 'Acme' }]);
+        await Promise.resolve();
+
+        const replacementRows = [
+          { id: 2, name: 'Dave' },
+          { id: 3, name: 'Erin' },
+          { id: 4, name: 'Frank' },
+        ];
+        grid.rows = replacementRows;
+        grid.sourceRows = replacementRows;
+        Reflect.set(plugin, 'cachedResult', [{ id: 1, name: 'Acme' }]);
+
+        expect(plugin.processRows(replacementRows)).toBe(replacementRows);
+        expect(plugin.getFilteredRowCount()).toBe(3);
         grid._cleanup();
       });
 

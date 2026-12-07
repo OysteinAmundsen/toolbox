@@ -187,10 +187,7 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
         description: 'Returns false for group header rows (cannot be reordered)',
       },
       { type: 'rows:resolve-move', description: 'Vetoes row drag-drop moves across a group boundary' },
-      {
-        type: 'grouping:get-grouped-fields',
-        description: 'Returns the column field names that match group depth levels (string[])',
-      },
+      { type: 'grouping:get-grouped-fields', description: 'Returns the column field names that match group depth levels (string[])' },
       {
         type: 'datasource:viewport-mapping',
         description: 'Translates flat viewport row indices to top-level group indices for ServerSide pagination.',

@@ -13,7 +13,8 @@ instead of the urgency pick). One issue per invocation.
 **Consent.** Invoking `/next` is the user's standing consent for exactly the remote writes listed in
 `delivery-workflow.instructions.md` → "Standing consent: `/next`": assigning the accepted, unassigned issue
 to the authenticated GitHub user; a plain push of the new topic branch; `gh pr create` for it; and then
-everything `/qa-pr` covers for that PR. Nothing else (no merge, no push to `main`, and no other issue edits).
+everything `/qa-pr` covers for that PR. Nothing else (no merge, no push to `main`, and no other issue edits
+without separate explicit permission).
 
 Create the todo list first (delivery-workflow Rule 1). Use these items: preflight, select issue, branch,
 the seven delivery steps (step 7 becomes "commit + PR" below), `/qa branch`, and the review loop.
@@ -36,7 +37,8 @@ the seven delivery steps (step 7 becomes "commit + PR" below), `/qa branch`, and
 ## 1. Select the most urgent issue
 
 Never take the first issue in a list. Build the shortlist, then **judge urgency** before picking.
-With `/next <issue>`, the user has already chosen: skip the urgency evaluation and go to step 1.4 below.
+With `/next <issue>`, the user has already chosen: skip the urgency evaluation, but not the active-work
+checks or the issue-validation gate below.
 
 ```bash
 bun .github/skills/next/pick-issue.mjs                  # urgency shortlist (JSON)
@@ -127,13 +129,13 @@ the blocker instead.
 ### Then
 
 1. Read the whole pick: `gh issue view <n> --comments`.
-2. Run the **Step 0 Issue Evaluation** (`delivery-workflow.instructions.md`). Also check that the issue
-   fits one PR and needs no unresolved design decision.
-3. **Rejected** (fails Step 0, needs a decision, too big, or `existingRemoteBranches` holds unmerged work)
-   → do not implement. Note the reason and take the next issue in the urgency table. After three
-   rejections, stop and report. Do **not** comment on the issue (outside consent). Put the suggested
-   pushback comment in the final message instead.
-4. Once the issue passes the evaluation and active-work conflict check, assign it to the authenticated
+2. Run the **Issue validation gate** below before accepting the issue. This applies equally to explicit
+   picks: the issue description is a claim, not proof or an approved design.
+3. If an issue is unavailable (for example `existingRemoteBranches` holds unmerged work), do not implement
+   it. For an automatic pick, note the reason and take the next issue in the urgency table; after three
+   unavailable picks, stop and report. For an explicit pick, stop and report. An unsafe or unverified
+   issue instead follows the gate's stop-and-involve-the-user path; do not silently skip it.
+4. Once the issue passes the gate and active-work conflict check, assign it to the authenticated
    GitHub user before any branch or implementation work:
    ```bash
    gh issue edit <n> --add-assignee "$(gh api user --jq .login)"
@@ -147,6 +149,38 @@ the blocker instead.
    Skills can't set titles themselves. Call the host's chat-rename tool if it has one (e.g.
    `rename_chat`, found via tool search; pass the current chat's link from `get_current_session` if the
    tool needs it). If no such tool exists, skip this silently. It is cosmetic and never blocks the run.
+
+### Issue validation gate (before assignment or branching)
+
+Collect and record concrete evidence for **all** of the following. Read the relevant knowledge files,
+`DECIDED` entries, applicable instructions and existing code before choosing a solution.
+
+1. **Value and scope.** Apply Step 0 Issue Evaluation in `delivery-workflow.instructions.md`: identify
+   the real user problem, whether the library should own it, and whether it fits one PR without an
+   unresolved design decision. Do not equate an issue's proposed solution with the problem.
+2. **Reproduce bugs.** Execute a minimal repro against the relevant current code, recording the setup,
+   expected and actual behavior, and result. An issue report, code trace, existing test, or a failed
+   attempt alone is not an executed reproduction of the reported bug. If the repro cannot be executed
+   or the bug does not reproduce, treat it as unverified, not as permission to implement.
+3. **Validate the solution against library direction.** Identify the affected contracts, invariants,
+   lifecycle and state ownership; trace callers and downstream consumers, including plugins and
+   adapters when relevant. Compare the proposed approach with applicable `DECIDED` entries, public API
+   compatibility, the core-vs-plugin boundary, correctness, bundle budgets and hot-path costs. In
+   particular, preserve synchronous contracts: do not make a synchronous function asynchronous, defer
+   its effects, or change its return timing without proving every affected caller and ordering contract
+   remains correct. Prefer a solution that preserves the contract; if none is demonstrably safe, stop.
+4. **Acceptance evidence.** State the intended behavior, minimal safe approach, affected contracts and
+   regression tests needed to prove both the issue and preservation of existing behavior. If evidence
+   is insufficient, the issue contradicts project direction, or no safe approach is established, the
+   gate fails. Do not assign, branch, implement, commit, push or open a PR on the strength of assumptions.
+
+**Failed gate → stop and involve the user.** Explain the evidence, what is unsafe or unverified, and
+whether rephrasing, repurposing, further investigation or closing appears appropriate. Draft a factual
+issue comment and ask the user for explicit permission to post it; `/next` alone does not authorize
+comments. If permission is granted, post the approved comment; if declined or posting fails, report that
+and stop. Ask the user to decide how to proceed; do not edit or close the issue without separate explicit
+authorization. Do not automatically pick another issue or resume implementation while that decision is
+unresolved.
 
 ## 2. Branch from an up-to-date `main`
 
@@ -167,6 +201,8 @@ git switch -c <branch> origin/main
 Stop and ask on any other switch failure, a failed fetch, pull, or branch creation, or an existing
 local `<branch>`. The branch shape `<type>/<issue>-<slug>` matches repo history (e.g.
 `fix/686-vue-feature-props`).
+If the branch base differs from the code used for the gate, repeat the affected reproduction and
+contract checks on the new base; if the evidence no longer holds, follow the failed-gate path.
 
 ## 3. Implement (full delivery workflow)
 
@@ -189,6 +225,8 @@ Pull in the domain skills when they apply:
 
 Implement the whole issue, but only the issue. File any bug you find outside its scope as a new
 issue (standing consent in delivery-workflow); do not widen the PR.
+If implementation or validation reveals that the repro, architectural assumptions or safe approach
+were wrong, stop the workflow and return to the failed-gate path above instead of pushing a speculative fix.
 
 ## 4. Local QA
 
@@ -240,8 +278,8 @@ unresolved threads. Follow `/qa-pr` for timeout handling and all other terminati
 
 ## Final message
 
-- The pick and why: the urgency table (issue, class, decisive modifiers) and any issue whose priority
-  label looks wrong. Any skipped issues with their reason and suggested pushback comment.
+- The pick and why: the urgency table (issue, class, decisive modifiers), validation evidence and any
+  issue whose priority label looks wrong. Any unavailable issues with their reason.
 - Branch and PR URL; any follow-up issues filed.
 - One line per review round (threads fixed / pushed back, pushed SHA) and the final review's verdict.
 - The delivery self-audit (Rule 3). End with `📦 **Good commit point:** <subject>`, marked as already
@@ -252,7 +290,7 @@ unresolved threads. Follow `/qa-pr` for timeout handling and all other terminati
 - Never merge, close, or approve the PR, and never change its draft state after creating it. Never push to `main`; never use a bare `--force`;
   never rewrite commits below the PR's single tip commit.
 - No issue mutations except assigning the accepted, previously unassigned issue to the authenticated
-  GitHub user as described in step 1. All other issue mutations (labels, comments, closing) are forbidden.
-  The only other exception is filing new bug or perf issues under the delivery-workflow standing consent.
+  GitHub user as described in step 1, or actions separately authorized by the user. Filing new bug or
+  perf issues is also allowed under the delivery-workflow standing consent.
 - Scratch files (`next-*`, `pr*-threads.json`, `pr*-replies.json`) go in `tmp/` (gitignored).
 - `gh`/`git` CLI only — never GitKraken MCP tools.

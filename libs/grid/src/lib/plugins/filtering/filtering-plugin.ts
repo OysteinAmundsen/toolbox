@@ -39,6 +39,7 @@ import { renderNumberFilterPanel } from './filter-panel-number';
 import styles from './filtering.css?inline';
 import filterPanelStyles from './FilteringPlugin.css?inline';
 import { clearFilterItems, quickFilterMenu, resolveQuickFilter } from './quick-filter';
+import { settleAsyncFilterHandler } from './async-filter-handler';
 import type { BlankMode, FilterChangeDetail, FilterConfig, FilterModel, FilterPanelParams } from './types';
 
 /** A data-source loading placeholder (e.g. ServerSide's `{ __loading: true, __index }`). */
@@ -193,8 +194,6 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     };
   }
 
-  // #region Helpers
-
   /**
    * Check if filtering is enabled at the grid level.
    * Grid-wide `filterable: false` disables filtering for all columns.
@@ -281,14 +280,12 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     return undefined;
   }
 
-  // #endregion
-
-  // #region Internal State
   private filters: Map<string, FilterModel> = new Map();
   /** Set by `applyColumnState()` when a restore changed `filters`; consumed by `onColumnStateOrderApplied()`. */
   private columnStateFiltersChanged = false;
   private cachedResult: unknown[] | null = null;
   private cacheKey: string | null = null;
+  private filterHandlerRequest = 0;
   /**
    * Reference to the input rows used to compute {@link cachedResult}.
    * Upstream stages produce a new array when they reorder or reshape rows, but
@@ -470,31 +467,30 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       this.excludedValues.delete(field);
     }
   }
-  // #endregion
-
-  // #region Lifecycle
-
   /** @internal */
   override attach(grid: GridElement): void {
     super.attach(grid);
     this.injectGlobalStyles();
-    // A row mutated in place keeps the input array's identity, so the input-identity
-    // cache would keep showing a row that no longer matches. Forget only the input
-    // ref — the async `filterHandler` path still serves `cachedResult`. Covers edits
-    // (`cell-edit-committed`), rollbacks (`cell-edit-reverted`) and every
-    // `updateRow`/`updateRows` (core `cell-change`, incl. undo/redo's `'history'`).
     const forgetInput = () => {
       this.cachedInputRows = null;
     };
     this.on('cell-edit-committed', forgetInput);
     this.on('cell-edit-reverted', forgetInput);
-    this.gridElement?.addEventListener('cell-change', forgetInput, { signal: this.disconnectSignal });
+    this.gridElement?.addEventListener(
+      'cell-change',
+      (event) => {
+        if (!this.isOwnTarget(event)) return;
+        forgetInput();
+      },
+      { signal: this.disconnectSignal },
+    );
   }
 
   /** @internal */
   override detach(): void {
-    // Release an open panel through the adapter (and its anchor/button/listener state) while the grid is still attached.
     this.closeFilterPanel();
+    ++this.filterHandlerRequest;
+    if (!this.grid.loading) this.gridElement?.removeAttribute('aria-busy');
     super.detach();
     this.filters.clear();
     this.invalidateCache();
@@ -504,9 +500,6 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     this.searchText.clear();
     this.excludedValues.clear();
   }
-  // #endregion
-
-  // #region Query Handlers
 
   /**
    * Handle inter-plugin queries.
@@ -584,9 +577,6 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     if (!filters.length) return undefined;
     return compileFilters(filters, this.config.caseSensitive, this.getFilterValues());
   }
-  // #endregion
-
-  // #region Context Menu (#919)
 
   /** Whether `showInContextMenu` enables the `header` or `cells` slot. */
   private menuTarget(target: 'header' | 'cells'): boolean {
@@ -689,7 +679,6 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       this.closeFilterPanel();
     };
   }
-  // #endregion
 
   // #region Hooks
 
@@ -701,10 +690,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
 
     // If using async filterHandler, processRows becomes a passthrough
     // Actual filtering happens in applyFiltersAsync and rows are set directly on grid
-    if (this.config.filterHandler) {
-      // Return cached result if available (set by async handler)
-      if (this.cachedResult) return this.cachedResult;
-      // Otherwise return rows as-is (filtering happens async)
+    if (this.config?.filterHandler) {
       return rows as unknown[];
     }
 
@@ -850,9 +836,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     this.positionPanel(panel, filterBtn);
   }
   // #endregion
-
   // #region Public API
-
   /**
    * Set a filter on a specific field.
    * Pass null to remove the filter.
@@ -867,8 +851,6 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       this.filters.set(field, fullFilter);
       this.syncExcludedValues(field, fullFilter);
     }
-    this.invalidateCache();
-    this.notifyFilterChange([...this.filters.values()], options?.silent);
     if (!options?.silent) {
       const header = this.getColumnByField(field)?.header ?? field;
       announce(
@@ -878,6 +860,9 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
           : getA11yMessage(this.gridElement!, 'filterApplied', header),
       );
     }
+    if (this.config?.filterHandler) return this.applyFiltersInternal(options?.silent);
+    this.invalidateCache();
+    this.notifyFilterChange([...this.filters.values()], options?.silent);
     this.requestRender();
   }
 
@@ -913,6 +898,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       this.filters.set(filter.field, filter);
       this.syncExcludedValues(filter.field, filter);
     }
+    if (this.config?.filterHandler) return this.applyFiltersInternal(options?.silent);
     this.invalidateCache();
     this.notifyFilterChange([...this.filters.values()], options?.silent);
     this.requestRender();
@@ -958,7 +944,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    * Get the count of filtered rows (from cache).
    */
   getFilteredRowCount(): number {
-    return this.cachedResult?.length ?? this.rows.length;
+    return this.config?.filterHandler ? this.sourceRows.length : (this.cachedResult?.length ?? this.rows.length);
   }
 
   /**
@@ -1181,13 +1167,22 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     }
 
     if (this.config.valuesHandler) {
-      this.config.valuesHandler(field, column).then((entries) => {
-        // Bail when this panel was closed (or replaced) meanwhile
-        if (this.panelElement !== panel) return;
-        panel.innerHTML = '';
-        const { values, labels } = normalizeValuesHandlerResult(entries, !this.getFilterExtractor(column));
-        this.renderPanelContent(field, column, panel, values, { labels });
-      });
+      this.config
+        .valuesHandler(field, column)
+        .then((entries) => {
+          // Bail when this panel was closed (or replaced) meanwhile
+          if (this.panelElement !== panel) return;
+          panel.innerHTML = '';
+          const { values, labels } = normalizeValuesHandlerResult(entries, !this.getFilterExtractor(column));
+          this.renderPanelContent(field, column, panel, values, { labels });
+        })
+        .catch((error: unknown) => {
+          if (this.panelElement !== panel) return;
+          panel.innerHTML = '';
+          this.warn(
+            `valuesHandler failed for field '${field}': ${error instanceof Error ? error.message : String(error)}`,
+          );
+        });
       return panel;
     }
 
@@ -1542,34 +1537,34 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    */
   private applyFiltersInternal(silent?: boolean): void {
     this.invalidateCache();
-
     const filterList = [...this.filters.values()];
-
-    // If using async filterHandler, delegate to server
     if (this.config.filterHandler) {
+      const request = ++this.filterHandlerRequest;
+      const sourceRows = this.sourceRows;
       this.gridElement.setAttribute('aria-busy', 'true');
-
-      const result = this.config.filterHandler(filterList, this.sourceRows as unknown[]);
-
-      // Handle async or sync result
-      const handleResult = (rows: unknown[]) => {
-        this.gridElement.removeAttribute('aria-busy');
-        this.cachedResult = rows;
-
-        // Update grid rows directly for async filtering
-        this.grid.rows = rows;
-
-        this.notifyFilterChange(filterList, silent, rows.length);
-
-        // Trigger afterRender to update filter button active state
-        this.requestRender();
-      };
-
-      if (result && typeof (result as Promise<unknown[]>).then === 'function') {
-        (result as Promise<unknown[]>).then(handleResult);
-      } else {
-        handleResult(result as unknown[]);
-      }
+      settleAsyncFilterHandler(
+        () => this.config.filterHandler!(filterList, this.sourceRows as unknown[]),
+        () => request === this.filterHandlerRequest,
+        (rows) => {
+          if (sourceRows !== this.sourceRows) {
+            if (!this.grid.loading) this.gridElement.removeAttribute('aria-busy');
+            return;
+          }
+          if (!this.grid.loading) this.gridElement.removeAttribute('aria-busy');
+          this.grid.rows = rows;
+          this.notifyFilterChange(filterList, silent, rows.length);
+          this.requestRender();
+        },
+        (error) => {
+          if (sourceRows !== this.sourceRows) {
+            if (!this.grid.loading) this.gridElement.removeAttribute('aria-busy');
+            return;
+          }
+          if (!this.grid.loading) this.gridElement.removeAttribute('aria-busy');
+          this.warn(`filterHandler failed: ${error instanceof Error ? error.message : String(error)}`);
+          this.requestRender();
+        },
+      );
       return;
     }
 
@@ -1646,6 +1641,8 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   override onColumnStateOrderApplied(): void {
     if (!this.columnStateFiltersChanged) return;
     this.columnStateFiltersChanged = false;
+    ++this.filterHandlerRequest;
+    if (!this.grid.loading) this.gridElement?.removeAttribute('aria-busy');
     this.emitPluginEvent('filter-change', { filters: [...this.filters.values()], source: 'column-state' });
   }
   // #endregion

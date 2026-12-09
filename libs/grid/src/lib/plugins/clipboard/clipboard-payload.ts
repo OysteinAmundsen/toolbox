@@ -4,8 +4,8 @@
  * Copy writes both `text/plain` (WYSIWYG for external targets) and `text/html`.
  * The HTML is a real `<table>` of the display text whose root element also
  * carries a base64-encoded structured payload in a `data-tbw-clip` attribute.
- * A same-app paste — even **cross-grid or cross-window** — can then recover the
- * raw cell values losslessly, while external targets just see the table/text.
+ * A same-grid paste can match the payload to its in-memory snapshot; other grids
+ * and windows can recover the raw values from the HTML itself.
  *
  * Kept in its own module so `copy.ts` and `paste.ts` share the format without
  * importing each other.
@@ -22,6 +22,8 @@ export interface ClipboardPayload {
   v: 1;
   /** Source column fields, in column order. */
   fields: string[];
+  /** Identifies the originating copy; omitted by legacy v1 payloads. */
+  copyId?: string;
   /** Raw cell values, one inner array per data row (no header). */
   rows: unknown[][];
 }
@@ -77,7 +79,12 @@ export function parseClipboardHtmlPayload(html: string | undefined | null): Clip
     const encoded = match?.[1];
     if (!encoded) return null;
     const payload = JSON.parse(decodeURIComponent(atob(encoded))) as ClipboardPayload;
-    if (payload && Array.isArray(payload.rows) && Array.isArray(payload.fields)) {
+    if (
+      payload &&
+      Array.isArray(payload.rows) &&
+      Array.isArray(payload.fields) &&
+      (payload.copyId === undefined || typeof payload.copyId === 'string')
+    ) {
       return payload;
     }
     return null;

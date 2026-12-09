@@ -74,4 +74,10 @@ describe('formatDelimitedValue quoting', () => {
     expect(formatDelimitedValue(null, csv)).toBe('');
     expect(formatDelimitedValue(undefined, csv)).toBe('');
   });
+
+  it('quotes invalid Date fallback through the string path', () => {
+    const invalid = new Date('not a date');
+    expect(formatDelimitedValue(invalid, csv)).toBe('Invalid Date');
+    expect(formatDelimitedValue(invalid, { delimiter: ' ', newline: '\n' })).toBe('"Invalid Date"');
+  });
 });

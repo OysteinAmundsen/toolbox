@@ -231,6 +231,36 @@ describe('Export Plugin', () => {
       expect(result).toContain('<Data ss:Type="DateTime">2024-06-15T12:00:00.000Z</Data>');
     });
 
+    it('exports invalid Dates as strings instead of throwing', () => {
+      const rows = [{ name: new Date('not a date'), value: 0 }];
+      const params: ExportParams = { format: 'excel' };
+
+      const result = buildExcelXml(rows, sampleColumns, params);
+
+      expect(result).toContain('<Data ss:Type="String">Invalid Date</Data>');
+    });
+
+    it.each([Infinity, -Infinity, NaN])('exports non-finite number %p as a string', (value) => {
+      const rows = [{ name: value, value: 0 }];
+      const params: ExportParams = { format: 'excel' };
+
+      const result = buildExcelXml(rows, sampleColumns, params);
+
+      expect(result).toContain(`<Data ss:Type="String">${String(value)}</Data>`);
+    });
+
+    it('keeps valid text controls and supplementary characters while stripping forbidden XML characters', () => {
+      const rows = [{ name: 'bad\u000bname\tline\n\uFFFE😀\uD800', value: 0 }];
+      const params: ExportParams = { format: 'excel' };
+
+      const result = buildExcelXml(rows, sampleColumns, params);
+
+      expect(result).toContain('<Data ss:Type="String">badname\tline\n😀</Data>');
+      expect(result).not.toContain('\u000B');
+      expect(result).not.toContain('\uFFFE');
+      expect(result).not.toContain('\uD800');
+    });
+
     it('applies processCell function', () => {
       const params: ExportParams = {
         format: 'excel',

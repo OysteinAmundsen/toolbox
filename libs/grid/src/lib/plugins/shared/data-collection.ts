@@ -68,7 +68,7 @@ export function resolveRows<T>(rows: readonly T[], indices?: number[]): T[] {
  */
 export function formatValueAsText(value: unknown): string {
   if (value == null) return '';
-  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString();
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);
 }
@@ -124,6 +124,9 @@ export interface DelimitedFormatOptions {
  * @since 3.5.0
  */
 export function formatDelimitedValue(value: unknown, opts: DelimitedFormatOptions): string {
+  if (value instanceof Date) {
+    value = Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString();
+  }
   // Hot path: strings (most cells).
   if (typeof value === 'string') {
     const text = opts.escapeFormulas !== false ? escapeFormulaText(value) : value;
@@ -144,7 +147,6 @@ export function formatDelimitedValue(value: unknown, opts: DelimitedFormatOption
   if (typeof value === 'number') return String(value);
   if (typeof value === 'boolean') return value ? 'true' : 'false';
   if (value == null) return '';
-  if (value instanceof Date) return value.toISOString();
   if (typeof value === 'object') return JSON.stringify(value);
   // Symbols, bigints, etc.
   return String(value);

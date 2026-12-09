@@ -93,32 +93,61 @@ export class StyleRegistry {
 
 // #region XML Builders
 
+/** Escape text for XML and strip characters forbidden by XML 1.0. */
+export function escapeXml(str: string): string {
+  let safe = '';
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code === 9 || code === 10 || code === 13) {
+      safe += str[i];
+    } else if (code >= 0x20 && code <= 0xd7ff) {
+      safe += str[i];
+    } else if (code >= 0xe000 && code <= 0xfffd) {
+      safe += str[i];
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      const low = str.charCodeAt(i + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        safe += str[i] + str[i + 1];
+        i++;
+      }
+    }
+  }
+
+  return safe
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 function buildStyleElement(id: string, style: ExcelCellStyle): string {
   let xml = `\n<Style ss:ID="${id}">`;
 
   if (style.font) {
     xml += '<Font';
-    if (style.font.name) xml += ` ss:FontName="${style.font.name}"`;
+    if (style.font.name) xml += ` ss:FontName="${escapeXml(style.font.name)}"`;
     if (style.font.size) xml += ` ss:Size="${style.font.size}"`;
     if (style.font.bold) xml += ' ss:Bold="1"';
     if (style.font.italic) xml += ' ss:Italic="1"';
-    if (style.font.color) xml += ` ss:Color="${style.font.color}"`;
+    if (style.font.color) xml += ` ss:Color="${escapeXml(style.font.color)}"`;
     xml += '/>';
   }
 
   if (style.fill) {
     const pattern = style.fill.pattern ?? 'Solid';
-    xml += `<Interior ss:Color="${style.fill.color}" ss:Pattern="${pattern}"/>`;
+    xml += `<Interior ss:Color="${escapeXml(style.fill.color)}" ss:Pattern="${escapeXml(pattern)}"/>`;
   }
 
   if (style.numberFormat) {
-    xml += `<NumberFormat ss:Format="${style.numberFormat}"/>`;
+    xml += `<NumberFormat ss:Format="${escapeXml(style.numberFormat)}"/>`;
   }
 
   if (style.alignment) {
     xml += '<Alignment';
-    if (style.alignment.horizontal) xml += ` ss:Horizontal="${style.alignment.horizontal}"`;
-    if (style.alignment.vertical) xml += ` ss:Vertical="${style.alignment.vertical}"`;
+    if (style.alignment.horizontal)
+      xml += ` ss:Horizontal="${escapeXml(style.alignment.horizontal)}"`;
+    if (style.alignment.vertical) xml += ` ss:Vertical="${escapeXml(style.alignment.vertical)}"`;
     if (style.alignment.wrapText) xml += ' ss:WrapText="1"';
     xml += '/>';
   }
@@ -138,7 +167,7 @@ function buildStyleElement(id: string, style: ExcelCellStyle): string {
 
 function buildBorderElement(position: string, border: ExcelBorder): string {
   let xml = `<Border ss:Position="${position}" ss:LineStyle="Continuous" ss:Weight="${borderWeight(border.style)}"`;
-  if (border.color) xml += ` ss:Color="${border.color}"`;
+  if (border.color) xml += ` ss:Color="${escapeXml(border.color)}"`;
   xml += '/>';
   return xml;
 }

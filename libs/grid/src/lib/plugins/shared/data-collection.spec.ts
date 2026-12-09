@@ -151,6 +151,10 @@ describe('data-collection shared utility', () => {
       expect(formatValueAsText(date)).toBe('2024-06-15T12:00:00.000Z');
     });
 
+    it('should format invalid Dates without throwing', () => {
+      expect(formatValueAsText(new Date('not a date'))).toBe('Invalid Date');
+    });
+
     it('should JSON-stringify objects', () => {
       expect(formatValueAsText({ a: 1 })).toBe('{"a":1}');
     });

@@ -156,6 +156,41 @@ You can instead import `GridFilteringDirective` and bind `[filtering]` directly 
 
 Type in column header filter inputs to filter rows. The plugin debounces input to avoid excessive re-filtering while typing.
 
+## Cascading Filter Values
+
+Use `valuesMode: 'cascading'` when filter panels should show only values that remain available
+after the other active column filters are applied. This is the same faceted behaviour as
+Excel AutoFilters:
+
+```ts
+grid.gridConfig = {
+  features: {
+    filtering: {
+      valuesMode: 'cascading',
+    },
+  },
+};
+```
+
+For example, filtering `Country` to `Norway` makes the `Grade` panel show only grades found
+in Norwegian rows. The current column's own filter is not included, so its unchecked values
+remain visible. Hidden selections are preserved if another filter is changed and the panel
+is reopened.
+
+The default is `valuesMode: 'all'`, which keeps the existing full-dataset behaviour.
+
+For server-backed distinct values, `valuesHandler` receives a third `context` argument:
+
+```ts
+valuesHandler: async (field, column, context) => {
+  return fetchDistinctValues(field, context?.filters);
+}
+```
+
+Use `context.filters` to apply the other active filters server-side. ServerSide
+`filterMode: 'server'` and custom `filterHandler` implementations cannot be cascaded locally;
+provide `valuesHandler` with `context.filters` when the values need to match server filtering.
+
 
 
 

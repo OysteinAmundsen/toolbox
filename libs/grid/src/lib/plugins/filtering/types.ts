@@ -624,29 +624,24 @@ export interface FilterValueOption {
 }
 
 /**
- * Async handler for fetching unique filter values from a server.
+ * Context passed to cascading `valuesHandler` calls.
  *
- * For server-side datasets where not all values are available locally,
- * this handler is called when the filter panel opens to fetch all
- * possible values for the column.
- *
- * Each entry is either a plain value or a {@link FilterValueOption}
- * (`{ value, label }`); the two may be mixed. Without a label the panel uses
- * `column.format(value, row)` — but there is no row for server-fetched values,
- * so `row` is `undefined`, and a `format` that throws (e.g. by reading the row)
- * falls back to the raw value with a TBW062 warning. Return labels when the
- * column's `format` needs the row.
- *
- * Blank values — `null`, `undefined`, and `''` (unless the column has a
- * `filterValue` or `valueAccessor`, where `''` is a real value) — become the
- * panel's single blank entry (`BLANK_FILTER_VALUE`), so unchecking it hides
- * blank rows just like the locally built "(Blank)" entry. A label on a blank
- * option (`{ value: null, label: 'Unassigned' }`) names that entry. The filter
- * model — and therefore a `filterHandler` — receives `BLANK_FILTER_VALUE` for
- * that entry, never the raw `null` / `''`.
+ * @since 3.14.0
+ */
+export interface FilterValuesContext {
+  /**
+   * Active filter models for columns other than the panel's field.
+   * Consumers can use these filters to cascade server-provided distinct values.
+   */
+  filters: FilterModel[];
+}
+
+/**
+ * Async handler for fetching unique filter values.
  *
  * @param field - The field/column name
  * @param column - The column configuration
+ * @param context - Optional cascading context containing filters from the other columns
  * @returns Promise resolving to an array of unique values and/or `{ value, label }` options
  *
  * @example
@@ -658,7 +653,11 @@ export interface FilterValueOption {
  * ```
  * @since 0.2.7
  */
-export type FilterValuesHandler = (field: string, column: ColumnConfig) => Promise<unknown[] | FilterValueOption[]>;
+export type FilterValuesHandler = (
+  field: string,
+  column: ColumnConfig,
+  context?: FilterValuesContext,
+) => Promise<unknown[] | FilterValueOption[]>;
 
 /**
  * Async handler for applying filters on a server.
@@ -721,6 +720,21 @@ export type FilterHandler<TRow = unknown> = (filters: FilterModel[], currentRows
  * @since 0.1.1
  */
 export interface FilterConfig<TRow = unknown> {
+  /**
+   * Which rows supply the values shown by filter panels.
+   *
+   * - `'all'` (default): every loaded row.
+   * - `'cascading'`: rows that pass all active filters on other columns.
+   *
+   * The column's own filter is excluded so its unchecked values remain available.
+   * Server-side and custom filter handlers should receive {@link FilterValuesContext}
+   * through `valuesHandler` and cascade there.
+   *
+   * @default 'all'
+   * @since 3.14.0
+   */
+  valuesMode?: 'all' | 'cascading';
+
   /**
    * Debounce delay in milliseconds for the search input inside the default
    * filter panel. Controls how long the panel waits after the user stops

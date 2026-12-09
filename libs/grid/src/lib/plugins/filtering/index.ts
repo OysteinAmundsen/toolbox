@@ -18,5 +18,6 @@ export type {
   FilterParams,
   FilterType,
   FilterValueOption,
+  FilterValuesContext,
   FilterValuesHandler,
 } from './types';

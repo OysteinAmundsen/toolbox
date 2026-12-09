@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 /**
  * Filtering Plugin (Class-based)
  *
@@ -191,6 +192,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     return {
       debounceMs: 300,
       caseSensitive: false,
+      valuesMode: 'all',
     };
   }
 
@@ -239,6 +241,39 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     if (processed.length === 0) return processed;
     // Skip placeholder rows (e.g. ServerSidePlugin's `{ __loading: true, __index }`).
     return processed.filter((r) => r != null && (r as { __loading?: unknown }).__loading !== true);
+  }
+
+  private getOtherActiveFilters(field: string): FilterModel[] {
+    return [...this.filters.values()].filter(
+      (filter) => filter.field !== field && !this.isGeneratedField(filter.field),
+    );
+  }
+
+  /**
+   * Resolve the source rows for a filter panel. Cascading mode excludes the
+   * panel field and applies every other active filter before extracting values.
+   */
+  private getPanelValueRows(field: string): Record<string, unknown>[] {
+    const dataSourceMode = this.grid.query?.<'server' | 'local'>('datasource:filter-mode', null)?.[0];
+    const preFilterRows =
+      this.config.valuesMode === 'cascading' && dataSourceMode === 'local' && this.lastInput?.rows.length
+        ? ([...this.lastInput.rows].filter(
+            (row) => row != null && (row as { __loading?: unknown }).__loading !== true,
+          ) as Record<string, unknown>[])
+        : null;
+    const rows = preFilterRows ?? this.getDataRows(this.isGeneratedField(field));
+    if (this.config.valuesMode !== 'cascading' || this.isGeneratedField(field)) return rows;
+
+    if (this.config.filterHandler || dataSourceMode === 'server') {
+      this.warn(
+        `valuesMode: 'cascading' cannot be derived locally for field '${field}' when filterHandler or ServerSide filterMode is 'server'; use valuesHandler with context.filters`,
+      );
+      return rows;
+    }
+
+    const others = this.getOtherActiveFilters(field);
+    if (!others.length) return rows;
+    return filterRows(rows, others, this.config.caseSensitive, this.getFilterValues());
   }
 
   /**
@@ -1168,7 +1203,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
 
     if (this.config.valuesHandler) {
       this.config
-        .valuesHandler(field, column)
+        .valuesHandler(field, column, { filters: this.getOtherActiveFilters(field) })
         .then((entries) => {
           // Bail when this panel was closed (or replaced) meanwhile
           if (this.panelElement !== panel) return;
@@ -1191,7 +1226,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     // The first row per value lets the panel call `column.format(value, row)` with a real row.
     const rowsByValue = new Map<unknown, Record<string, unknown>>();
     const uniqueValues = getUniqueValues(
-      this.getDataRows(this.isGeneratedField(field)),
+      this.getPanelValueRows(field),
       field,
       this.getFilterExtractor(column),
       rowsByValue,
@@ -1206,8 +1241,35 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    * `valuesHandler` values are not the loaded rows, so those complements refresh on every panel
    * open; other source-field complements initialize once.
    */
+  private resolveCascadingExcludedValues(
+    currentFilter: FilterModel | undefined,
+    uniqueValues: unknown[],
+  ): Set<unknown> | null {
+    if (
+      this.config.valuesMode !== 'cascading' ||
+      (currentFilter?.operator !== 'in' && currentFilter?.operator !== 'notIn')
+    ) return null;
+    if (currentFilter.operator === 'in' && Array.isArray(currentFilter.value)) {
+      const included = new Set<unknown>(
+        currentFilter.value.map((value) => (value == null ? BLANK_FILTER_VALUE : value)),
+      );
+      const excluded = new Set(uniqueValues.filter((value) => !included.has(value)));
+      this.excludedValues.set(currentFilter.field, excluded);
+      return excluded;
+    }
+    if (currentFilter.operator === 'notIn' && Array.isArray(currentFilter.value)) {
+      const excluded = new Set(currentFilter.value);
+      const visibleExcluded = new Set(uniqueValues.filter((value) => excluded.has(value)));
+      this.excludedValues.set(currentFilter.field, excluded);
+      return visibleExcluded;
+    }
+    return null;
+  }
+
   private resolveExcludedValues(field: string, uniqueValues: unknown[]): Set<unknown> {
     const currentFilter = this.filters.get(field);
+    const cascadingExcluded = this.resolveCascadingExcludedValues(currentFilter, uniqueValues);
+    if (cascadingExcluded) return cascadingExcluded;
     if (
       currentFilter?.operator === 'in' &&
       currentFilter.type === 'set' &&
@@ -1469,16 +1531,71 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    * the included values are computed and stored as `in`; otherwise `notIn` is used.
    * `uniqueValues` = the values the panel listed (e.g. from `valuesHandler`); defaults to the loaded rows'.
    */
-  private applySetFilter(field: string, excluded: unknown[], valueTo?: unknown, uniqueValues?: unknown[]): void {
-    // Store excluded values for panel checkbox state
-    this.excludedValues.set(field, new Set(excluded));
+  private mergeCascadingSetFilter(
+    currentFilter: FilterModel | undefined,
+    excluded: unknown[],
+    uniqueValues: unknown[],
+  ): { type: FilterModel['type']; operator: 'in' | 'notIn'; value: unknown[]; excluded: unknown[] } | null {
+    if (
+      this.config.valuesMode !== 'cascading' ||
+      (currentFilter?.operator !== 'in' && currentFilter?.operator !== 'notIn')
+    ) return null;
+    const visible = new Set(uniqueValues);
+    if (currentFilter.operator === 'in' && Array.isArray(currentFilter.value)) {
+      const prevIncluded = new Set<unknown>(
+        currentFilter.value.map((value) => (value == null ? BLANK_FILTER_VALUE : value)),
+      );
+      const panelExcluded = new Set(excluded);
+      const included = new Set<unknown>([
+        ...[...prevIncluded].filter((value) => !visible.has(value)),
+        ...[...visible].filter((value) => !panelExcluded.has(value)),
+      ]);
+      return {
+        type: currentFilter.type,
+        operator: 'in',
+        value: [...included],
+        excluded: [...visible].filter((value) => !included.has(value)),
+      };
+    }
+    if (currentFilter.operator === 'notIn' && Array.isArray(currentFilter.value)) {
+      const prevExcluded = new Set<unknown>(currentFilter.value);
+      const mergedExcluded = [
+        ...[...prevExcluded].filter((value) => !visible.has(value)),
+        ...excluded.filter((value) => visible.has(value)),
+      ];
+      return { type: currentFilter.type, operator: 'notIn', value: mergedExcluded, excluded: mergedExcluded };
+    }
+    return null;
+  }
 
-    if (excluded.length === 0) {
+  private applySetFilter(field: string, excluded: unknown[], valueTo?: unknown, uniqueValues?: unknown[]): void {
+    const currentFilter = this.filters.get(field);
+    const cascading = uniqueValues ? this.mergeCascadingSetFilter(currentFilter, excluded, uniqueValues) : null;
+    if (cascading) {
+      this.excludedValues.set(field, new Set(cascading.excluded));
+      if (cascading.operator === 'notIn' && cascading.value.length === 0) this.filters.delete(field);
+      else
+        this.filters.set(field, {
+          field,
+          type: cascading.type,
+          operator: cascading.operator,
+          value: cascading.value,
+          ...(valueTo !== undefined && { valueTo }),
+        });
+      this.applyFiltersInternal();
+      return;
+    }
+
+    const panelExcluded = excluded;
+
+    // Store excluded values for panel checkbox state
+    this.excludedValues.set(field, new Set(panelExcluded));
+
+    if (panelExcluded.length === 0) {
       // No exclusions = no filter
       this.filters.delete(field);
     } else {
       // Preserve the original operator through the panel round-trip
-      const currentFilter = this.filters.get(field);
       if (currentFilter?.operator === 'in') {
         // Convert excluded → included to maintain `in` semantics
         const unique = uniqueValues ?? this.getUniqueValues(field);
@@ -1497,7 +1614,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
           field,
           type: 'set',
           operator: 'notIn',
-          value: excluded,
+          value: panelExcluded,
           ...(valueTo !== undefined && { valueTo }),
         });
       }

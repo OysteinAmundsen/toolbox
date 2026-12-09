@@ -630,6 +630,7 @@ export class VirtualizationManager<T = any> {
 
   #rowHeightObserver?: ResizeObserver;
   #rowHeightObserverSetup = false;
+  #rowHeightObservedElement?: HTMLElement;
 
   #hasRowHeightPlugin(): boolean {
     return this.#grid._pluginManager?.hasRowHeightPlugin?.() ?? false;
@@ -853,26 +854,36 @@ export class VirtualizationManager<T = any> {
    * column virtualization). Self-guarding: only installs once per connected lifecycle.
    */
   #setupRowHeightObserver(): void {
-    if (this.#rowHeightObserverSetup) return;
-
     const firstRow = this.#grid._bodyEl?.querySelector('.data-grid-row') as HTMLElement | null;
-    if (!firstRow) return;
+    if (!firstRow) {
+      this.disposeRowHeightObserver();
+      return;
+    }
 
-    this.#rowHeightObserverSetup = true;
+    if (
+      this.#rowHeightObserverSetup &&
+      this.#rowHeightObservedElement === firstRow &&
+      firstRow.isConnected
+    ) {
+      return;
+    }
+
     this.#rowHeightObserver?.disconnect();
 
     // Observe the row element itself, not individual cells — that catches every height change
     // at once. ResizeObserver fires on initial observation, so no separate measure call.
+    this.#rowHeightObservedElement = firstRow;
+    this.#rowHeightObserverSetup = true;
     this.#rowHeightObserver = new ResizeObserver(() => this.#measureRowHeight());
     this.#rowHeightObserver.observe(firstRow);
   }
 
   /** Tear down row-height observation and measurement state on disconnect. */
   disposeRowHeightObserver(): void {
-    if (!this.#rowHeightObserver) return;
-    this.#rowHeightObserver.disconnect();
+    this.#rowHeightObserver?.disconnect();
     this.#rowHeightObserver = undefined;
     this.#rowHeightObserverSetup = false;
+    this.#rowHeightObservedElement = undefined;
     this.#lastResolvedCssRowHeight = 0;
   }
 

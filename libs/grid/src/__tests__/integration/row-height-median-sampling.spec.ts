@@ -26,7 +26,10 @@ const resizeObservers: MockResizeObserver[] = [];
 
 class MockResizeObserver implements ResizeObserver {
   callback: ResizeObserverCallback;
-  observe = vi.fn();
+  observedTargets: Element[] = [];
+  observe = vi.fn((target: Element) => {
+    this.observedTargets.push(target);
+  });
   disconnect = vi.fn();
   unobserve = vi.fn();
   constructor(cb: ResizeObserverCallback) {
@@ -157,5 +160,37 @@ describe('#measureRowHeight median sampling', () => {
 
     // First row is excluded → median of the other nine 20px rows → 20.
     expect(grid._virtualization.rowHeight).toBeLessThan(100);
+  });
+
+  it('re-observes a replacement first row after the row pool is emptied and refilled (#727)', async () => {
+    const rows: Row[] = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, name: `Row ${i + 1}` }));
+    grid.rows = rows;
+    grid.gridConfig = {
+      columns: [
+        { field: 'id', header: 'ID' },
+        { field: 'name', header: 'Name' },
+      ],
+    };
+    document.body.appendChild(grid);
+    await waitUpgrade(grid);
+    await nextFrame();
+    await nextFrame();
+
+    const firstBefore = grid._rowPool[0];
+    expect(resizeObservers.some((observer) => observer.observedTargets.includes(firstBefore))).toBe(true);
+
+    grid.rows = [];
+    await nextFrame();
+    await nextFrame();
+
+    grid.rows = rows;
+    await nextFrame();
+    await nextFrame();
+    await nextFrame();
+
+    const firstAfter = grid._rowPool[0];
+    expect(firstAfter).toBeDefined();
+    expect(firstAfter).not.toBe(firstBefore);
+    expect(resizeObservers.some((observer) => observer.observedTargets.includes(firstAfter))).toBe(true);
   });
 });

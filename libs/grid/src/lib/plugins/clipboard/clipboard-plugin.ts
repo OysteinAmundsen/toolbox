@@ -39,6 +39,15 @@ import {
   type PasteTarget,
 } from './types';
 
+let copySequence = 0;
+
+function createCopyId(): string {
+  return (
+    globalThis.crypto?.randomUUID?.() ??
+    `${Date.now().toString(36)}-${(++copySequence).toString(36)}-${Math.random().toString(36).slice(2)}`
+  );
+}
+
 /**
  * Clipboard Plugin for tbw-grid
  *
@@ -153,11 +162,11 @@ export class ClipboardPlugin extends BaseGridPlugin<ClipboardConfig> {
   /**
    * Raw (structured) values for the last copy, so a same-grid paste round-trips
    * object cells losslessly instead of degrading to the copied display text.
-   * `text` is the exact clipboard text; a paste whose text matches restores
-   * `rawRows` (data rows only, aligned with the copied columns). Cleared on
-   * detach; a non-matching external paste simply ignores it.
+   * `copyId` identifies the HTML payload produced by this instance, allowing
+   * same-grid pastes to retain exact types such as Date. Text matches are used
+   * only when no valid structured payload is present. Cleared on detach.
    */
-  #internalClipboard: { text: string; rawRows: unknown[][]; fields: string[] } | null = null;
+  #internalClipboard: { text: string; rawRows: unknown[][]; fields: string[]; copyId: string } | null = null;
   // #endregion
 
   // #region Lifecycle
@@ -339,19 +348,30 @@ export class ClipboardPlugin extends BaseGridPlugin<ClipboardConfig> {
     // use the parsed text.
     let rawRows: unknown[][] | undefined;
     let sourceFields: string[] | undefined;
-    if (
+    const payload = parseClipboardHtmlPayload(event.clipboardData?.getData('text/html'));
+    if (payload) {
+      if (payload.rows.length === parsed.length) {
+        if (
+          this.#internalClipboard &&
+          payload.copyId === this.#internalClipboard.copyId &&
+          this.#internalClipboard.text === text &&
+          this.#internalClipboard.rawRows.length === parsed.length
+        ) {
+          rawRows = this.#internalClipboard.rawRows;
+          sourceFields = this.#internalClipboard.fields;
+        } else {
+          rawRows = payload.rows;
+          sourceFields = payload.fields;
+        }
+      }
+    } else if (
       this.#internalClipboard &&
       this.#internalClipboard.text === text &&
       this.#internalClipboard.rawRows.length === parsed.length
     ) {
+      // Text-only clipboard fallback cannot carry the copy identity.
       rawRows = this.#internalClipboard.rawRows;
       sourceFields = this.#internalClipboard.fields;
-    } else {
-      const payload = parseClipboardHtmlPayload(event.clipboardData?.getData('text/html'));
-      if (payload && payload.rows.length === parsed.length) {
-        rawRows = payload.rows;
-        sourceFields = payload.fields;
-      }
     }
 
     // Build target info
@@ -842,12 +862,13 @@ export class ClipboardPlugin extends BaseGridPlugin<ClipboardConfig> {
       ),
     );
     const fields = columns.map((col) => col.field);
+    const copyId = createCopyId();
     // Write BOTH text/plain (WYSIWYG for external targets) and text/html (a
     // table that also embeds the structured payload) so a same-app paste — even
     // cross-grid or cross-window — restores object cells losslessly.
-    await copyToClipboard(text, buildClipboardHtml(display.header, display.rows, { v: 1, fields, rows: rawRows }));
+    await copyToClipboard(text, buildClipboardHtml(display.header, display.rows, { v: 1, fields, rows: rawRows, copyId }));
     this.lastCopied = { text, timestamp: Date.now() };
-    this.#internalClipboard = { text, rawRows, fields };
+    this.#internalClipboard = { text, rawRows, fields, copyId };
     this.emit<CopyDetail>('copy', {
       text,
       rowCount: rows.length,

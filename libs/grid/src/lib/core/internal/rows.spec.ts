@@ -2009,6 +2009,50 @@ describe('renderVisibleRows — variable row height CSS property', () => {
     expect((rows[2] as HTMLElement).style.getPropertyValue('--tbw-row-height')).toBe('');
   });
 
+  it('does not pass synthetic rows to the consumer rowHeight callback', () => {
+    const g = makeGrid();
+    g._rows = [
+      { id: 1 },
+      { __isGroupRow: true },
+      { __loading: true },
+      { __pivotIsGrandTotal: true },
+      { __pivotRowKey: 'pivot' },
+    ];
+    g._columns = [];
+    g._virtualization = { variableHeights: true, rowHeight: 35 };
+    const rowHeight = vi.fn((row: { id?: number }) => (row.id === undefined ? 60 : undefined));
+    g.effectiveConfig = { rowHeight };
+
+    renderVisibleRows(g, 0, g._rows.length, 1);
+
+    expect(rowHeight).toHaveBeenCalledOnce();
+    expect(rowHeight).toHaveBeenCalledWith(g._rows[0], 0);
+    g._bodyEl.querySelectorAll('.data-grid-row').forEach((row: HTMLElement) => {
+      expect(row.style.getPropertyValue('--tbw-row-height')).toBe('');
+    });
+  });
+
+  it('clears a consumer height override when a plugin renders a recycled synthetic row', () => {
+    const g = makeGrid();
+    g._rows = [{ id: 1 }];
+    g._columns = [];
+    g._virtualization = { variableHeights: true, rowHeight: 35 };
+    g.effectiveConfig = { rowHeight: () => 60 };
+
+    renderVisibleRows(g, 0, 1, 1);
+    const rowEl = g._rowPool[0] as HTMLElement;
+    expect(rowEl.style.getPropertyValue('--tbw-row-height')).toBe('60px');
+
+    g._rows = [{ __pivotRowKey: 'pivot' }];
+    renderVisibleRows(g, 0, 1, 1, (_row, recycledRow) => {
+      recycledRow.replaceChildren();
+      recycledRow.className = 'data-grid-row pivot-row';
+      return true;
+    });
+
+    expect(rowEl.style.getPropertyValue('--tbw-row-height')).toBe('');
+  });
+
   it('clears --tbw-row-height when row pool recycling assigns a normal row to a previously tall element', () => {
     const g = makeGrid();
     g._rows = [{ id: 1, name: 'Tall', aliases: ['a', 'b', 'c', 'd', 'e', 'f'] }];

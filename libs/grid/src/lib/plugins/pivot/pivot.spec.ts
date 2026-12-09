@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { InternalGrid } from '../../core/types';
+import { VirtualizationManager } from '../../core/internal/virtualization-manager';
 import { validatePluginDependencies } from '../../core/internal/validate-config';
 import {
   aggregateValues,
@@ -849,7 +851,7 @@ describe('PivotPlugin lifecycle and API', () => {
   describe('detach', () => {
     it('resets all internal state', () => {
       const plugin = new PivotPlugin({
-        rowGroupFields: ['category'],
+        rowGroupFields: ['region', 'team'],
         valueFields: [{ field: 'sales', aggFunc: 'sum' }],
       });
       const mockGrid = createMockGrid();
@@ -1119,6 +1121,49 @@ describe('PivotPlugin lifecycle and API', () => {
       expect(result.length).toBeGreaterThan(0);
       expect(result[0]).toHaveProperty('__pivotRowKey');
       expect(result[0]).toHaveProperty('__pivotLabel');
+    });
+
+    it('uses stable cache keys for variable-height pivot rows with custom row IDs', () => {
+      const plugin = new PivotPlugin({
+        rowGroupFields: ['region', 'team'],
+        valueFields: [{ field: 'sales', aggFunc: 'sum' }],
+        showGrandTotal: true,
+        grandTotalInRowModel: true,
+      });
+      const mockGrid = createMockGrid();
+      const sourceRows: Record<string, unknown>[] = [
+        { id: 1, region: 'A|B', team: 'C', sales: 10 },
+        { id: 2, region: 'A', team: 'B|C', sales: 20 },
+        { id: 3, region: '__grandTotal', team: 'D', sales: 30 },
+      ];
+      mockGrid.rows = sourceRows;
+      plugin.attach(mockGrid);
+      plugin.enablePivot();
+      const rows = plugin.processRows(sourceRows);
+
+      const getRowId = vi.fn((row: Record<string, unknown>) => {
+        if (typeof row.id !== 'number') throw new Error('row.id is required');
+        return row.id.toString();
+      });
+      const rowHeight = vi.fn(() => 40);
+      const grid: Partial<InternalGrid<Record<string, unknown>>> = {
+        _rows: rows,
+        effectiveConfig: { getRowId, rowHeight },
+      };
+      const manager = new VirtualizationManager(grid as InternalGrid<Record<string, unknown>>, {
+        variableHeights: true,
+      });
+
+      manager.initializePositionCache();
+
+      const cacheKeys = rows.map((row) => row.__rowCacheKey);
+      expect(rows.filter((row) => row.__pivotRowKey === 'A|B|C')).toHaveLength(2);
+      expect(rows.filter((row) => row.__pivotRowKey === '__grandTotal')).toHaveLength(2);
+      expect(new Set(cacheKeys).size).toBe(rows.length);
+      expect(getRowId).not.toHaveBeenCalled();
+      expect(rowHeight).not.toHaveBeenCalled();
+      expect(manager.state.positionCache).toHaveLength(rows.length);
+      expect(plugin.processRows(sourceRows).map((row) => row.__rowCacheKey)).toEqual(cacheKeys);
     });
 
     it('adds pivot metadata to rows', () => {

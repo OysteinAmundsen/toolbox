@@ -484,24 +484,48 @@ export function filterPivotRows(rows: PivotRow[], keep: (row: PivotRow) => boole
 export function flattenPivotRows(rows: PivotRow[], expandedKeys?: Set<string>, defaultExpanded = true): PivotRow[] {
   const result: PivotRow[] = [];
 
-  function flatten(row: PivotRow) {
+  visitFlattenedPivotRows(rows, expandedKeys, defaultExpanded, (row) => {
     result.push(row);
+    return null;
+  });
 
-    // Check if this group is expanded
+  return result;
+}
+
+function visitFlattenedPivotRows(
+  rows: PivotRow[],
+  expandedKeys: Set<string> | undefined,
+  defaultExpanded: boolean,
+  visit: (row: PivotRow, parentCacheKey: string | null) => string | null,
+): void {
+  function flatten(row: PivotRow, parentCacheKey: string | null): void {
+    const cacheKey = visit(row, parentCacheKey);
     const isExpanded = expandedKeys ? expandedKeys.has(row.rowKey) : defaultExpanded;
 
-    // Only include children if expanded
     if (row.children && isExpanded) {
       for (const child of row.children) {
-        flatten(child);
+        flatten(child, cacheKey);
       }
     }
   }
 
   for (const row of rows) {
-    flatten(row);
+    flatten(row, null);
   }
+}
 
+export function flattenPivotRowsWithCacheKeys(
+  rows: PivotRow[],
+  expandedKeys?: Set<string>,
+  defaultExpanded = true,
+): Array<{ row: PivotRow; cacheKey: string }> {
+  const result: Array<{ row: PivotRow; cacheKey: string }> = [];
+  visitFlattenedPivotRows(rows, expandedKeys, defaultExpanded, (row, parentCacheKey) => {
+    // Length-prefix the parent path so delimiter-containing group values cannot alias another path.
+    const cacheKey = `${parentCacheKey?.length ?? 0}:${parentCacheKey ?? ''}${row.rowKey}`;
+    result.push({ row, cacheKey });
+    return cacheKey;
+  });
   return result;
 }
 

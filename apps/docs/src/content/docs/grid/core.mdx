@@ -1719,6 +1719,8 @@ grid.gridConfig = {
 
 If your function returns `undefined` for a row, the grid **auto-measures** that row's actual DOM height after rendering.
 
+The callback receives consumer data rows only; it is not called with plugin-generated group, pivot, or loading rows. Those rows use a plugin-provided height when available, otherwise their normal measured or estimated height (loading placeholders keep the default estimate).
+
 A **numeric** `rowHeight` is authoritative: the grid writes it to the `--tbw-row-height` custom property on the host element (overriding the theme value) and never replaces it with a measured height — including when a plugin such as **MasterDetailPlugin** enables variable-height virtualization.
 
 ### How Auto-Measurement Works

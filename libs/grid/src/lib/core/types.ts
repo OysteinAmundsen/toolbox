@@ -2809,8 +2809,8 @@ export interface GridConfig<TRow = any, TField extends string = ColumnFieldKey<T
    *
    * **Variable Row Heights**: When a function is provided, the grid enables variable height
    * virtualization. Heights are measured on first render and cached by row identity.
-   * The function is never called for plugin loading placeholders (ServerSide rows whose
-   * block has not loaded); they use the default row height.
+   * The function is never called for plugin-synthesized rows (such as group, pivot, or loading
+   * rows); these use a plugin height, DOM measurement, or default estimate instead.
    *
    * **Numeric form**: the value is written to the `--tbw-row-height` custom property on the host
    * element (overriding the theme) and is never replaced by a measured height, even when a plugin

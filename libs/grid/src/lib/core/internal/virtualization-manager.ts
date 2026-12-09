@@ -8,6 +8,7 @@
  */
 import type { InternalGrid, VirtualState } from '../types';
 import { RenderPhase } from './render-scheduler';
+import { isSyntheticRow } from './row-utils';
 import {
   computeAverageExcludingPluginRows,
   computeScrollMapping,
@@ -218,9 +219,8 @@ export class VirtualizationManager<T = any> {
     return (row, index) => {
       const pluginHeight = grid._pluginManager?.getRowHeight(row, index);
       if (pluginHeight !== undefined) return pluginHeight;
-      // A consumer `rowHeight(row, index)` never sees a loading placeholder (#508): it
-      // keeps the estimate, matching the default height its DOM is rendered at.
-      if (rowHeightFn && (row as { __loading?: unknown } | null)?.__loading !== true) {
+      // A consumer `rowHeight(row, index)` never sees plugin-synthesized rows (#508, #729).
+      if (rowHeightFn && !isSyntheticRow(row)) {
         const height = rowHeightFn(row, index);
         if (height !== undefined && height > 0) return height;
       }

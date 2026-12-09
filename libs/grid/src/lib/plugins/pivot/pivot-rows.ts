@@ -1,5 +1,5 @@
 /**
- * Pivot Row Rendering
+ * Pivot Row Data and Rendering
  *
  * Pure functions for rendering pivot rows (group rows, leaf rows, grand total).
  * Separated from PivotPlugin for better code organization.
@@ -21,6 +21,7 @@ const PIVOT_LABEL_FIELD = '__pivotLabel';
 /** Row data with pivot metadata */
 export interface PivotRowData {
   __pivotRowKey?: string;
+  __rowCacheKey?: string;
   __pivotLabel?: string;
   __pivotDepth?: number;
   __pivotIndent?: number;
@@ -29,6 +30,16 @@ export interface PivotRowData {
   __pivotRowCount?: number;
   __pivotIsGrandTotal?: boolean;
   [key: string]: unknown;
+}
+
+export function createPivotRowIdentity(
+  rowKey: string,
+  rowCacheKey: string,
+): Pick<PivotRowData, '__pivotRowKey' | '__rowCacheKey'> {
+  return {
+    __pivotRowKey: rowKey,
+    __rowCacheKey: rowCacheKey,
+  };
 }
 
 /** Context for row rendering */

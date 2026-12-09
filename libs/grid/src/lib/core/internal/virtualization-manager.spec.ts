@@ -132,4 +132,41 @@ describe('VirtualizationManager scroll mapping after row count changes (#681)', 
     expect(render.mock.lastCall?.[0]).toBe(test.start);
     expect(Number.parseFloat(body.style.transform.slice('translateY('.length))).toBeCloseTo(-(mappedTop - rowOffset));
   });
+
+  it('does not pass synthetic rows to the consumer rowHeight callback', () => {
+    type TestRow = {
+      id?: number;
+      __isGroupRow?: boolean;
+      __loading?: boolean;
+      __pivotIsGrandTotal?: boolean;
+      __pivotRowKey?: string;
+    };
+    const rows: TestRow[] = [
+      { id: 1 },
+      { __isGroupRow: true },
+      { __loading: true },
+      { __pivotIsGrandTotal: true },
+      { __pivotRowKey: 'pivot' },
+    ];
+    const rowHeight = vi.fn((row: TestRow) => (row.id === undefined ? 60 : 40));
+    const grid: Partial<InternalGrid<TestRow>> = {
+      _rows: rows,
+      effectiveConfig: { rowHeight },
+    };
+    Object.defineProperty(grid, '_pluginManager', {
+      value: {
+        getRowHeight: (row: TestRow) => (row.__pivotIsGrandTotal ? 52 : undefined),
+      },
+    });
+    const manager = new VirtualizationManager(grid as InternalGrid<TestRow>, {
+      rowHeight: 28,
+      variableHeights: true,
+    });
+
+    manager.initializePositionCache();
+
+    expect(rowHeight).toHaveBeenCalledOnce();
+    expect(rowHeight).toHaveBeenCalledWith(rows[0], 0);
+    expect(manager.state.positionCache?.map(({ height }) => height)).toEqual([40, 28, 28, 52, 28]);
+  });
 });

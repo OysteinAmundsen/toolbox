@@ -30,20 +30,10 @@ import {
   type StickyOffsets,
 } from '../shared/pin-order';
 import type { ToolPanelDefinition } from '../shell/types';
-import {
-  buildPivot,
-  filterPivotRows,
-  flattenPivotRows,
-  getAllGroupKeys,
-  getColumnTotals,
-  pivotRowFields,
-  resolveDefaultExpanded,
-  sortPivotMulti,
-  type PivotDataRow,
-} from './pivot-engine';
+import * as pivotEngine from './pivot-engine';
 import { createValueKeys, validatePivotConfig } from './pivot-model';
 import { renderPivotPanel, type FieldInfo, type PanelCallbacks } from './pivot-panel';
-import { renderPivotGrandTotalRow, renderPivotGroupRow, renderPivotLeafRow, type PivotRowData } from './pivot-rows';
+import * as pivotRows from './pivot-rows';
 import type {
   AggFunc,
   ExpandCollapseAnimation,
@@ -369,7 +359,7 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
   // #region Hooks
 
   /** @internal */
-  override processRows(rows: readonly unknown[]): PivotDataRow[] {
+  override processRows(rows: readonly unknown[]): pivotEngine.PivotDataRow[] {
     // Rows render after this in every ROWS+ flush. Drop the pin plan first: a direction change
     // keeps the column array, so its identity key would replay the old side (#613).
     this.pinPlan = null;
@@ -381,13 +371,13 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
     }
 
     if (!this.isActive) {
-      return [...rows] as PivotDataRow[];
+      return [...rows] as pivotEngine.PivotDataRow[];
     }
 
     const errors = validatePivotConfig(this.config);
     if (errors.length > 0) {
       this.warn(`Config errors: ${errors.join(', ')}`);
-      return [...rows] as PivotDataRow[];
+      return [...rows] as pivotEngine.PivotDataRow[];
     }
 
     this.buildFieldHeaderMap();
@@ -395,7 +385,7 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
     this.defaultExpanded = this.config.defaultExpanded ?? true;
 
     // Build pivot first so we have the rows structure
-    this.pivotResult = buildPivot(rows as PivotDataRow[], this.config);
+    this.pivotResult = pivotEngine.buildPivot(rows as pivotEngine.PivotDataRow[], this.config);
     // A ROWS-only flush (grid.rows update) skips processColumns, so new or vanished keys would keep
     // stale columns. The scheduler serves this request in the current flush (#608).
     if (!sameKeys(this.renderedColumnKeys, this.pivotResult.columnKeys)) this.requestColumnsRender();
@@ -404,19 +394,19 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
     // This overrides config.sortRows when MultiSort has active sorts.
     const multiSortConfigs = this.getMultiSortConfigs();
     if (multiSortConfigs) {
-      sortPivotMulti(this.pivotResult.rows, multiSortConfigs, this.config.valueFields ?? []);
+      pivotEngine.sortPivotMulti(this.pivotResult.rows, multiSortConfigs, this.config.valueFields ?? []);
     }
 
     // Initialize expanded state with defaults if first build AND user hasn't manually toggled
     // This prevents re-expanding when user collapses all groups
     if (this.expandedKeys.size === 0 && !this.userHasToggledExpand) {
-      const allKeys = getAllGroupKeys(this.pivotResult.rows);
-      this.expandedKeys = resolveDefaultExpanded(this.defaultExpanded, allKeys);
+      const allKeys = pivotEngine.getAllGroupKeys(this.pivotResult.rows);
+      this.expandedKeys = pivotEngine.resolveDefaultExpanded(this.defaultExpanded, allKeys);
     }
 
     // Cache column totals for percentage mode
     if (this.config.valueDisplayMode && this.config.valueDisplayMode !== 'raw') {
-      this.columnTotals = getColumnTotals(
+      this.columnTotals = pivotEngine.getColumnTotals(
         this.pivotResult.rows,
         this.pivotResult.columnKeys,
         this.config.valueFields ?? [],
@@ -426,22 +416,20 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
     // Return flattened pivot rows respecting expanded state
     const indentWidth = this.config.indentWidth ?? 20;
     const flattenedDefExpanded = this.defaultExpanded === true || this.defaultExpanded === undefined;
-    const flatRows: PivotDataRow[] = flattenPivotRows(
-      this.filterPivotTree(this.pivotResult),
-      this.expandedKeys,
-      flattenedDefExpanded,
-    ).map((pr) => ({
-      __pivotRowKey: pr.rowKey,
-      __pivotLabel: pr.rowLabel,
-      __pivotDepth: pr.depth,
-      __pivotIsGroup: pr.isGroup,
-      __pivotHasChildren: Boolean(pr.children?.length),
-      __pivotExpanded: this.expandedKeys.has(pr.rowKey),
-      __pivotRowCount: pr.rowCount ?? 0,
-      __pivotIndent: pr.depth * indentWidth,
-      __pivotTotal: pr.total,
-      ...pr.values,
-    }));
+    const flatRows: pivotEngine.PivotDataRow[] = pivotEngine
+      .flattenPivotRowsWithCacheKeys(this.filterPivotTree(this.pivotResult), this.expandedKeys, flattenedDefExpanded)
+      .map(({ row: pr, cacheKey }) => ({
+        ...pivotRows.createPivotRowIdentity(pr.rowKey, `pivot:row:${cacheKey}`),
+        __pivotLabel: pr.rowLabel,
+        __pivotDepth: pr.depth,
+        __pivotIsGroup: pr.isGroup,
+        __pivotHasChildren: Boolean(pr.children?.length),
+        __pivotExpanded: this.expandedKeys.has(pr.rowKey),
+        __pivotRowCount: pr.rowCount ?? 0,
+        __pivotIndent: pr.depth * indentWidth,
+        __pivotTotal: pr.total,
+        ...pr.values,
+      }));
 
     // Track which rows are newly visible (for animation)
     this.keysToAnimate.clear();
@@ -459,7 +447,7 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
     // Grand total: include in row model when configured, otherwise rendered as sticky footer
     if (this.config.grandTotalInRowModel && this.config.showGrandTotal && this.pivotResult) {
       flatRows.push({
-        __pivotRowKey: '__grandTotal',
+        ...pivotRows.createPivotRowIdentity('__grandTotal', 'pivot:grand-total'),
         __pivotLabel: 'Grand Total',
         __pivotIsGrandTotal: true,
         __pivotDepth: 0,
@@ -595,20 +583,20 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
 
   /** @internal */
   override renderRow(row: Record<string, unknown>, rowEl: HTMLElement, rowIndex: number): boolean {
-    if (!this.renderPivotRow(row as PivotRowData, rowEl, rowIndex)) return false;
+    if (!this.renderPivotRow(row as pivotRows.PivotRowData, rowEl, rowIndex)) return false;
     this.applyPinnedOffsets(rowEl);
     return true;
   }
 
-  private renderPivotRow(pivotRow: PivotRowData, rowEl: HTMLElement, rowIndex: number): boolean {
+  private renderPivotRow(pivotRow: pivotRows.PivotRowData, rowEl: HTMLElement, rowIndex: number): boolean {
     // Handle grand total row in row model (when grandTotalInRowModel is true)
     if (pivotRow.__pivotIsGrandTotal) {
-      return renderPivotGrandTotalRow(pivotRow, rowEl, this.gridColumns, this.translate);
+      return pivotRows.renderPivotGrandTotalRow(pivotRow, rowEl, this.gridColumns, this.translate);
     }
 
     // Handle pivot group row (has children)
     if (pivotRow.__pivotRowKey && pivotRow.__pivotHasChildren) {
-      return renderPivotGroupRow(pivotRow, rowEl, {
+      return pivotRows.renderPivotGroupRow(pivotRow, rowEl, {
         columns: this.gridColumns,
         rowIndex,
         onToggle: (key) => this.toggle(key),
@@ -618,7 +606,7 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
 
     // Handle pivot leaf row (no children but in pivot mode)
     if (pivotRow.__pivotRowKey !== undefined && this.isActive) {
-      return renderPivotLeafRow(pivotRow, rowEl, this.gridColumns, rowIndex);
+      return pivotRows.renderPivotLeafRow(pivotRow, rowEl, this.gridColumns, rowIndex);
     }
 
     // Clean up any leftover pivot styling from pooled row elements
@@ -736,7 +724,7 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
     if (query.type === 'rows:is-generated-field') return this.isGeneratedField(query.context as string);
     if (query.type === 'rows:generated-rows') {
       const result = this.replacesColumns() ? this.pivotResult : null;
-      return result ? flattenPivotRows(result.rows).map(pivotRowFields) : undefined;
+      return result ? pivotEngine.flattenPivotRows(result.rows).map(pivotEngine.pivotRowFields) : undefined;
     }
     return undefined;
   }
@@ -777,8 +765,10 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
   private filterPivotTree(result: PivotResult): PivotRow[] {
     let outputFields: Set<string> | undefined;
     const select = (field: string) => (outputFields ??= this.getOutputFields(result)).has(field);
-    const keep = this.grid?.query?.<(row: PivotDataRow) => boolean>('filter:get-predicate', select)?.[0];
-    return keep ? filterPivotRows(result.rows, (row) => keep(pivotRowFields(row))) : result.rows;
+    const keep = this.grid?.query?.<(row: pivotEngine.PivotDataRow) => boolean>('filter:get-predicate', select)?.[0];
+    return keep
+      ? pivotEngine.filterPivotRows(result.rows, (row) => keep(pivotEngine.pivotRowFields(row)))
+      : result.rows;
   }
 
   private getOutputFields(result: PivotResult): Set<string> {
@@ -1012,7 +1002,7 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
     }
 
     // Build the row data for grand total
-    const grandTotalRow: PivotRowData = {
+    const grandTotalRow: pivotRows.PivotRowData = {
       __pivotRowKey: '__grandTotal',
       __pivotLabel: 'Grand Total',
       __pivotIsGrandTotal: true,
@@ -1021,7 +1011,7 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
     };
 
     // Render the grand total row into the footer
-    renderPivotGrandTotalRow(grandTotalRow, this.grandTotalFooter, this.gridColumns, this.translate);
+    pivotRows.renderPivotGrandTotalRow(grandTotalRow, this.grandTotalFooter, this.gridColumns, this.translate);
     // The shared row renderer overwrites className, so the footer class is re-added on every render (#634)
     this.grandTotalFooter.classList.add('pivot-grand-total-footer');
     // Footer is outside the grid's role=grid element — use presentation role
@@ -1101,7 +1091,7 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
    */
   private expandAllKeys(): void {
     if (!this.pivotResult) return;
-    const allKeys = getAllGroupKeys(this.pivotResult.rows);
+    const allKeys = pivotEngine.getAllGroupKeys(this.pivotResult.rows);
     for (const key of allKeys) {
       this.expandedKeys.add(key);
     }
@@ -1529,7 +1519,8 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
   // #region Event Helpers
 
   private emitToggle(key: string, expanded: boolean): void {
-    const flatRow = this.rows.find((r) => (r as PivotDataRow).__pivotRowKey === key) as PivotDataRow | undefined;
+    const flatRow = this.rows.find((r) => (r as pivotEngine.PivotDataRow).__pivotRowKey === key) as
+      pivotEngine.PivotDataRow | undefined;
     this.emit<PivotToggleDetail>('pivot-toggle', {
       key,
       expanded,

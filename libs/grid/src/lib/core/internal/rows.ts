@@ -19,6 +19,7 @@ import {
 import { ensureCellVisible } from './keyboard';
 import { parkCellLoadingOverlay, removeCellLoadingOverlay, setCellLoadingState, setRowLoadingState } from './loading';
 import { clearRowForRebuild, releasePooledRow } from './row-teardown';
+import { isSyntheticRow } from './row-utils';
 import { evalTemplateString, finalCellScrub, setSanitizedHTML } from './sanitize';
 import { booleanCellHTML, clearCellFocus, formatDateValue, getRowIndexFromCell } from './utils';
 import { resolveCellValue } from './value-accessor';
@@ -496,20 +497,6 @@ function applyRowClass(grid: GridHost, rowEl: HTMLElement, rowData: any): void {
 }
 
 /**
- * Rows a plugin synthesized (group headers, pivot aggregates, loading placeholders) are not
- * consumer data, so `rowClass` — typed as `(row: TRow) => …` — must never be invoked with them.
- */
-function isSyntheticRow(row: any): boolean {
-  return (
-    row != null &&
-    (row.__isGroupRow === true ||
-      row.__loading === true ||
-      row.__pivotIsGrandTotal === true ||
-      row.__pivotRowKey !== undefined)
-  );
-}
-
-/**
  * Render / patch the visible window of rows [start, end) using a recyclable DOM pool.
  * Newly required row elements are created and appended; excess are detached.
  * Uses an epoch counter to force full row rebuilds when structural changes (like columns) occur.
@@ -580,6 +567,9 @@ export function renderVisibleRows(
         // adapter-mounted loader has to be released first — even when the row object is
         // unchanged (e.g. toggling ResponsivePlugin's card layout). The hook may still
         // decline the row, so snapshot the cells now and only release once it claims it.
+        if (varHeightFn && isSyntheticRow(rowData)) {
+          rowEl.style.removeProperty('--tbw-row-height');
+        }
         const loadingCells = rowEl.__hasCellLoading ? Array.from(rowEl.children) : undefined;
         const wasBusy = rowEl.hasAttribute('aria-busy');
         // A recycled element can still carry the previous row's loading state (a
@@ -630,10 +620,9 @@ export function renderVisibleRows(
       // Cells bind to this variable (min-height: var(--tbw-row-height)), so setting
       // it on the row element makes both the row and its cells respect the override.
       // The `measureRowHeight` guard in virtualization-manager.ts prevents this from corrupting s.rowHeight.
-      // Loading placeholders (`placeholderRendering: 'columns'`) skip the consumer callback
-      // and keep the default height — the same estimate the position cache uses for them.
+      // Plugin-synthesized rows skip the consumer callback and use plugin, measured, or default height.
       if (varHeightFn) {
-        const h = rowData?.__loading === true ? undefined : varHeightFn(rowData, rowIndex);
+        const h = isSyntheticRow(rowData) ? undefined : varHeightFn(rowData, rowIndex);
         if (h !== undefined && h > 0) {
           rowEl.style.setProperty('--tbw-row-height', `${h}px`);
         } else {

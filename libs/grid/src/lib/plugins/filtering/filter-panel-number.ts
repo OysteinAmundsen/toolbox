@@ -5,7 +5,14 @@
  * a dual-thumb range slider, and a blank-value checkbox.
  */
 
-import { createUnchangedApplyGuard } from './filter-panel-shared';
+import {
+  appendBlankOption,
+  appendFilterButtons,
+  appendRangeGroup,
+  createUnchangedApplyGuard,
+  el,
+  inputEl,
+} from './filter-panel-shared';
 import type { FilterModel, FilterPanelParams } from './types';
 
 // #region Helpers
@@ -82,119 +89,42 @@ export function renderNumberFilterPanel(
     currentMax = toNumber(currentFilter.value, defaultMax);
   }
 
+  // Number inputs and slider thumbs share the same domain; min/max must be set before value
+  const rangeInput = (type: string, className: string, value: number): HTMLInputElement => {
+    const input = inputEl(type, className);
+    input.min = String(min);
+    input.max = String(max);
+    input.step = String(step);
+    input.value = String(value);
+    return input;
+  };
+
   // Range inputs container
-  const rangeContainer = document.createElement('div');
-  rangeContainer.className = 'tbw-filter-range-inputs';
-
-  // Min input
-  const minGroup = document.createElement('div');
-  minGroup.className = 'tbw-filter-range-group';
-
-  const minLabel = document.createElement('label');
-  minLabel.textContent = params.t('filter.min', 'Min');
-  minLabel.className = 'tbw-filter-range-label';
-
-  const minInput = document.createElement('input');
-  minInput.type = 'number';
-  minInput.className = 'tbw-filter-range-input';
-  minInput.min = String(min);
-  minInput.max = String(max);
-  minInput.step = String(step);
-  minInput.value = String(currentMin);
-
-  minGroup.appendChild(minLabel);
-  minGroup.appendChild(minInput);
-  rangeContainer.appendChild(minGroup);
-
-  // Separator
-  const separator = document.createElement('span');
-  separator.className = 'tbw-filter-range-separator';
-  separator.textContent = '–';
-  rangeContainer.appendChild(separator);
-
-  // Max input
-  const maxGroup = document.createElement('div');
-  maxGroup.className = 'tbw-filter-range-group';
-
-  const maxLabel = document.createElement('label');
-  maxLabel.textContent = params.t('filter.max', 'Max');
-  maxLabel.className = 'tbw-filter-range-label';
-
-  const maxInput = document.createElement('input');
-  maxInput.type = 'number';
-  maxInput.className = 'tbw-filter-range-input';
-  maxInput.min = String(min);
-  maxInput.max = String(max);
-  maxInput.step = String(step);
-  maxInput.value = String(currentMax);
-
-  maxGroup.appendChild(maxLabel);
-  maxGroup.appendChild(maxInput);
-  rangeContainer.appendChild(maxGroup);
-
+  const rangeContainer = el('div', 'tbw-filter-range-inputs');
+  const minInput = rangeInput('number', 'tbw-filter-range-input', currentMin);
+  const maxInput = rangeInput('number', 'tbw-filter-range-input', currentMax);
+  appendRangeGroup(rangeContainer, 'tbw-filter-range-group', params.t('filter.min', 'Min'), minInput);
+  rangeContainer.appendChild(el('span', 'tbw-filter-range-separator', '–'));
+  appendRangeGroup(rangeContainer, 'tbw-filter-range-group', params.t('filter.max', 'Max'), maxInput);
   panel.appendChild(rangeContainer);
 
   // Range slider (dual thumb using two range inputs)
-  const sliderContainer = document.createElement('div');
-  sliderContainer.className = 'tbw-filter-range-slider';
-
-  const sliderTrack = document.createElement('div');
-  sliderTrack.className = 'tbw-filter-range-track';
-
-  const sliderFill = document.createElement('div');
-  sliderFill.className = 'tbw-filter-range-fill';
-
-  const minSlider = document.createElement('input');
-  minSlider.type = 'range';
-  minSlider.className = 'tbw-filter-range-thumb tbw-filter-range-thumb-min';
-  minSlider.min = String(min);
-  minSlider.max = String(max);
-  minSlider.step = String(step);
-  minSlider.value = String(currentMin);
-
-  const maxSlider = document.createElement('input');
-  maxSlider.type = 'range';
-  maxSlider.className = 'tbw-filter-range-thumb tbw-filter-range-thumb-max';
-  maxSlider.min = String(min);
-  maxSlider.max = String(max);
-  maxSlider.step = String(step);
-  maxSlider.value = String(currentMax);
-
-  sliderContainer.appendChild(sliderTrack);
-  sliderContainer.appendChild(sliderFill);
-  sliderContainer.appendChild(minSlider);
-  sliderContainer.appendChild(maxSlider);
+  const sliderContainer = el('div', 'tbw-filter-range-slider');
+  const sliderFill = el('div', 'tbw-filter-range-fill');
+  const minSlider = rangeInput('range', 'tbw-filter-range-thumb tbw-filter-range-thumb-min', currentMin);
+  const maxSlider = rangeInput('range', 'tbw-filter-range-thumb tbw-filter-range-thumb-max', currentMax);
+  sliderContainer.append(el('div', 'tbw-filter-range-track'), sliderFill, minSlider, maxSlider);
   panel.appendChild(sliderContainer);
 
-  // "Blank" checkbox — filter rows with no value in this column
-  const blankRow = document.createElement('label');
-  blankRow.className = 'tbw-filter-blank-option';
-
-  const blankCheckbox = document.createElement('input');
-  blankCheckbox.type = 'checkbox';
-  blankCheckbox.className = 'tbw-filter-blank-checkbox';
-  blankCheckbox.checked = isBlankFilter;
-
-  const blankLabel = document.createTextNode('Blank');
-  blankRow.appendChild(blankCheckbox);
-  blankRow.appendChild(blankLabel);
-
-  // Toggle range inputs disabled state when blank is checked
-  const toggleRangeInputs = (disabled: boolean): void => {
+  // "Blank" checkbox — filter rows with no value in this column; disables the range inputs
+  const blankCheckbox = appendBlankOption(panel, 'Blank', isBlankFilter, (disabled) => {
     minInput.disabled = disabled;
     maxInput.disabled = disabled;
     minSlider.disabled = disabled;
     maxSlider.disabled = disabled;
     rangeContainer.classList.toggle('tbw-filter-disabled', disabled);
     sliderContainer.classList.toggle('tbw-filter-disabled', disabled);
-  };
-  toggleRangeInputs(isBlankFilter);
-
-  blankCheckbox.addEventListener('change', () => {
-    toggleRangeInputs(blankCheckbox.checked);
   });
-
-  panel.appendChild(blankRow);
 
   // Update fill position
   const updateFill = () => {
@@ -247,15 +177,7 @@ export function renderNumberFilterPanel(
 
   const keepActiveFilter = createUnchangedApplyGuard(params, currentFilter, [minInput, maxInput, blankCheckbox]);
 
-  // Apply/Clear buttons
-  const buttonRow = document.createElement('div');
-  buttonRow.className = 'tbw-filter-buttons';
-
-  const applyBtn = document.createElement('button');
-  applyBtn.type = 'button';
-  applyBtn.className = 'tbw-filter-apply-btn';
-  applyBtn.textContent = params.t('filter.apply', 'Apply');
-  applyBtn.addEventListener('click', () => {
+  appendFilterButtons(panel, params, () => {
     if (keepActiveFilter()) return;
     if (blankCheckbox.checked) {
       params.applyTextFilter('blank', '');
@@ -275,18 +197,6 @@ export function renderNumberFilterPanel(
     }
     params.applyTextFilter('between', effectiveMin, effectiveMax);
   });
-  buttonRow.appendChild(applyBtn);
-
-  const clearBtn = document.createElement('button');
-  clearBtn.type = 'button';
-  clearBtn.className = 'tbw-filter-clear-btn';
-  clearBtn.textContent = params.t('filter.clear', 'Clear Filter');
-  clearBtn.addEventListener('click', () => {
-    params.clearFilter();
-  });
-  buttonRow.appendChild(clearBtn);
-
-  panel.appendChild(buttonRow);
 }
 
 // #endregion

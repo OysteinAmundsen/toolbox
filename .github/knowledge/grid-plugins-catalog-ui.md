@@ -20,6 +20,13 @@ related:
 >
 > Read order for "a drag/reorder does the wrong thing": grid-input.md (pointer dispatch) → RowDragDrop → ReorderColumns `DECIDED` bullets (#449).
 
+## Filtering
+
+- INVARIANT (#857): header filter panels mount in the trigger's `ShadowRoot` only when it and every enclosing root are open (`openToDocument`), injecting `FilteringPlugin.css` once per root before append; light DOM and any closed boundary → `document.body` (document-level dismissal can't see through closed roots). Document-level outside-press handling checks `composedPath()` across open roots. Async values-handler focus transfer checks the panel root's `activeElement`. Tests: `filtering.spec.ts` shadow-root panel cases.
+- OWNS: `filter-panel-shared.ts` = DOM builders for all built-in panels (button row, blank option, range group); `filter-panel-a11y.ts` = trigger state/focus + `ensureFilterPanelStyles(document|shadowRoot)` (single `#tbw-filter-panel-styles` injector). `filtering-plugin.ts` sits at the 1000-line `max-lines` cap — extract self-contained helpers there, never golf lines past prettier.
+- INVARIANT (#857, PR #993): `pendingFocusField` (header-panel close with focus restore) stays armed across ANY number of renders: same trigger focused → keep + `.active`; trigger replaced and `focusWasDropped` → focus replacement; another control focused → cancel; `focusout` of a still-connected trigger (microtask `isConnected` check) → cancel. Opening a panel / detach / outside close clear it. Shadow-aware helpers live in `plugins/shared/focus-state.ts` (shared with Visibility). Tests: `filter-panel-dismiss.spec.ts`. Reverting this to "clear after one render" was the regression flagged across ~15 review rounds.
+- INVARIANT (#857): opening focus = first candidate whose `focus()` verifiably lands (`isFocused`), else the panel (`tabIndex=-1`); retry in a microtask + one rAF ONLY while the panel itself still owns focus (React portals/Vue teleports mount into a sync wrapper later; an empty container means "renderer declined" → default panel). Positioning: CSS anchor (`anchor-name` on the button) when supported AND panel/button share a root; JS fixed coords otherwise (closed roots, old browsers) — fixed coords don't track scroll.
+
 ## Row Details
 
 ### MasterDetail

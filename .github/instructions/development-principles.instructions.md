@@ -51,7 +51,7 @@ Avoid shortcuts and quick hacks. Prefer correct, maintainable solutions even whe
 ## Bundle Size
 
 - **Core budget**: `index.js` must stay ≤170 kB raw and ≤51 kB gzipped (build fails); a warning fires at 45 kB gzipped — treat that as the design target, not the limit
-- **Plugin budget**: Each plugin ≤50 kB
+- **Plugin budget**: Each plugin ≤60 kB raw
 - **Adapter budgets**: `grid-react/index.js` ≤50 kB, `grid-vue/index.js` ≤50 kB
 - **Enforced automatically**: Vite `bundleBudget` plugin fails the build on violations (see `tools/vite-bundle-budget.mts`)
 - **Tree-shakeable**: Features and plugins are separate entry points, not bundled in core

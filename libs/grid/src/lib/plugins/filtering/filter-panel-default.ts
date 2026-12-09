@@ -8,6 +8,7 @@
 import { computeVirtualWindow, shouldBypassVirtualization } from '../../core/internal/virtualization';
 import { tryFormat } from '../shared/format-value';
 import { BLANK_FILTER_VALUE } from './filter-model';
+import { appendFilterButtons, el, inputEl } from './filter-panel-shared';
 import type { FilterPanelParams } from './types';
 
 /**
@@ -124,35 +125,20 @@ export function renderDefaultFilterPanel(
   });
 
   // Search input
-  const searchContainer = document.createElement('div');
-  searchContainer.className = 'tbw-filter-search';
-
-  const searchInput = document.createElement('input');
-  searchInput.type = 'text';
+  const searchContainer = el('div', 'tbw-filter-search');
+  const searchInput = inputEl('text', 'tbw-filter-search-input');
   searchInput.placeholder = params.t('filter.search', 'Search...');
-  searchInput.className = 'tbw-filter-search-input';
   searchInput.value = searchTextMap.get(field) ?? '';
   searchContainer.appendChild(searchInput);
   panel.appendChild(searchContainer);
 
   // Select All tristate checkbox
-  const actionsRow = document.createElement('div');
-  actionsRow.className = 'tbw-filter-actions';
-
-  const selectAllLabel = document.createElement('label');
-  selectAllLabel.className = 'tbw-filter-value-item';
+  const actionsRow = el('div', 'tbw-filter-actions');
+  const selectAllLabel = el('label', 'tbw-filter-value-item');
   selectAllLabel.style.padding = '0';
   selectAllLabel.style.margin = '0';
-
-  const selectAllCheckbox = document.createElement('input');
-  selectAllCheckbox.type = 'checkbox';
-  selectAllCheckbox.className = 'tbw-filter-checkbox';
-
-  const selectAllText = document.createElement('span');
-  selectAllText.textContent = params.t('filter.selectAll', 'Select All');
-
-  selectAllLabel.appendChild(selectAllCheckbox);
-  selectAllLabel.appendChild(selectAllText);
+  const selectAllCheckbox = inputEl('checkbox', 'tbw-filter-checkbox');
+  selectAllLabel.append(selectAllCheckbox, el('span', '', params.t('filter.selectAll', 'Select All')));
   actionsRow.appendChild(selectAllLabel);
 
   // Track current check state for values (persists across virtualizations)
@@ -188,17 +174,14 @@ export function renderDefaultFilterPanel(
   panel.appendChild(actionsRow);
 
   // Values container with virtualization support
-  const valuesContainer = document.createElement('div');
-  valuesContainer.className = 'tbw-filter-values';
+  const valuesContainer = el('div', 'tbw-filter-values');
 
   // Spacer for virtual height
-  const spacer = document.createElement('div');
-  spacer.className = 'tbw-filter-values-spacer';
+  const spacer = el('div', 'tbw-filter-values-spacer');
   valuesContainer.appendChild(spacer);
 
   // Content container positioned absolutely
-  const contentContainer = document.createElement('div');
-  contentContainer.className = 'tbw-filter-values-content';
+  const contentContainer = el('div', 'tbw-filter-values-content');
   valuesContainer.appendChild(contentContainer);
 
   // Filtered values cache
@@ -209,17 +192,14 @@ export function renderDefaultFilterPanel(
     const displayValue = formatValue(value);
     const key = value == null ? '__null__' : String(value);
 
-    const item = document.createElement('label');
-    item.className = 'tbw-filter-value-item';
+    const item = el('label', 'tbw-filter-value-item');
     item.style.position = 'absolute';
     item.style.top = `calc(var(--tbw-filter-item-height, 28px) * ${index})`;
     item.style.left = '0';
     item.style.right = '0';
     item.style.boxSizing = 'border-box';
 
-    const checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    checkbox.className = 'tbw-filter-checkbox';
+    const checkbox = inputEl('checkbox', 'tbw-filter-checkbox');
     checkbox.checked = checkState.get(key) ?? true;
     checkbox.dataset.value = key;
 
@@ -229,11 +209,7 @@ export function renderDefaultFilterPanel(
       updateSelectAllState();
     });
 
-    const label = document.createElement('span');
-    label.textContent = displayValue;
-
-    item.appendChild(checkbox);
-    item.appendChild(label);
+    item.append(checkbox, el('span', '', displayValue));
     return item;
   };
 
@@ -301,10 +277,9 @@ export function renderDefaultFilterPanel(
     if (filteredValues.length === 0) {
       spacer.style.height = '0px';
       contentContainer.innerHTML = '';
-      const noMatch = document.createElement('div');
-      noMatch.className = 'tbw-filter-no-match';
-      noMatch.textContent = params.t('filter.noMatches', 'No matching values');
-      contentContainer.appendChild(noMatch);
+      contentContainer.appendChild(
+        el('div', 'tbw-filter-no-match', params.t('filter.noMatches', 'No matching values')),
+      );
       return;
     }
 
@@ -335,15 +310,7 @@ export function renderDefaultFilterPanel(
     }, config.debounceMs ?? 150);
   });
 
-  // Apply/Clear buttons
-  const buttonRow = document.createElement('div');
-  buttonRow.className = 'tbw-filter-buttons';
-
-  const applyBtn = document.createElement('button');
-  applyBtn.type = 'button';
-  applyBtn.className = 'tbw-filter-apply-btn';
-  applyBtn.textContent = params.t('filter.apply', 'Apply');
-  applyBtn.addEventListener('click', () => {
+  appendFilterButtons(panel, params, () => {
     // Read from checkState map (works with virtualization)
     const excluded: unknown[] = [];
     for (const [key, isChecked] of checkState) {
@@ -359,18 +326,6 @@ export function renderDefaultFilterPanel(
     }
     params.applySetFilter(excluded);
   });
-  buttonRow.appendChild(applyBtn);
-
-  const clearBtn = document.createElement('button');
-  clearBtn.type = 'button';
-  clearBtn.className = 'tbw-filter-clear-btn';
-  clearBtn.textContent = params.t('filter.clear', 'Clear Filter');
-  clearBtn.addEventListener('click', () => {
-    params.clearFilter();
-  });
-  buttonRow.appendChild(clearBtn);
-
-  panel.appendChild(buttonRow);
 }
 
 // #endregion

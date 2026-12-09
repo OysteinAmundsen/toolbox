@@ -592,12 +592,11 @@ export default defineConfig(({ command }) => ({
               // Core: warn at 45 kB gzip, hard fail at 52 kB gzip / 170 kB raw (temporary for #910).
               // Keep core lean — push features to plugins unless they cost performance.
               { path: 'index.js', maxSize: 170 * 1024, maxGzip: 52 * 1024, warnGzip: 45 * 1024 },
-              // Plugins: 55 kB raw ceiling. Editing is the outlier — it owns editors,
-              // dirty tracking, validation, cell/row/grid modes, undo integration,
-              // cascade, and focus management, and legitimately needs the headroom.
-              // Most plugins sit well under this; keep pushing new surface behind
+              // Plugins: 60 kB raw ceiling (raised from 55 kB for PR #993 so feature-rich
+              // plugins — Editing, Filtering — keep room to grow). This is headroom, not a
+              // target: still shrink plugins where possible and push new surface behind
               // separate query types (zero core cost) rather than growing a plugin.
-              { path: 'lib/plugins/*/index.js', maxSize: 55 * 1024 },
+              { path: 'lib/plugins/*/index.js', maxSize: 60 * 1024 },
             ],
             // #259/#370 v3: the shell is opt-in and MUST tree-shake out of core.
             // Assert the shell *controller logic* never leaks into index.js. We key

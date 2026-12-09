@@ -18,8 +18,9 @@ export function closeOnOutsidePress(
 ): () => void {
   let cleaned = false;
   const closeIfOutside = (e: Event) => {
-    const target = e.target as Node;
-    if (!panel.contains(target) && !getButton().contains(target)) close();
+    const path = e.composedPath();
+    const button = getButton();
+    if (!path.includes(panel) && !path.includes(button)) close();
   };
   const removeListeners = () => {
     cleaned = true;

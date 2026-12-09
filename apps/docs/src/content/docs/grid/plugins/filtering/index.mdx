@@ -719,7 +719,9 @@ The filter panel and inputs support CSS custom properties for theming. Override 
 
 ### Theming Filter Panels
 
-The filter panel is rendered in `document.body` for proper z-index stacking. To apply theme CSS variables:
+The header filter panel is rendered in `document.body` for light-DOM grids and grids inside closed
+shadow roots. For grids inside an open shadow root, it is rendered in the trigger's root with its
+stylesheet installed there. To apply theme CSS variables:
 
 1. **Add a theme class to the grid** (e.g., `tbw-grid.eds-theme`)
 2. **The class is automatically copied** to the filter panel

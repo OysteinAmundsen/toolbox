@@ -33,6 +33,8 @@ grid.gridConfig = {
 | `items`            | `ContextMenuItem[] \| ((params: ContextMenuParams) => ContextMenuItem[])` | Menu items — static array or dynamic function                                     |
 | `pluginItemLayout` | `'nested' \| 'flat'`                                                      | `'nested'` (default): one slot per plugin, flyouts. `'flat'`: every action inline |
 
+When `items` is omitted, the menu includes Copy when `ClipboardPlugin` is loaded and Export CSV when `ExportPlugin` is loaded. Supplying `items` replaces these defaults.
+
 ## Menu Item Options
 
 | Option      | Type                             | Description                                                               |

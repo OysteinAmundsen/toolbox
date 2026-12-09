@@ -33,6 +33,7 @@ OWNS: selected rows/cells/ranges/columns (`Set<field>`), `activeAxis`, normalize
 ## ContextMenu
 
 OWNS: menu items, open state. HOOKS: afterRender, onKeyDown. QUERIES: `getContextMenuItems` (collects contributions from all plugins), `selectContextMenuTarget` (selection sync, #541).
+INVARIANT: built-in Copy/Export CSV actions dispatch through the owning grid's query API and are hidden when their handler plugin is absent; `ContextMenuParams` is not a grid handle. Tests: `context-menu.spec.ts > default actions`.
 INVARIANT: contributions sort by `order` (default 100) and render as ONE block (no per-band separators since #922, unless `pluginItemLayout: 'flat'`) + a single `__plugin-sep` before config `items`. Bands: sort 10s, filter 20s, visibility 30s, pinning 40s, column move 50s (reorder-columns, #449), selection 60 (range extend, #449). A plugin that contributes AND self-hosts its own menu MUST bail when `grid.getPluginByName('contextMenu')` is truthy, else two menus stack.
 INVARIANT (a11y, PR #543 review): the popup is the APG **Menu** pattern — `menu.ts` sets `role="menu"`/`menuitem` (`tabindex=-1`)/`separator`, `aria-disabled`; `setupMenuKeyboard` ↑/↓ wrap, Enter/Space, Esc. NOTHING sets `aria-haspopup`/`aria-expanded` on the grid HOST — docs MUST NOT claim the Menu Button pattern (they did until #543). Flyout PARENT items do carry them (#922).
 

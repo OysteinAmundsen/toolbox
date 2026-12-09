@@ -160,6 +160,118 @@ describe('resize controller', () => {
     expect(grid.requestStateChange).not.toHaveBeenCalled();
   });
 
+  it('restores flexible neighbor columns when a drag is cancelled', () => {
+    const columns: Array<{
+      field: string;
+      width?: number;
+      __userResized?: boolean;
+      __renderedWidth?: number;
+    }> = [{ field: 'a' }, { field: 'b' }, { field: 'c' }];
+    const grid = makeGrid(columns);
+    const headerRow = document.createElement('div');
+    for (const width of [300, 300, 300]) {
+      const headerCell = makeCell(width);
+      headerCell.className = 'cell';
+      headerRow.appendChild(headerCell);
+    }
+    grid._headerRowEl = headerRow;
+    grid.appendChild(headerRow);
+    const controller = createResizeController(grid);
+    const handle = makeHandle();
+
+    controller.start(mockPointerEvent('pointerdown', { clientX: 0 }), 0, makeCell(300), handle);
+    handle.dispatchEvent(mockPointerEvent('pointermove', { clientX: 30 }));
+    expect(columns[1].width).toBe(300);
+    expect(columns[1].__userResized).toBe(true);
+
+    handle.dispatchEvent(mockPointerEvent('pointercancel', { clientX: 30 }));
+
+    for (const column of columns) {
+      expect(column.width).toBeUndefined();
+      expect(column.__userResized).toBe(false);
+      expect(column.__renderedWidth).toBeUndefined();
+    }
+
+    controller.dispose();
+  });
+
+  it('restores cloned flexible neighbor columns when a drag is cancelled', () => {
+    const columns: Array<{
+      field: string;
+      width?: number;
+      __userResized?: boolean;
+      __renderedWidth?: number;
+    }> = [{ field: 'a' }, { field: 'b' }, { field: 'c' }];
+    const grid = makeGrid(columns);
+    const headerRow = document.createElement('div');
+    for (const width of [300, 300, 300]) {
+      const headerCell = makeCell(width);
+      headerCell.className = 'cell';
+      headerRow.appendChild(headerCell);
+    }
+    grid._headerRowEl = headerRow;
+    grid.appendChild(headerRow);
+    const controller = createResizeController(grid);
+    const handle = makeHandle();
+
+    controller.start(mockPointerEvent('pointerdown', { clientX: 0 }), 0, makeCell(300), handle);
+    handle.dispatchEvent(mockPointerEvent('pointermove', { clientX: 30 }));
+
+    const clonedColumns: Array<{
+      field: string;
+      width?: number;
+      __userResized?: boolean;
+      __renderedWidth?: number;
+    }> = [{ field: 'a' }, { field: 'b' }, { field: 'c' }];
+    grid._columns = clonedColumns;
+    handle.dispatchEvent(mockPointerEvent('pointercancel', { clientX: 30 }));
+
+    for (const column of clonedColumns) {
+      expect(column.width).toBeUndefined();
+      expect(column.__userResized).toBe(false);
+      expect(column.__renderedWidth).toBeUndefined();
+    }
+
+    controller.dispose();
+  });
+
+  it('does not restore a removed neighbor onto a shifted column', () => {
+    const columns: Array<{
+      field: string;
+      width?: number;
+      __userResized?: boolean;
+      __renderedWidth?: number;
+    }> = [{ field: 'a' }, { field: 'b' }, { field: 'c', width: 150 }];
+    const grid = makeGrid(columns);
+    const headerRow = document.createElement('div');
+    for (const width of [300, 300, 300]) {
+      const headerCell = makeCell(width);
+      headerCell.className = 'cell';
+      headerRow.appendChild(headerCell);
+    }
+    grid._headerRowEl = headerRow;
+    grid.appendChild(headerRow);
+    const controller = createResizeController(grid);
+    const handle = makeHandle();
+
+    controller.start(mockPointerEvent('pointerdown', { clientX: 0 }), 0, makeCell(300), handle);
+    handle.dispatchEvent(mockPointerEvent('pointermove', { clientX: 30 }));
+
+    const replacementColumns: Array<{
+      field: string;
+      width?: number;
+      __userResized?: boolean;
+      __renderedWidth?: number;
+    }> = [{ field: 'a' }, { field: 'c', width: 150 }];
+    grid._columns = replacementColumns;
+    handle.dispatchEvent(mockPointerEvent('pointercancel', { clientX: 30 }));
+
+    expect(replacementColumns[1].width).toBe(150);
+    expect(replacementColumns[1].__userResized).toBeUndefined();
+
+    controller.dispose();
+  });
+
   it('reverts the column width when the drag is cancelled with Escape', () => {
     const grid = makeGrid([{ field: 'a', width: 100 }]);
     const controller = createResizeController(grid);
@@ -365,6 +477,35 @@ describe('resize controller', () => {
       expect(el!.getAttribute('aria-label')).toBe('Width of column Alpha');
       // The width did not change — a tap commits nothing.
       expect(grid._columns[0].width).toBe(100);
+
+      controller.dispose();
+    });
+
+    it('tapping a handle does not freeze flexible neighbor columns', () => {
+      const columns: Array<{
+        field: string;
+        width?: number;
+        __userResized?: boolean;
+        __renderedWidth?: number;
+      }> = [{ field: 'a' }, { field: 'b' }, { field: 'c' }];
+      const grid = makeGrid(columns);
+      const headerRow = document.createElement('div');
+      for (const width of [300, 300, 300]) {
+        const headerCell = makeCell(width);
+        headerCell.className = 'cell';
+        headerRow.appendChild(headerCell);
+      }
+      grid._headerRowEl = headerRow;
+      grid.appendChild(headerRow);
+      const controller = createResizeController(grid);
+
+      tap(controller, makeCell(300), makeHandle());
+
+      for (const column of columns) {
+        expect(column.width).toBeUndefined();
+        expect(column.__userResized).toBeUndefined();
+        expect(column.__renderedWidth).toBeUndefined();
+      }
 
       controller.dispose();
     });

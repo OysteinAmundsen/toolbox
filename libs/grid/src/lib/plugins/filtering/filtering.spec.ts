@@ -12,6 +12,7 @@ import {
 } from './filter-model';
 import { FilteringPlugin } from './filtering-plugin';
 import type { FilterModel } from './types';
+import type { ColumnConfig } from '../../core/types';
 
 describe('filter-model', () => {
   // Sample data for testing
@@ -2270,6 +2271,256 @@ describe('FilteringPlugin class', () => {
     expect(values).toContain('New York');
     expect(values).toContain('Boston');
     expect(values).toContain('Chicago');
+    grid._cleanup();
+  });
+
+  it('getPanelValueRows cascades local set-filter values from the other active filters', () => {
+    const rows = [
+      { country: 'Norway', grade: 'A' },
+      { country: 'Norway', grade: 'B' },
+      { country: 'Sweden', grade: 'C' },
+    ];
+    const columns = [{ field: 'country', filterable: true }, { field: 'grade', filterable: true }];
+    const plugin = new FilteringPlugin({ valuesMode: 'cascading' });
+    const grid = createGridMock(rows, columns);
+    plugin.attach(grid as any);
+    plugin.setFilter('country', { type: 'set', operator: 'in', value: ['Norway'] });
+
+    const panelRows = plugin['getPanelValueRows']('grade');
+
+    expect(panelRows).toEqual([rows[0], rows[1]]);
+    grid._cleanup();
+  });
+
+  it('keeps all-mode panel values unchanged and the default processRows hot path unchanged', () => {
+    const rows = [
+      { country: 'Norway', grade: 'A' },
+      { country: 'Norway', grade: 'B' },
+      { country: 'Sweden', grade: 'C' },
+    ];
+    const columns = [{ field: 'country', filterable: true }, { field: 'grade', filterable: true }];
+    const plugin = new FilteringPlugin();
+    const grid = createGridMock(rows, columns);
+    plugin.attach(grid as any);
+    plugin.setFilter('country', { type: 'set', operator: 'in', value: ['Norway'] });
+
+    expect(plugin['getPanelValueRows']('grade')).toEqual(rows);
+    expect(plugin.processRows(rows)).toEqual([rows[0], rows[1]]);
+    grid._cleanup();
+  });
+
+  it('merges cascading in/notIn selections so hidden values survive a panel reapply', () => {
+    const rows = [
+      { country: 'Norway', grade: 'A' },
+      { country: 'Norway', grade: 'B' },
+      { country: 'Sweden', grade: 'C' },
+    ];
+    const columns = [{ field: 'country', filterable: true }, { field: 'grade', filterable: true }];
+    const plugin = new FilteringPlugin({ valuesMode: 'cascading' });
+    const grid = createGridMock(rows, columns);
+    plugin.attach(grid as any);
+    plugin.setFilter('country', { type: 'set', operator: 'in', value: ['Norway'] });
+    plugin.setFilter('grade', { type: 'set', operator: 'in', value: ['C', 'A'] });
+
+    plugin['applySetFilter']('grade', ['B'], undefined, ['A', 'B']);
+    expect(plugin.getFilter('grade')).toMatchObject({ operator: 'in', value: ['C', 'A'] });
+
+    plugin.setFilter('grade', { type: 'set', operator: 'notIn', value: ['C'] });
+    plugin['applySetFilter']('grade', ['B'], undefined, ['A', 'B']);
+    expect(plugin.getFilter('grade')).toMatchObject({ operator: 'notIn', value: ['C', 'B'] });
+    grid._cleanup();
+  });
+
+  it('preserves hidden boolean inclusion selections when merging cascading filters', () => {
+    const rows = [
+      { country: 'Norway', active: true },
+      { country: 'Sweden', active: false },
+    ];
+    const columns = [{ field: 'country', filterable: true }, { field: 'active', filterable: true }];
+    const plugin = new FilteringPlugin({ valuesMode: 'cascading' });
+    const grid = createGridMock(rows, columns);
+    plugin.attach(grid as any);
+    plugin.setFilter('country', { type: 'set', operator: 'in', value: ['Norway'] });
+    plugin.setFilter('active', { type: 'boolean', operator: 'in', value: [true, false] });
+
+    plugin['applySetFilter']('active', [true], undefined, [true]);
+
+    expect(plugin.getFilter('active')).toMatchObject({ type: 'boolean', operator: 'in', value: [false] });
+    grid._cleanup();
+  });
+
+  it('preserves an empty cascading in inclusion instead of clearing the filter', () => {
+    const rows = [
+      { country: 'Norway', grade: 'A' },
+      { country: 'Norway', grade: 'B' },
+    ];
+    const columns = [{ field: 'country', filterable: true }, { field: 'grade', filterable: true }];
+    const plugin = new FilteringPlugin({ valuesMode: 'cascading' });
+    const grid = createGridMock(rows, columns);
+    plugin.attach(grid as any);
+    plugin.setFilter('country', { type: 'set', operator: 'in', value: ['Norway'] });
+    plugin.setFilter('grade', { type: 'set', operator: 'in', value: ['A', 'B'] });
+
+    plugin['applySetFilter']('grade', ['A', 'B'], undefined, ['A', 'B']);
+
+    expect(plugin.getFilter('grade')).toMatchObject({ operator: 'in', value: [] });
+    grid._cleanup();
+  });
+
+  it('Select All clears an existing in filter in default all mode', () => {
+    const rows = [
+      { country: 'Norway', grade: 'A' },
+      { country: 'Norway', grade: 'B' },
+    ];
+    const columns = [{ field: 'country', filterable: true }, { field: 'grade', filterable: true }];
+    const plugin = new FilteringPlugin();
+    const grid = createGridMock(rows, columns);
+    plugin.attach(grid as any);
+    plugin.setFilter('grade', { type: 'set', operator: 'in', value: ['A'] });
+
+    plugin['applySetFilter']('grade', [], undefined, ['A', 'B']);
+
+    expect(plugin.getFilter('grade')).toBeUndefined();
+    grid._cleanup();
+  });
+
+  it('keeps full cascading notIn exclusions in panel state', () => {
+    const rows = [
+      { country: 'Norway', grade: 'A' },
+      { country: 'Norway', grade: 'B' },
+      { country: 'Sweden', grade: 'C' },
+    ];
+    const columns = [{ field: 'country', filterable: true }, { field: 'grade', filterable: true }];
+    const plugin = new FilteringPlugin({ valuesMode: 'cascading' });
+    const grid = createGridMock(rows, columns);
+    plugin.attach(grid as any);
+    plugin.setFilter('country', { type: 'set', operator: 'in', value: ['Norway'] });
+    plugin.setFilter('grade', { type: 'set', operator: 'notIn', value: ['C'] });
+
+    const visibleExcluded = plugin['resolveExcludedValues']('grade', ['A', 'B']);
+
+    expect([...visibleExcluded]).toEqual([]);
+    const fullExclusions = plugin['excludedValues'].get('grade');
+    expect(fullExclusions ? [...fullExclusions] : []).toEqual(['C']);
+    grid._cleanup();
+  });
+
+  it('opens, applies, and reopens a cascading set-filter panel without losing hidden selections', () => {
+    const rows = [
+      { country: 'Norway', grade: 'A' },
+      { country: 'Norway', grade: 'B' },
+      { country: 'Sweden', grade: 'C' },
+    ];
+    const countryColumn = { field: 'country', filterable: true };
+    const gradeColumn = { field: 'grade', filterable: true };
+    const plugin = new FilteringPlugin({ valuesMode: 'cascading' });
+    const grid = createGridMock(rows, [countryColumn, gradeColumn]);
+    plugin.attach(grid as any);
+    plugin.setFilter('country', { type: 'set', operator: 'in', value: ['Norway'] });
+    plugin.setFilter('grade', { type: 'set', operator: 'notIn', value: ['C'] });
+
+    const openGradePanel = () => {
+      const button = document.createElement('button');
+      grid._hostElement.appendChild(button);
+      plugin['openPanel']('grade', gradeColumn, button);
+      const panel = plugin['panelElement'];
+      if (!panel) throw new Error('Grade filter panel did not open');
+      return panel;
+    };
+    const getCheckbox = (panel: HTMLElement, value: string) =>
+      panel.querySelector<HTMLInputElement>(`.tbw-filter-checkbox[data-value="${value}"]`);
+
+    let panel = openGradePanel();
+    expect(getCheckbox(panel, 'A')?.checked).toBe(true);
+    expect(getCheckbox(panel, 'B')?.checked).toBe(true);
+    expect(getCheckbox(panel, 'C')).toBeNull();
+
+    const gradeB = getCheckbox(panel, 'B');
+    if (gradeB) {
+      gradeB.checked = false;
+      gradeB.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    panel.querySelector<HTMLButtonElement>('.tbw-filter-apply-btn')?.click();
+    expect(plugin.getFilter('grade')).toMatchObject({ operator: 'notIn', value: ['C', 'B'] });
+
+    plugin.setFilter('country', { type: 'set', operator: 'in', value: ['Sweden'] });
+    panel = openGradePanel();
+    expect(getCheckbox(panel, 'C')?.checked).toBe(false);
+
+    plugin.clearFieldFilter('country');
+    panel = openGradePanel();
+    expect(getCheckbox(panel, 'A')?.checked).toBe(true);
+    expect(getCheckbox(panel, 'B')?.checked).toBe(false);
+    expect(getCheckbox(panel, 'C')?.checked).toBe(false);
+
+    plugin['closeFilterPanel']();
+    grid._cleanup();
+  });
+
+  it('uses cascading number and date bounds in built-in panels', () => {
+    const rows = [
+      { country: 'Norway', score: 20, joined: '2026-01-02' },
+      { country: 'Norway', score: 30, joined: '2026-01-03' },
+      { country: 'Sweden', score: 100, joined: '2026-12-20' },
+    ];
+    const countryColumn = { field: 'country', filterable: true };
+    const scoreColumn: ColumnConfig = { field: 'score', filterable: true, filterType: 'number' };
+    const joinedColumn: ColumnConfig = { field: 'joined', filterable: true, filterType: 'date' };
+    const plugin = new FilteringPlugin({ valuesMode: 'cascading' });
+    const grid = createGridMock(rows, [countryColumn, scoreColumn, joinedColumn]);
+    plugin.attach(grid as any);
+    plugin.setFilter('country', { type: 'set', operator: 'in', value: ['Norway'] });
+
+    const button = document.createElement('button');
+    grid._hostElement.appendChild(button);
+    plugin['openPanel']('score', scoreColumn, button);
+    const scorePanel = plugin['panelElement'];
+    const scoreInputs = scorePanel
+      ? [...scorePanel.querySelectorAll<HTMLInputElement>('.tbw-filter-range-input')]
+      : [];
+    expect(scoreInputs.map((input) => input.value)).toEqual(['20', '30']);
+    scorePanel?.querySelector<HTMLButtonElement>('.tbw-filter-apply-btn')?.click();
+    expect(plugin.getFilter('score')).toBeUndefined();
+    plugin['closeFilterPanel']();
+
+    plugin['openPanel']('joined', joinedColumn, button);
+    const datePanel = plugin['panelElement'];
+    const dateInputs = datePanel
+      ? [...datePanel.querySelectorAll<HTMLInputElement>('.tbw-filter-date-input')]
+      : [];
+    expect(dateInputs.map((input) => input.value)).toEqual(['2026-01-02', '2026-01-03']);
+    datePanel?.querySelector<HTMLButtonElement>('.tbw-filter-apply-btn')?.click();
+    expect(plugin.getFilter('joined')).toBeUndefined();
+    plugin['closeFilterPanel']();
+    grid._cleanup();
+  });
+
+  it('passes other active filters to the async valuesHandler in cascading mode', async () => {
+    const rows = [
+      { country: 'Norway', grade: 'A' },
+      { country: 'Norway', grade: 'B' },
+      { country: 'Sweden', grade: 'C' },
+    ];
+    const columns = [{ field: 'country', filterable: true }, { field: 'grade', filterable: true }];
+    const valuesHandler = vi.fn(async () => ['A', 'B']);
+    const plugin = new FilteringPlugin({ valuesMode: 'cascading', valuesHandler });
+    const grid = createGridMock(rows, columns);
+    plugin.attach(grid as any);
+    plugin.setFilter('country', { type: 'set', operator: 'in', value: ['Norway'] });
+    const button = document.createElement('button');
+    grid._hostElement.appendChild(button);
+
+    plugin['openPanel']('grade', columns[1] as any, button);
+    await vi.waitFor(() => expect(valuesHandler).toHaveBeenCalled());
+
+    expect(valuesHandler).toHaveBeenCalledWith(
+      'grade',
+      columns[1],
+      {
+        filters: [expect.objectContaining({ field: 'country', operator: 'in' })],
+      },
+    );
+    plugin['closeFilterPanel']();
     grid._cleanup();
   });
 

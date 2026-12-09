@@ -1,5 +1,5 @@
 import { bench, describe } from 'vitest';
-import { filterRows, matchesFilter } from './filter-model';
+import { filterRows, getUniqueValues, matchesFilter } from './filter-model';
 import type { FilterModel } from './types';
 
 // #region Data Generators
@@ -100,6 +100,24 @@ describe('filterRows — 3 filters AND', () => {
 
   bench('100K rows', () => {
     filterRows(rows100K, filters);
+  });
+});
+
+// #endregion
+
+// #region Cascading panel values
+
+describe('cascading panel values — 100K rows / 3 active filters', () => {
+  const rows100K = generateRows(100_000);
+  const filters: FilterModel[] = [
+    { field: 'department', type: 'text', operator: 'in', value: ['Engineering', 'Sales'] },
+    { field: 'salary', type: 'number', operator: 'greaterThan', value: 60_000 },
+    { field: 'active', type: 'text', operator: 'in', value: [true] },
+  ];
+
+  bench('filter other rows then extract grade-like values', () => {
+    const panelRows = filterRows(rows100K, filters);
+    getUniqueValues(panelRows, 'name');
   });
 });
 

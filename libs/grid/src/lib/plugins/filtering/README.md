@@ -37,6 +37,7 @@ grid.columns = [
 | `caseSensitive`       | `boolean`                        | `false` | Whether text filtering is case sensitive                                                     |
 | `trackColumnState`    | `boolean`                        | `false` | Include filter state in column state persistence                                             |
 | `filterPanelRenderer` | `FilterPanelRenderer`            | -       | Custom filter panel renderer                                                                 |
+| `valuesMode`          | `'all' \| 'cascading'`           | `'all'` | Use all loaded values or values left by the other active column filters                      |
 | `showInContextMenu`   | `boolean \| { header?, cells? }` | `false` | Context-menu `Filters ▸` panel (header) / `Filter ▸` quick filter (cells); needs ContextMenu |
 
 ## Column Options
@@ -72,6 +73,30 @@ import { BLANK_FILTER_VALUE } from '@toolbox-web/grid/plugins/filtering';
 ### Boolean Filter
 
 True/false toggle filter.
+
+### Cascading Filter Values
+
+Set `valuesMode: 'cascading'` to derive each set filter panel from rows that match every
+other active column filter. The panel's own filter is excluded, so values unchecked in
+that column remain visible and hidden selections survive later panel changes.
+
+```typescript
+new FilteringPlugin({
+  valuesMode: 'cascading',
+});
+```
+
+For server-backed `valuesHandler` functions, the third argument receives the other active
+filters so the server can return the same cascaded value set:
+
+```typescript
+new FilteringPlugin({
+  valuesMode: 'cascading',
+  valuesHandler: async (field, column, context) => {
+    return fetchDistinctValues(field, context?.filters);
+  },
+});
+```
 
 ## Column Formatters in Filter Panel
 

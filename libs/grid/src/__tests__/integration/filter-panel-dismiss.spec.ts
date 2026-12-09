@@ -51,6 +51,7 @@ describe('Header filter panel dismissal (#952)', () => {
 
   it('closes on a right-click outside the panel', async () => {
     const grid = await createGrid();
+    expect(filterButton(grid).getAttribute('aria-expanded')).toBe('false');
     await openNamePanel(grid);
 
     rightClick(grid.querySelector('[part~="cell"]') as Element);
@@ -74,6 +75,27 @@ describe('Header filter panel dismissal (#952)', () => {
     expect(openPanel()).not.toBeNull();
   });
 
+  it('restores Escape focus across a queued header re-render', async () => {
+    const grid = await createGrid();
+    await openNamePanel(grid);
+
+    openPanel()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    const closed = filterButton(grid);
+    expect(openPanel()).toBeNull();
+    expect(document.activeElement).toBe(closed);
+    expect(closed.getAttribute('aria-expanded')).toBe('false');
+
+    grid.requestColumnsRender();
+    await nextFrame(2);
+
+    const replacement = filterButton(grid);
+    expect(openPanel()).toBeNull();
+    expect(document.activeElement).toBe(replacement);
+    expect(replacement.getAttribute('aria-expanded')).toBe('false');
+    expect(replacement.classList.contains('active')).toBe(true);
+
+  });
+
   it('keeps the open panel anchored to its button across a header re-render', async () => {
     const grid = await createGrid();
     await openNamePanel(grid);
@@ -89,7 +111,18 @@ describe('Header filter panel dismissal (#952)', () => {
     // A left click on the (possibly rebuilt) button still toggles the panel closed.
     button.click();
     expect(openPanel()).toBeNull();
-    expect(filterButton(grid).classList.contains('active')).toBe(false);
+    const closed = filterButton(grid);
+    expect(closed.getAttribute('aria-expanded')).toBe('false');
+    // Focus returns to the button, which stays visible (active) until it loses focus.
+    expect(document.activeElement).toBe(closed);
+    closed.blur();
+    expect(closed.classList.contains('active')).toBe(false);
+    closed.click();
+    const reopened = filterButton(grid);
+    expect(openPanel()).not.toBeNull();
+    expect(reopened.getAttribute('aria-expanded')).toBe('true');
+    reopened.blur();
+    expect(reopened.classList.contains('active')).toBe(true);
   });
 
   it("ignores a nested grid's header cells when re-anchoring (grid-pitfalls #13)", async () => {

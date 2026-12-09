@@ -15,14 +15,22 @@ export function closeOnOutsidePress(
   getButton: () => HTMLElement,
   close: () => void,
   signal: AbortSignal,
-): void {
+): () => void {
+  let cleaned = false;
   const closeIfOutside = (e: Event) => {
     const target = e.target as Node;
     if (!panel.contains(target) && !getButton().contains(target)) close();
   };
+  const removeListeners = () => {
+    cleaned = true;
+    document.removeEventListener('click', closeIfOutside);
+    document.removeEventListener('contextmenu', closeIfOutside, true);
+  };
+  signal.addEventListener('abort', removeListeners, { once: true });
   setTimeout(() => {
-    if (signal.aborted) return;
-    document.addEventListener('click', closeIfOutside, { signal });
-    document.addEventListener('contextmenu', closeIfOutside, { signal, capture: true });
+    if (cleaned || signal.aborted) return;
+    document.addEventListener('click', closeIfOutside);
+    document.addEventListener('contextmenu', closeIfOutside, true);
   }, 0);
+  return removeListeners;
 }

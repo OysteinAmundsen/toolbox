@@ -679,6 +679,16 @@ interface FilterChangeDetail {
 }
 ```
 
+## Accessibility
+
+The filter button exposes `aria-expanded` and `aria-controls` for the open filter panel.
+Opening a panel moves focus to its first control. <kbd>Escape</kbd> closes the panel,
+and closing it restores focus to the filter button after Apply, Clear, or an explicit close.
+
+This behavior supports [SC 2.1.1 Keyboard](https://www.w3.org/WAI/WCAG22/Understanding/keyboard.html),
+[SC 2.4.3 Focus Order](https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html),
+and [SC 4.1.2 Name, Role, Value](https://www.w3.org/WAI/WCAG22/Understanding/name-role-value.html).
+
 ## Styling
 
 The filter panel and inputs support CSS custom properties for theming. Override these on `tbw-grid` or a parent container:

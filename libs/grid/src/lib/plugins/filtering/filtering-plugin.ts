@@ -36,6 +36,7 @@ import { copyColumnStateFilterValue, sameFilterState } from './filter-state';
 import { renderDefaultFilterPanel, type FilterValueLabelSource } from './filter-panel-default';
 import { closeOnOutsidePress } from './filter-panel-dismiss';
 import { renderNumberFilterPanel } from './filter-panel-number';
+import * as filterPanelA11y from './filter-panel-a11y';
 import styles from './filtering.css?inline';
 import filterPanelStyles from './FilteringPlugin.css?inline';
 import { clearFilterItems, quickFilterMenu, resolveQuickFilter } from './quick-filter';
@@ -280,6 +281,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     return undefined;
   }
 
+  // #region Internal State
   private filters: Map<string, FilterModel> = new Map();
   /** Set by `applyColumnState()` when a restore changed `filters`; consumed by `onColumnStateOrderApplied()`. */
   private columnStateFiltersChanged = false;
@@ -302,13 +304,18 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   private lastInput: { rows: readonly unknown[]; source: readonly unknown[] } | null = null;
   private openPanelField: string | null = null;
   private panelElement: HTMLElement | null = null;
-  private panelAnchorElement: HTMLElement | null = null; // For CSS anchor positioning cleanup
-  private panelButtonElement: HTMLElement | null = null; // Filter button that opened the panel
-  /** `ctx.close()` of the context-menu flyout hosting the open panel (#919); closing the panel closes the menu. */
+  /** Element that owns the CSS/JS anchor name for the open header panel. */
+  private panelAnchorElement: HTMLElement | null = null;
+  /** Filter button that opened the panel. */
+  private panelButtonElement: HTMLElement | null = null;
+  private pendingFocusField: string | null = null;
+  private panelHeaderPanel = false;
   private panelFlyoutClose: (() => void) | null = null;
   private searchText: Map<string, string> = new Map();
   private excludedValues: Map<string, Set<unknown>> = new Map();
   private panelAbortController: AbortController | null = null; // For panel-scoped listeners
+  private panelOutsideCleanup: (() => void) | null = null;
+  private closingFilterPanel = false;
   private globalStylesInjected = false;
 
   /**
@@ -319,6 +326,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    */
   private columnLookup: Map<string, ColumnConfig> | null = null;
   private columnLookupRef: readonly ColumnConfig[] | null = null;
+  // #endregion
 
   /**
    * O(1) column lookup by field name. Rebuilds the cache when the underlying
@@ -467,6 +475,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       this.excludedValues.delete(field);
     }
   }
+  // #region Lifecycle
   /** @internal */
   override attach(grid: GridElement): void {
     super.attach(grid);
@@ -488,7 +497,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
 
   /** @internal */
   override detach(): void {
-    this.closeFilterPanel();
+    this.closeFilterPanel(false);
     ++this.filterHandlerRequest;
     if (!this.grid.loading) this.gridElement?.removeAttribute('aria-busy');
     super.detach();
@@ -500,6 +509,8 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     this.searchText.clear();
     this.excludedValues.clear();
   }
+  // #endregion
+  // #region Query System
 
   /**
    * Handle inter-plugin queries.
@@ -680,8 +691,9 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     };
   }
 
-  // #region Hooks
 
+  // #endregion
+  // #region Hooks
   /** @internal */
   override processRows(rows: readonly unknown[]): unknown[] {
     this.lastInput = { rows, source: this.sourceRows };
@@ -776,7 +788,6 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
         const wasActive = filterBtn.classList.contains('active');
         filterBtn.classList.toggle('active', hasFilter);
         (cell as HTMLElement).classList.toggle('filtered', hasFilter);
-        // Update aria-description for screen readers
         if (hasFilter) {
           (cell as HTMLElement).setAttribute('aria-description', 'Filtered');
         } else {
@@ -787,6 +798,12 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
           this.setIcon(filterBtn, hasFilter ? 'filterActive' : 'filter');
         }
         this.keepPanelAnchor(field, filterBtn);
+        if (this.pendingFocusField === field) {
+          filterPanelA11y.setFilterPanelTriggerClosed(filterBtn);
+          filterBtn.classList.add('active');
+          filterBtn.focus();
+          this.pendingFocusField = null;
+        }
         return;
       }
 
@@ -795,6 +812,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       filterBtn.type = 'button';
       filterBtn.className = 'tbw-filter-btn';
       filterBtn.setAttribute('aria-label', `Filter ${col.header ?? field}`);
+      filterBtn.setAttribute('aria-expanded', 'false');
       // Use grid icons configuration
       this.setIcon(filterBtn, hasFilter ? 'filterActive' : 'filter');
 
@@ -818,9 +836,17 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
         cell.appendChild(filterBtn);
       }
       this.keepPanelAnchor(field, filterBtn);
+      if (this.pendingFocusField === field) {
+        filterPanelA11y.setFilterPanelTriggerClosed(filterBtn);
+        filterBtn.classList.add('active');
+        filterBtn.focus();
+        this.pendingFocusField = null;
+      }
     });
   }
 
+  // #endregion
+  // #region Private Methods
   /**
    * Keep an open header panel anchored to its column's current filter button. A header re-render
    * either resets the button's `.active` (which keeps it — the CSS anchor — visible) or rebuilds the
@@ -829,11 +855,11 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   private keepPanelAnchor(field: string, filterBtn: HTMLElement): void {
     const { panelElement: panel, panelButtonElement: current } = this;
     if (!panel || !current || this.openPanelField !== field) return;
-    filterBtn.classList.add('active');
+    filterPanelA11y.setFilterPanelTriggerOpen(filterBtn, panel);
     if (current === filterBtn) return;
     this.panelAnchorElement?.style.removeProperty('anchor-name');
     this.panelButtonElement = filterBtn;
-    this.positionPanel(panel, filterBtn);
+    this.panelAnchorElement = filterPanelA11y.positionFilterPanel(panel, filterBtn);
   }
   // #endregion
   // #region Public API
@@ -972,7 +998,6 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     return getUniqueValues(this.getDataRows(this.isGeneratedField(field)), field, getter);
   }
 
-  // #region Stale Filter Detection (#166)
 
   /**
    * Get set filters whose exclusion/inclusion list no longer matches any values
@@ -1000,9 +1025,6 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     return stale;
   }
 
-  // #endregion
-
-  // #region Blank Filter Toggle Helpers (#169)
 
   /**
    * Get the current blank mode for a field.
@@ -1060,16 +1082,13 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     });
   }
 
-  // #endregion
-
-  // #endregion
-
-  // #region Private Methods
 
   /**
    * Copy CSS classes and data attributes from grid to filter panel.
    * This ensures theme classes (e.g., .eds-theme) cascade to the panel.
    */
+  // #endregion
+  // #region Private Methods
   private copyGridThemeContext(panel: HTMLElement): void {
     const gridEl = this.gridElement;
     if (!gridEl) return;
@@ -1131,11 +1150,10 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    *   ContextMenu owns positioning and dismissal.
    */
   private openPanel(field: string, column: ColumnConfig, host: HTMLElement, inFlyout = false): HTMLElement {
-    this.closeFilterPanel();
+    this.closeFilterPanel(false);
+    this.panelHeaderPanel = !inFlyout;
 
-    // Create panel
-    const panel = document.createElement('div');
-    panel.className = 'tbw-filter-panel';
+    const panel = filterPanelA11y.createFilterPanel(inFlyout ? undefined : () => this.closeFilterPanel());
     // Copy theme classes from grid to panel for proper theming
     this.copyGridThemeContext(panel);
     // Add animation class if animations are enabled
@@ -1147,6 +1165,10 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
 
     // If using async valuesHandler, show loading state while the values are fetched
     if (this.config.valuesHandler) {
+      if (!inFlyout) {
+        panel.tabIndex = -1;
+        panel.focus();
+      }
       panel.innerHTML = '<div class="tbw-filter-loading">Loading...</div>';
     }
 
@@ -1155,18 +1177,22 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       panel.classList.add('tbw-filter-panel-flyout');
       host.appendChild(panel);
     } else {
-      // Keep the filter button visible while the panel is open
-      host.classList.add('active');
+      filterPanelA11y.setFilterPanelTriggerOpen(host, panel);
       this.panelButtonElement = host;
-      document.body.appendChild(panel);
+      const root = host.getRootNode();
+      if (root instanceof ShadowRoot) root.appendChild(panel);
+      else document.body.appendChild(panel);
       this.promoteToTopLayer(panel);
-      this.positionPanel(panel, host);
-      // Close on an outside click or right-click; aborted when the panel closes or the grid disconnects.
+      this.panelAnchorElement = filterPanelA11y.positionFilterPanel(panel, host);
       const { signal } = (this.panelAbortController = new AbortController());
-      closeOnOutsidePress(panel, () => this.panelButtonElement ?? host, this.closeFilterPanel.bind(this), signal);
+      this.panelOutsideCleanup = closeOnOutsidePress(panel, () => this.panelButtonElement ?? host, () => this.closeFilterPanel(false), signal);
     }
 
     if (this.config.valuesHandler) {
+      if (!inFlyout) {
+        panel.tabIndex = -1;
+        panel.focus();
+      }
       this.config
         .valuesHandler(field, column)
         .then((entries) => {
@@ -1174,7 +1200,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
           if (this.panelElement !== panel) return;
           panel.innerHTML = '';
           const { values, labels } = normalizeValuesHandlerResult(entries, !this.getFilterExtractor(column));
-          this.renderPanelContent(field, column, panel, values, { labels });
+          this.renderPanelContent(field, column, panel, values, { labels }, document.activeElement === panel);
         })
         .catch((error: unknown) => {
           if (this.panelElement !== panel) return;
@@ -1234,6 +1260,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     panel: HTMLElement,
     uniqueValues: unknown[],
     labelSource: Omit<FilterValueLabelSource, 'onFormatError'>,
+    moveFocus = true,
   ): void {
     const excludedSet = this.resolveExcludedValues(field, uniqueValues);
 
@@ -1249,16 +1276,13 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       searchText: currentSearchText,
       currentFilter: this.filters.get(field),
       applySetFilter: (excluded: unknown[], valueTo?: unknown) => {
-        this.applySetFilter(field, excluded, valueTo, uniqueValues);
-        this.closeFilterPanel();
+        this.closeAfterFilterChange(field, () => this.applySetFilter(field, excluded, valueTo, uniqueValues));
       },
       applyTextFilter: (operator, value, valueTo) => {
-        this.applyTextFilter(field, operator, value, valueTo);
-        this.closeFilterPanel();
+        this.closeAfterFilterChange(field, () => this.applyTextFilter(field, operator, value, valueTo));
       },
       clearFilter: () => {
-        this.clearFieldFilter(field);
-        this.closeFilterPanel();
+        this.closeAfterFilterChange(field, () => this.clearFieldFilter(field));
       },
       closePanel: () => this.closeFilterPanel(),
       t: this.translate,
@@ -1314,15 +1338,14 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
         );
       }
     }
+    if (moveFocus && this.panelHeaderPanel && this.panelElement === panel) {
+      filterPanelA11y.focusFirstFilterPanelControl(panel);
+    }
   }
 
   /**
-   * Promote the (already-appended) panel into the top layer via the Popover
-   * API when available. Top-layer elements can resolve anchor-name from
-   * anywhere in the document (including inside dialog/overlay stacking
-   * contexts), fixing CSS anchor positioning when the grid is inside a CDK
-   * dialog. Uses `popover="manual"` so light-dismiss stays disabled and the
-   * plugin's own outside-click handler remains authoritative.
+   * Promote the (already-appended) panel into the top layer via the Popover API.
+   * Top-layer placement keeps the panel above dialog/overlay stacking contexts.
    */
   private promoteToTopLayer(panel: HTMLElement): void {
     if (typeof panel.showPopover !== 'function') return;
@@ -1345,122 +1368,52 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     }
   }
 
-  /**
-   * Close the filter panel
-   */
-  private closeFilterPanel(): void {
+  /** Apply a panel mutation, then close and restore the filter trigger. */
+  private closeAfterFilterChange(field: string, change: () => void): void { change(); this.closeFilterPanel(); }
+
+  /** Close the filter panel and optionally restore focus to the header trigger. */
+  private closeFilterPanel(restoreFocus = true): void {
+    if (this.closingFilterPanel) return;
+    this.closingFilterPanel = true;
+    if (!restoreFocus) this.pendingFocusField = null;
     const flyoutClose = this.panelFlyoutClose;
     this.panelFlyoutClose = null;
+    const field = this.openPanelField;
+    if (restoreFocus && this.panelHeaderPanel && field) this.pendingFocusField = field;
     const panel = this.panelElement;
     if (panel) {
       this.dismissTopLayer(panel);
       this.grid.__frameworkAdapter?.unmount?.(panel);
       panel.remove();
-      this.panelElement = null;
     }
-    // Clean up anchor name from anchor element
     if (this.panelAnchorElement) {
-      (this.panelAnchorElement.style as any).anchorName = '';
-      this.panelAnchorElement = null;
+      this.panelAnchorElement.style.removeProperty('anchor-name');
     }
-    // Remove forced-active from the filter button (unless the column has an actual filter)
+    this.panelAnchorElement = null;
     if (this.panelButtonElement) {
-      const field = this.openPanelField;
-      if (!field || !this.filters.has(field)) {
-        this.panelButtonElement.classList.remove('active');
+      const button = this.panelButtonElement;
+      if (!field || !this.filters.has(field)) button.classList.remove('active');
+      filterPanelA11y.setFilterPanelTriggerClosed(button);
+      if (restoreFocus && this.panelHeaderPanel && button.isConnected) {
+        button.classList.add('active');
+        button.focus();
+        button.addEventListener('focusout', () => {
+          const filtered = button.closest('[part~="header-cell"]')?.classList.contains('filtered');
+          if (button.getAttribute('aria-expanded') !== 'true' && !filtered) {
+            button.classList.remove('active');
+          }
+        }, { once: true });
       }
-      this.panelButtonElement = null;
     }
+    this.panelElement = null;
+    this.panelButtonElement = null;
     this.openPanelField = null;
-    // Abort panel-scoped listeners (document click handler)
+    this.panelOutsideCleanup?.();
+    this.panelOutsideCleanup = null;
     this.panelAbortController?.abort();
     this.panelAbortController = null;
-    // A panel in a context-menu flyout takes the menu with it (its cleanup is a no-op by now).
     flyoutClose?.();
-  }
-
-  /** Cache for CSS anchor positioning support check */
-  private static supportsAnchorPositioning: boolean | null = null;
-
-  /**
-   * Check if browser supports CSS Anchor Positioning
-   */
-  private static checkAnchorPositioningSupport(): boolean {
-    if (FilteringPlugin.supportsAnchorPositioning === null) {
-      FilteringPlugin.supportsAnchorPositioning = CSS.supports('anchor-name', '--test');
-    }
-    return FilteringPlugin.supportsAnchorPositioning;
-  }
-
-  /**
-   * Position the panel below the filter button
-   * Uses CSS Anchor Positioning if supported, falls back to JS positioning
-   */
-  private positionPanel(panel: HTMLElement, buttonEl: HTMLElement): void {
-    // Use the header row as the vertical anchor so the panel appears
-    // right below the full header, and align horizontally to the
-    // filter button's right edge.
-    const headerRow = buttonEl.closest('.header-row') as HTMLElement | null;
-    const anchorEl = headerRow ?? buttonEl;
-
-    // Set anchor name for CSS anchor positioning
-    (anchorEl.style as any).anchorName = '--tbw-filter-anchor';
-    this.panelAnchorElement = anchorEl; // Store for cleanup
-
-    // If CSS Anchor Positioning is supported, CSS handles positioning
-    // but we need to detect if it flipped above to adjust animation
-    if (FilteringPlugin.checkAnchorPositioningSupport()) {
-      // CSS `right: anchor(right)` needs the button as the inline anchor.
-      // Use the header row for the block axis via margin offset.
-      (anchorEl.style as any).anchorName = '';
-      (buttonEl.style as any).anchorName = '--tbw-filter-anchor';
-      this.panelAnchorElement = buttonEl;
-
-      // Offset: panel top should sit at the header row bottom, not the button bottom
-      const headerBottom = anchorEl.getBoundingClientRect().bottom;
-      const buttonBottom = buttonEl.getBoundingClientRect().bottom;
-      const offset = headerBottom - buttonBottom;
-      panel.style.marginTop = `${offset + 4}px`;
-
-      requestAnimationFrame(() => {
-        const panelRect = panel.getBoundingClientRect();
-        const anchorRect = buttonEl.getBoundingClientRect();
-        if (panelRect.top < anchorRect.top) {
-          panel.classList.add('tbw-filter-panel-above');
-        }
-      });
-      return;
-    }
-
-    // Fallback: JS-based positioning for older browsers
-    const headerRect = anchorEl.getBoundingClientRect();
-    const btnRect = buttonEl.getBoundingClientRect();
-
-    panel.style.position = 'fixed';
-    panel.style.top = `${headerRect.bottom + 4}px`;
-
-    // Right-align: panel right edge = button right edge
-    // We set left initially, then adjust after measuring panel width
-    panel.style.left = `${btnRect.right}px`;
-
-    requestAnimationFrame(() => {
-      const panelRect = panel.getBoundingClientRect();
-
-      // Right-align panel to button
-      panel.style.left = `${btnRect.right - panelRect.width}px`;
-
-      // Check horizontal overflow - flip to left-aligned if needed
-      const adjustedLeft = btnRect.right - panelRect.width;
-      if (adjustedLeft < 8) {
-        panel.style.left = `${btnRect.left}px`;
-      }
-
-      // Check vertical overflow - flip to above header row
-      if (panelRect.bottom > window.innerHeight - 8) {
-        panel.style.top = `${headerRect.top - panelRect.height - 4}px`;
-        panel.classList.add('tbw-filter-panel-above');
-      }
-    });
+    this.closingFilterPanel = false;
   }
 
   /**
@@ -1572,15 +1525,14 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     this.notifyFilterChange(filterList, silent);
     this.requestRender();
   }
-  // #endregion
-
-  // #region Column State Hooks
 
   /**
    * Return filter state for a column if it has an active filter.
    * Only contributes state when `trackColumnState` is enabled.
    * @internal
    */
+  // #endregion
+  // #region Column State Hooks
   override getColumnState(field: string): Partial<ColumnState> | undefined {
     if (!this.config.trackColumnState) return undefined;
 

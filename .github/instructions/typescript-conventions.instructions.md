@@ -94,6 +94,26 @@ Use `// #region Name` and `// #endregion` markers to organize code into collapsi
 - Plugin files: separate hooks, state, event handlers, utilities
 - Type files: separate interfaces, types, enums, constants
 
+**Preserve region markers during fixes and refactors:**
+
+- Never remove `// #region` / `// #endregion` markers to solve a lint or line-count issue.
+- Preserve existing region boundaries and add matching boundaries for newly moved or extracted sections.
+- In large plugins, use stable section names (`Internal State`, `Lifecycle`, `Hooks`, `Public API`,
+  `Private Methods`, `Column State Hooks`) instead of inventing per-file section names.
+- If a new section would push a file over `max-lines`, extract it to a co-located module or helper
+  instead of deleting regions.
+
+**Comments guide code readers:**
+
+- Public and exported functions, types, properties and methods should have JSDoc that explains usage,
+  parameters and returned behavior.
+- Internal and private functions and properties should also have concise comments when they own
+  non-obvious state or logic. "It is private" is not a reason to remove guidance.
+- Region markers go before the comment block for the next item:
+  `// #region Name` → `// #endregion` → `// #region NextName` → `/** ... */` → declaration.
+- Do not remove comments to solve lint or bundle-budget issues. Comments do not ship in bundles;
+  extract or split code when a large file exceeds `max-lines`.
+
 **Region naming conventions:**
 
 ```typescript

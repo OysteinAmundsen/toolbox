@@ -132,6 +132,7 @@ The grid host is a single tab stop (`tabindex="0"`). Cell focus is virtual: real
 - **Tab** / **Shift+Tab** move one cell at a time, wrapping between rows.
 - On the last cell (**Tab**) or the first cell (**Shift+Tab**), and on a grid with no rows, the grid does not handle the key — the browser moves focus on, so keyboard users are never trapped ([SC 2.1.2](https://www.w3.org/WAI/WCAG22/Understanding/no-keyboard-trap.html)). During an edit, the [Editing plugin](/grid/plugins/editing/) owns Tab while it can move to another editable cell (rows without one are skipped); at the first or last editable cell, or when nothing is editable, it hands the key to the browser too.
 - Interactive controls inside the grid — toolbar buttons, sortable header cells, filter buttons, editable cells, and the Editing plugin's grid-mode editors — are also in the page tab order, so forward **Tab** from the last cell visits them before leaving the grid.
+- The [Filtering plugin](/grid/plugins/filtering/) moves focus into an open filter panel, announces its open state with `aria-expanded` / `aria-controls`, closes it with <kbd>Escape</kbd>, and restores focus to the trigger.
 
 Arrow keys are the fastest way to move within the grid; see the [WAI-ARIA grid pattern](https://www.w3.org/WAI/ARIA/apg/patterns/grid/).
 

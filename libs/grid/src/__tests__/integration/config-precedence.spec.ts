@@ -285,6 +285,7 @@ describe('column inference with rows assigned after the first render (#735)', ()
     expect(grid._sortState).toEqual({ field: 'salary', direction: -1 });
   }, 20000);
 
+
   it('keeps a filter cleared after the pre-data restore', async () => {
     const filtering = new FilteringPlugin({ trackColumnState: true });
     const grid = await mountEmpty((g) => {

@@ -3,12 +3,68 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import '../../lib/core/grid';
+import type { DataGridElement } from '../../lib/core/grid';
 import { nextFrame, waitUpgrade } from '../../../test/helpers';
 
 describe('gridConfig re-assignment preserves runtime column visibility', () => {
   afterEach(() => {
     document.body.innerHTML = '';
   });
+
+  it('does not replay disconnected gridConfig updates over runtime column state', async () => {
+    const grid = document.createElement('tbw-grid') as DataGridElement;
+    const columns = [
+      { field: 'name', header: 'Name' },
+      { field: 'age', header: 'Age' },
+    ];
+
+    grid.gridConfig = { columns };
+    await Promise.resolve();
+
+    document.body.appendChild(grid);
+    await waitUpgrade(grid);
+
+    grid.applyColumnState({
+      columns: [
+        { field: 'name', order: 0, visible: true },
+        { field: 'age', order: 1, visible: false },
+      ],
+    });
+    await nextFrame(2);
+
+    grid.rows = [{ name: 'Alice', age: 30 }];
+    await nextFrame(2);
+
+    const ageState = grid.getColumnState().columns.find((c) => c.field === 'age');
+    expect(ageState?.visible).toBe(false);
+  }, 20000);
+
+  it('does not replay gridConfig set before synchronous append', async () => {
+    const grid = document.createElement('tbw-grid') as DataGridElement;
+    grid.gridConfig = {
+      columns: [
+        { field: 'name', header: 'Name' },
+        { field: 'age', header: 'Age' },
+      ],
+    };
+
+    document.body.appendChild(grid);
+    await waitUpgrade(grid);
+
+    grid.applyColumnState({
+      columns: [
+        { field: 'name', order: 0, visible: true },
+        { field: 'age', order: 1, visible: false },
+      ],
+    });
+    await nextFrame(2);
+
+    grid.rows = [{ name: 'Alice', age: 30 }];
+    await nextFrame(2);
+
+    const ageState = grid.getColumnState().columns.find((c) => c.field === 'age');
+    expect(ageState?.visible).toBe(false);
+  }, 20000);
 
   it('keeps col.hidden set by applyColumnState when gridConfig is re-assigned with a new reference', async () => {
     // Regression:
@@ -20,7 +76,7 @@ describe('gridConfig re-assignment preserves runtime column visibility', () => {
     // `#applyGridConfigUpdate` rebuilds `effectiveConfig.columns` from the
     // unmutated source and never consumes the freshly-populated
     // `#initialColumnState`, leaving every column visible.
-    const grid: any = document.createElement('tbw-grid');
+    const grid = document.createElement('tbw-grid') as DataGridElement;
     document.body.appendChild(grid);
 
     const columns = [
@@ -45,7 +101,7 @@ describe('gridConfig re-assignment preserves runtime column visibility', () => {
     grid.applyColumnState(savedState);
     await nextFrame(2);
 
-    expect(grid.columnState.columns.find((c: any) => c.field === 'age').visible).toBe(false);
+    expect(grid.getColumnState().columns.find((c) => c.field === 'age')?.visible).toBe(false);
 
     // Now re-assign gridConfig with a NEW reference but the same content.
     // This simulates a parent re-memoization (e.g. baseColumns rebuilt
@@ -58,8 +114,8 @@ describe('gridConfig re-assignment preserves runtime column visibility', () => {
     await nextFrame(2);
 
     // The 'age' column must still be hidden — the new gridConfig also says so.
-    const ageState = grid.columnState.columns.find((c: any) => c.field === 'age');
-    expect(ageState.visible).toBe(false);
+    const ageState = grid.getColumnState().columns.find((c) => c.field === 'age');
+    expect(ageState?.visible).toBe(false);
   }, 20000);
 
   it('reapplies core sort when gridConfig is re-assigned with a different columnState sort', async () => {
@@ -67,7 +123,7 @@ describe('gridConfig re-assignment preserves runtime column visibility', () => {
     // pipeline (not just the indicators) when consuming #initialColumnState.
     // Uses core sort only — no MultiSortPlugin imported — to isolate the
     // core sort code path.
-    const grid: any = document.createElement('tbw-grid');
+    const grid = document.createElement('tbw-grid') as DataGridElement;
     document.body.appendChild(grid);
 
     const columns = [

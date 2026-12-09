@@ -674,6 +674,7 @@ export class ConfigManager<T = unknown> {
     for (const plugin of plugins) plugin.onColumnStateOrderApplied?.();
   }
 
+
   #applyColumnAttributes(state: GridColumnState): void {
     const allColumns = this.columns;
     const stateMap = new Map(state.columns.map((s) => [s.field, s]));

@@ -193,7 +193,7 @@ export class ClipboardPlugin extends BaseGridPlugin<ClipboardConfig> {
 
   /** @internal */
   override onKeyDown(event: KeyboardEvent): boolean {
-    const isCopy = (event.ctrlKey || event.metaKey) && event.key === 'c';
+    const isCopy = (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key?.toLowerCase() === 'c';
 
     if (isCopy) {
       // Prevent the browser's default copy action so it doesn't overwrite

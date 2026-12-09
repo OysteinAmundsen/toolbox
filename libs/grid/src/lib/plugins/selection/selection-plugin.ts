@@ -1390,7 +1390,8 @@ export class SelectionPlugin extends BaseGridPlugin<SelectionConfig> {
 
   /** Ctrl/⌘+A: select all (skipped while editing, and when single-select). */
   #keySelectAll(event: KeyboardEvent, multiSelect: boolean): boolean {
-    if (!multiSelect || event.key !== 'a' || !(event.ctrlKey || event.metaKey)) return false;
+    if (!multiSelect || event.shiftKey || event.key?.toLowerCase() !== 'a' || !(event.ctrlKey || event.metaKey))
+      return false;
     if (this.grid.query<boolean>('isEditing').some(Boolean)) return false;
     event.preventDefault();
     event.stopPropagation();

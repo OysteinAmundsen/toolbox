@@ -121,6 +121,7 @@ describe('Vanilla Demo Pattern - Config Before Connect', () => {
     expect(columnHeaders.length, 'Should have columnheader elements').toBe(3);
   });
 
+
   it('should work when connecting element first, then setting config', async () => {
     // Create and connect first
     const grid = document.createElement('tbw-grid') as DataGridElement;

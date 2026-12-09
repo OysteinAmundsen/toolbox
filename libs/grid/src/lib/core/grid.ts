@@ -1893,9 +1893,20 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
    * Process all pending updates in optimal order.
    * Priority: gridConfig first (may affect all), then columns, rows, fitMode, editMode
    */
+  #clearPendingUpdates(): void {
+    this.#pendingUpdate = false;
+    this.#pendingUpdateFlags = {
+      rows: false,
+      columns: false,
+      gridConfig: false,
+      fitMode: false,
+      columnInference: false,
+    };
+  }
+
   #flushPendingUpdates(): void {
     if (!this.#pendingUpdate || !this.#connected) {
-      this.#pendingUpdate = false;
+      this.#clearPendingUpdates();
       return;
     }
 

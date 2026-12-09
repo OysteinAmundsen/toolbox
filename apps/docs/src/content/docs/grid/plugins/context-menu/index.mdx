@@ -234,8 +234,10 @@ Plugins like FilteringPlugin, VisibilityPlugin, and PinnedColumnsPlugin can cont
 
 | Option  | Type         | Default | Description           |
 | ------- | ------------ | ------- | --------------------- |
-| `items` | `ContextMenuItem[]` | Copy + Export CSV | Menu items to display |
+| `items` | `ContextMenuItem[]` | Copy and Export CSV when their plugins are loaded | Menu items to display |
 | `pluginItemLayout` | `'nested' \| 'flat'` | `'nested'` | How other plugins' items are laid out. See [Plugin Contributions](#plugin-contributions) |
+
+When `items` is omitted, Copy appears only when the [Clipboard plugin](/grid/plugins/clipboard/) is loaded, and Export CSV appears only when the [Export plugin](/grid/plugins/export/) is loaded. Supplying `items` replaces these defaults.
 
 ## TypeScript Interfaces
 

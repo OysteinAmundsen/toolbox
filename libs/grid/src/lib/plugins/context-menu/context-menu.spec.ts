@@ -2351,6 +2351,66 @@ describe('contextMenu', () => {
     });
   });
 
+  describe('default actions', () => {
+    function attachDefaultMenu(availablePlugins: string[]) {
+      const { grid, plugin: configuredPlugin } = createMockGrid();
+      configuredPlugin.detach();
+
+      const query = vi.fn(() => []);
+      Object.assign(grid, {
+        query,
+        getPluginByName: vi.fn((name: string) => (availablePlugins.includes(name) ? {} : undefined)),
+      });
+
+      const plugin = new ContextMenuPlugin();
+      plugin.attach(grid as never);
+      return { grid, plugin, query };
+    }
+
+    afterEach(() => {
+      document.body.innerHTML = '';
+    });
+
+    it('routes default Copy and Export CSV actions through their grid queries', () => {
+      const { plugin, query } = attachDefaultMenu(['clipboard', 'export']);
+
+      plugin.showMenu(10, 10, { rowIndex: 0, columnIndex: 0 });
+      document.querySelector<HTMLElement>('[data-id="copy"]')?.click();
+
+      plugin.showMenu(10, 10, { rowIndex: 0, columnIndex: 0 });
+      document.querySelector<HTMLElement>('[data-id="export-csv"]')?.click();
+
+      expect(query).toHaveBeenCalledWith('clipboard:copy', undefined);
+      expect(query).toHaveBeenCalledWith('export:csv', undefined);
+      plugin.detach();
+    });
+
+    it('hides default actions when their handling plugins are not attached', () => {
+      const { plugin } = attachDefaultMenu([]);
+
+      plugin.showMenu(10, 10, { rowIndex: 0, columnIndex: 0 });
+
+      expect(document.querySelector('[data-id="copy"]')).toBeNull();
+      expect(document.querySelector('[data-id="export-csv"]')).toBeNull();
+      plugin.detach();
+    });
+
+    it('shows each default action only when its handling plugin is attached', () => {
+      const clipboardOnly = attachDefaultMenu(['clipboard']);
+      clipboardOnly.plugin.showMenu(10, 10, { rowIndex: 0, columnIndex: 0 });
+      expect(document.querySelector('[data-id="copy"]')).not.toBeNull();
+      expect(document.querySelector('[data-id="export-csv"]')).toBeNull();
+      clipboardOnly.plugin.detach();
+
+      document.body.innerHTML = '';
+      const exportOnly = attachDefaultMenu(['export']);
+      exportOnly.plugin.showMenu(10, 10, { rowIndex: 0, columnIndex: 0 });
+      expect(document.querySelector('[data-id="copy"]')).toBeNull();
+      expect(document.querySelector('[data-id="export-csv"]')).not.toBeNull();
+      exportOnly.plugin.detach();
+    });
+  });
+
   describe('afterRender', () => {
     afterEach(() => {
       document.body.innerHTML = '';

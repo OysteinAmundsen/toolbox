@@ -54,30 +54,6 @@ function isInsideMenu(e: Event): boolean {
   return target instanceof Element && target.closest('.tbw-context-menu') !== null;
 }
 
-/** Default menu items when none are configured */
-const defaultItems: ContextMenuItem[] = [
-  {
-    id: 'copy',
-    name: 'Copy',
-    shortcut: 'Ctrl+C',
-    action: (params) => {
-      // Use the query system instead of direct plugin access for proper decoupling
-      const grid = (params as ContextMenuParams & { grid?: { query?: (type: string) => unknown[] } }).grid;
-      grid?.query?.('clipboard:copy');
-    },
-  },
-  { separator: true, id: 'sep1', name: '' },
-  {
-    id: 'export-csv',
-    name: 'Export CSV',
-    action: (params) => {
-      // Use the query system instead of direct plugin access for proper decoupling
-      const grid = (params as ContextMenuParams & { grid?: { query?: (type: string) => unknown[] } }).grid;
-      grid?.query?.('export:csv');
-    },
-  },
-];
-
 /**
  * Context Menu Plugin for tbw-grid
  *
@@ -215,8 +191,31 @@ export class ContextMenuPlugin extends BaseGridPlugin<ContextMenuConfig> {
   /** @internal */
   protected override get defaultConfig(): Partial<ContextMenuConfig> {
     return {
-      items: defaultItems,
+      items: this.createDefaultItems(),
     };
+  }
+
+  private createDefaultItems(): ContextMenuItem[] {
+    return [
+      {
+        id: 'copy',
+        name: 'Copy',
+        shortcut: 'Ctrl+C',
+        hidden: () => !this.grid?.getPluginByName('clipboard'),
+        action: () => {
+          this.grid?.query('clipboard:copy', undefined);
+        },
+      },
+      { separator: true, id: 'sep1', name: '' },
+      {
+        id: 'export-csv',
+        name: 'Export CSV',
+        hidden: () => !this.grid?.getPluginByName('export'),
+        action: () => {
+          this.grid?.query('export:csv', undefined);
+        },
+      },
+    ];
   }
 
   // #region Internal State
@@ -574,7 +573,7 @@ export class ContextMenuPlugin extends BaseGridPlugin<ContextMenuConfig> {
     const pluginItems = this.collectPluginItems(params);
 
     // Build configured items
-    let items = buildMenuItems(this.config.items ?? defaultItems, params);
+    let items = buildMenuItems(this.config.items ?? this.createDefaultItems(), params);
 
     // Merge plugin items with configured items
     if (pluginItems.length > 0) {

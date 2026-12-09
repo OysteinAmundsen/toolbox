@@ -8,41 +8,13 @@
 import { resolveCellValue } from '../../core/internal/value-accessor';
 import type { ColumnConfig } from '../../core/types';
 import { downloadBlob } from './csv';
-import { buildColumnWidthsXml, buildStyleRegistry, resolveDataStyleId } from './excel-styles';
+import { buildColumnWidthsXml, buildStyleRegistry, escapeXml, resolveDataStyleId } from './excel-styles';
 import type { ExportParams } from './types';
-
-/**
- * Escape XML special characters.
- */
-function escapeXml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
 
 /** Style registry produced by {@link buildStyleRegistry}. */
 type StyleRegistry = ReturnType<typeof buildStyleRegistry>;
 /** Excel style options resolved from {@link ExportParams.excelStyles}. */
 type ExcelStyles = NonNullable<ExportParams['excelStyles']>;
-
-/**
- * Emit the `<Styles>` block, pre-registering every dynamic `cellStyle` result so
- * the styles referenced by data cells actually exist in the workbook.
- */
-function buildStylesXml(registry: StyleRegistry, styles: ExcelStyles, rows: any[], columns: ColumnConfig[]): string {
-  if (styles.cellStyle) {
-    for (const row of rows) {
-      for (const col of columns) {
-        const dynamic = styles.cellStyle(resolveCellValue(row, col), col.field, row);
-        if (dynamic) registry.register(dynamic);
-      }
-    }
-  }
-  return registry.toXml();
-}
 
 /**
  * Plugin-contributed header rows (e.g. column groups) rendered above the leaf
@@ -82,8 +54,14 @@ function buildHeaderRowXml(columns: ColumnConfig[], params: ExportParams, header
 /** Map a resolved cell value onto an Excel `ss:Type` + already-escaped payload. */
 function toExcelData(value: unknown): { type: 'Number' | 'String' | 'DateTime'; displayValue: string } {
   if (value == null) return { type: 'String', displayValue: '' };
-  if (typeof value === 'number' && !isNaN(value)) return { type: 'Number', displayValue: String(value) };
-  if (value instanceof Date) return { type: 'DateTime', displayValue: value.toISOString() };
+  if (typeof value === 'number') {
+    if (Number.isFinite(value)) return { type: 'Number', displayValue: String(value) };
+    return { type: 'String', displayValue: String(value) };
+  }
+  if (value instanceof Date) {
+    if (!Number.isNaN(value.getTime())) return { type: 'DateTime', displayValue: value.toISOString() };
+    return { type: 'String', displayValue: 'Invalid Date' };
+  }
   return { type: 'String', displayValue: escapeXml(String(value)) };
 }
 
@@ -121,14 +99,14 @@ function buildDataRowsXml(
 export function buildExcelXml(rows: any[], columns: ColumnConfig[], params: ExportParams): string {
   const styles = params.excelStyles;
   const registry = styles ? buildStyleRegistry(styles) : undefined;
+  const dataRowsXml = buildDataRowsXml(rows, columns, params, registry, styles);
 
   let xml = `<?xml version="1.0" encoding="UTF-8"?>
 <?mso-application progid="Excel.Sheet"?>
 <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
   xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">`;
 
-  // Emit <Styles> block (only when styles are configured)
-  if (registry && styles) xml += buildStylesXml(registry, styles, rows, columns);
+  if (registry && styles) xml += registry.toXml();
 
   xml += '\n<Worksheet ss:Name="Sheet1">\n<Table>';
 
@@ -146,7 +124,7 @@ export function buildExcelXml(rows: any[], columns: ColumnConfig[], params: Expo
     xml += buildHeaderRowXml(columns, params, headerStyleId);
   }
 
-  xml += buildDataRowsXml(rows, columns, params, registry, styles);
+  xml += dataRowsXml;
 
   xml += '\n</Table>\n</Worksheet>\n</Workbook>';
   return xml;

@@ -389,6 +389,59 @@ describe('buildExcelXml with excelStyles', () => {
     expect(result).toContain('ss:Format="yyyy-mm-dd"');
   });
 
+  it('escapes XML characters in style attributes', () => {
+    const params: ExportParams = {
+      format: 'excel',
+      excelStyles: {
+        columnStyles: {
+          value: { font: { name: 'AT&T <Sans>', color: '#A&B' }, numberFormat: '#,##0 "K"' },
+        },
+      },
+    };
+
+    const result = buildExcelXml(sampleRows, sampleColumns, params);
+
+    expect(result).toContain('ss:FontName="AT&amp;T &lt;Sans&gt;"');
+    expect(result).toContain('ss:Color="#A&amp;B"');
+    expect(result).toContain('ss:Format="#,##0 &quot;K&quot;"');
+  });
+
+  it('strips XML 1.0-forbidden characters', () => {
+    const params: ExportParams = {
+      format: 'excel',
+      excelStyles: {
+        columnStyles: {
+          value: { font: { name: 'Valid\uFFFEName\uFFFF' } },
+        },
+      },
+    };
+
+    const result = buildExcelXml(sampleRows, sampleColumns, params);
+
+    expect(result).toContain('ss:FontName="ValidName"');
+  });
+
+  it('registers processCell dynamic styles before writing data cells', () => {
+    const params: ExportParams = {
+      format: 'excel',
+      processCell: (value, field) => (field === 'status' ? `PROCESSED:${value}` : value),
+      excelStyles: {
+        cellStyle: (value) => (value === 'PROCESSED:HIGH' ? { fill: { color: '#FF0000' } } : undefined),
+      },
+    };
+    const rows = [{ name: 'Row', status: 'HIGH' }];
+    const columns: ColumnConfig[] = [
+      { field: 'name', header: 'Name' },
+      { field: 'status', header: 'Status' },
+    ];
+
+    const result = buildExcelXml(rows, columns, params);
+
+    expect(result).toContain('<Styles>');
+    expect(result).toContain('ss:Color="#FF0000"');
+    expect(result).toMatch(/<Cell ss:StyleID="s1"><Data ss:Type="String">PROCESSED:HIGH<\/Data><\/Cell>/);
+  });
+
   it('empty excelStyles object produces no <Styles> block', () => {
     const params: ExportParams = { format: 'excel', excelStyles: {} };
     const result = buildExcelXml(sampleRows, sampleColumns, params);

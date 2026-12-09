@@ -50,21 +50,23 @@ function toPointerEvent(e: MouseEvent | PointerEvent): PointerEvent {
   });
 }
 
+type ResizeState = {
+  startX: number;
+  colIndex: number;
+  field: string | undefined;
+  column: ColumnInternal | undefined;
+  startWidth: number;
+  startConfiguredWidth: number | string | undefined;
+  startRenderedWidth: number | undefined;
+  startUserResized: boolean;
+};
+
 export function createResizeController(grid: GridHost): ResizeController {
   /**
    * In-flight gesture state. The `start*` fields capture enough of the column to
    * put it back exactly as it was if the drag is aborted (Escape / pointercancel).
    */
-  let resizeState: {
-    startX: number;
-    colIndex: number;
-    field: string | undefined;
-    column: ColumnInternal | undefined;
-    startWidth: number;
-    startConfiguredWidth: number | string | undefined;
-    startRenderedWidth: number | undefined;
-    startUserResized: boolean;
-  } | null = null;
+  let resizeState: ResizeState | null = null;
   /** Teardown for the active `startPointerDrag`, so `dispose()` can abort mid-gesture. */
   let cancelDrag: (() => void) | null = null;
   /**
@@ -125,6 +127,22 @@ export function createResizeController(grid: GridHost): ResizeController {
     );
   };
 
+  const liveResizeColumnIndex = (state: ResizeState): number => {
+    const columnIndex = state.column ? grid._visibleColumns.indexOf(state.column) : -1;
+    if (columnIndex >= 0) return columnIndex;
+    if (state.field == null) return state.colIndex;
+    return grid._visibleColumns.findIndex((candidate) => candidate.field === state.field);
+  };
+
+  const liveResizeColumn = (state: ResizeState): ColumnInternal | undefined => {
+    const visibleColumns = grid._visibleColumns;
+    const columnIndex = state.column ? visibleColumns.indexOf(state.column) : -1;
+    if (columnIndex >= 0) return state.column;
+    if (state.column && grid._columns.includes(state.column)) return undefined;
+    if (state.field == null) return visibleColumns[state.colIndex];
+    return visibleColumns.find((candidate) => candidate.field === state.field);
+  };
+
   /**
    * Single commit path shared by the drag, the step buttons and the numeric
    * input, so all three clamp identically and emit the same `column-resize`.
@@ -149,21 +167,25 @@ export function createResizeController(grid: GridHost): ResizeController {
     const state = resizeState;
     if (!state) return;
     const delta = e.clientX - state.startX;
-    if (delta !== 0) moved = true;
-    const visibleColumns = grid._visibleColumns;
-    const columnIndex = state.column ? visibleColumns.indexOf(state.column) : -1;
-    const columnStillExists = state.column ? grid._columns.includes(state.column) : false;
-    const col =
-      columnIndex >= 0
-        ? state.column
-        : columnStillExists
-          ? undefined
-          : state.field == null
-            ? visibleColumns[state.colIndex]
-            : visibleColumns.find((candidate) => candidate.field === state.field);
+    const col = liveResizeColumn(state);
+    if (delta !== 0) {
+      moved = true;
+      if (frozenFlexibleColumns === null) {
+        const headerRow = grid._headerRowEl ?? grid.findHeaderRow?.();
+        const liveIndex = liveResizeColumnIndex(state);
+        if (headerRow && liveIndex >= 0) freezeFlexibleColumns(liveIndex, headerRow);
+      }
+    }
     commitWidth(col, state.startWidth + delta);
   };
   let justFinishedResize = false;
+  let frozenFlexibleColumns: Array<{
+    column: ColumnInternal;
+    field: string | undefined;
+    width: number | string | undefined;
+    renderedWidth: number | undefined;
+    userResized: boolean;
+  }> | null = null;
   /**
    * Swallow the `click` that follows a pointer gesture on the handle, so
    * resizing (or opening the width popover) never also sorts the column.
@@ -186,6 +208,7 @@ export function createResizeController(grid: GridHost): ResizeController {
       prevUserSelect = null;
     }
     resizeState = null;
+    if (hadResize) frozenFlexibleColumns = null;
     // Trigger state change after resize completes
     if (hadResize && grid.requestStateChange) {
       grid.requestStateChange();
@@ -204,6 +227,7 @@ export function createResizeController(grid: GridHost): ResizeController {
    * `pointercancel` mean.
    */
   const onAbort = (): void => {
+    restoreFrozenFlexibleColumns();
     const state = resizeState;
     if (state) {
       const col =
@@ -240,6 +264,7 @@ export function createResizeController(grid: GridHost): ResizeController {
    * neighboring columns while the user drags a resize handle.
    */
   function freezeFlexibleColumns(colIndex: number, headerRow: HTMLElement): void {
+    frozenFlexibleColumns = [];
     const cells = headerRow.querySelectorAll<HTMLElement>('.cell');
     for (let i = 0; i < grid._visibleColumns.length; i++) {
       if (i === colIndex) continue;
@@ -249,12 +274,39 @@ export function createResizeController(grid: GridHost): ResizeController {
         const cellEl = cells[i];
         const rendered = cellEl?.getBoundingClientRect().width;
         if (rendered) {
+          frozenFlexibleColumns.push({
+            column: col,
+            field: col.field,
+            width: col.width,
+            renderedWidth: col.__renderedWidth,
+            userResized: col.__userResized ?? false,
+          });
           col.width = Math.round(rendered);
           col.__userResized = true;
           col.__renderedWidth = col.width;
         }
       }
     }
+  }
+
+  function restoreFrozenFlexibleColumns(): void {
+    if (frozenFlexibleColumns === null) return;
+    let restored = false;
+    for (const snapshot of frozenFlexibleColumns) {
+      const live =
+        grid._columns.includes(snapshot.column)
+          ? snapshot.column
+          : snapshot.field == null
+            ? undefined
+            : grid._columns.find((candidate) => candidate.field === snapshot.field);
+      if (!live) continue;
+      live.width = snapshot.width;
+      live.__renderedWidth = snapshot.renderedWidth;
+      live.__userResized = snapshot.userResized;
+      restored = true;
+    }
+    frozenFlexibleColumns = null;
+    if (restored) grid.updateTemplate?.();
   }
 
   function resetColumn(col: ColumnInternal | undefined): void {
@@ -314,10 +366,7 @@ export function createResizeController(grid: GridHost): ResizeController {
       cancelDrag = null;
       cancelPendingTap();
       moved = false;
-
-      // Freeze flexible columns before resizing so they hold their current width
-      const headerRow = grid._headerRowEl ?? grid.findHeaderRow?.();
-      if (headerRow) freezeFlexibleColumns(colIndex, headerRow);
+      restoreFrozenFlexibleColumns();
 
       // Use the column's configured/rendered width, not the cell's bounding rect.
       // The bounding rect can be incorrect if CSS grid-column spanning is in effect

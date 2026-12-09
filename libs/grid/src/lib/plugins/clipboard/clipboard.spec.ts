@@ -1700,7 +1700,7 @@ describe('clipboard', () => {
       expect(result).toBeNull();
     });
 
-    it('should handle onKeyDown for Ctrl+C and preventDefault', () => {
+    it('should handle onKeyDown for Ctrl+C when event.key is uppercase', () => {
       Object.defineProperty(navigator, 'clipboard', {
         value: { writeText: vi.fn().mockResolvedValue(undefined) },
         writable: true,
@@ -1712,8 +1712,9 @@ describe('clipboard', () => {
       const plugin = new ClipboardPlugin();
       const grid = createGridMockForPlugin(rows, columns);
       plugin.attach(grid as any);
+      const copySpy = vi.spyOn(plugin, 'copy').mockResolvedValue('');
 
-      const event = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true });
+      const event = new KeyboardEvent('keydown', { key: 'C', ctrlKey: true });
       const preventSpy = vi.spyOn(event, 'preventDefault');
       const cell = document.createElement('div');
       Object.defineProperty(event, 'target', { value: cell });
@@ -1721,6 +1722,24 @@ describe('clipboard', () => {
       const result = plugin.onKeyDown(event);
       expect(result).toBe(true);
       expect(preventSpy).toHaveBeenCalled();
+      expect(copySpy).toHaveBeenCalled();
+    });
+
+    it('should not handle onKeyDown for Ctrl+Shift+C', () => {
+      const columns: ColumnConfig[] = [{ field: 'name', header: 'Name' }];
+      const rows = [{ name: 'Alice' }];
+      const plugin = new ClipboardPlugin();
+      const grid = createGridMockForPlugin(rows, columns);
+      plugin.attach(grid as any);
+      const copySpy = vi.spyOn(plugin, 'copy');
+
+      const event = new KeyboardEvent('keydown', { key: 'C', ctrlKey: true, shiftKey: true });
+      const preventSpy = vi.spyOn(event, 'preventDefault');
+      Object.defineProperty(event, 'target', { value: document.createElement('div') });
+
+      expect(plugin.onKeyDown(event)).toBe(false);
+      expect(preventSpy).not.toHaveBeenCalled();
+      expect(copySpy).not.toHaveBeenCalled();
     });
 
     it('should not handle onKeyDown for non-copy keys', () => {

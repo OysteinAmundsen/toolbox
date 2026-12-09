@@ -746,6 +746,30 @@ describe('SelectionPlugin', () => {
       });
     });
 
+    it('should select all with Ctrl+A when event.key is uppercase', () => {
+      const rows = [{ id: 1 }, { id: 2 }, { id: 3 }];
+      const mockGrid = createMockGrid(rows, [{ field: 'name' }]);
+      const plugin = new SelectionPlugin({ mode: 'row' });
+      plugin.attach(mockGrid);
+
+      const handled = plugin.onKeyDown(new KeyboardEvent('keydown', { key: 'A', ctrlKey: true }));
+
+      expect(handled).toBe(true);
+      expect(plugin.getSelectedRowIndices()).toEqual([0, 1, 2]);
+    });
+
+    it('should not select all with Ctrl+Shift+A', () => {
+      const rows = [{ id: 1 }, { id: 2 }, { id: 3 }];
+      const mockGrid = createMockGrid(rows, [{ field: 'name' }]);
+      const plugin = new SelectionPlugin({ mode: 'row' });
+      plugin.attach(mockGrid);
+
+      const handled = plugin.onKeyDown(new KeyboardEvent('keydown', { key: 'A', ctrlKey: true, shiftKey: true }));
+
+      expect(handled).toBe(false);
+      expect(plugin.getSelectedRowIndices()).toEqual([]);
+    });
+
     it('should select all rows with Ctrl+A in row mode', () => {
       const rows = [{ id: 1 }, { id: 2 }, { id: 3 }];
       const mockGrid = createMockGrid(rows, [{ field: 'name' }]);

@@ -166,6 +166,26 @@ describe('startPointerDrag', () => {
   // #region Threshold promotion
 
   describe('threshold promotion', () => {
+    it('cancels instead of promoting a buttonless pointermove', () => {
+      const { el } = makeCaptureTarget();
+      const onMove = vi.fn();
+      const onCancel = vi.fn();
+      const start = makePointerEvent('pointerdown', { clientX: 0, clientY: 0 });
+      startPointerDrag(start, el, { onMove, onEnd: vi.fn(), onCancel }, { threshold: 10 });
+
+      fire(
+        el,
+        makePointerEvent('pointermove', {
+          clientX: 15,
+          clientY: 0,
+          buttons: 0,
+        }),
+      );
+
+      expect(onCancel).toHaveBeenCalledTimes(1);
+      expect(onMove).not.toHaveBeenCalled();
+    });
+
     it('does NOT call onMove until movement >= threshold', () => {
       const { el } = makeCaptureTarget();
       const onMove = vi.fn();

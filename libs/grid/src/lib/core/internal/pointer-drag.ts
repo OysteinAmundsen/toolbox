@@ -86,7 +86,7 @@ export interface PointerDragHandlers {
    * an `Escape` keydown, or the returned `cancel()` function.
    * Also called when the pointer is released *before* promotion (tap / short press).
    */
-  onCancel?(): void;
+  onCancel?(event?: PointerEvent): void;
 }
 
 /**
@@ -186,6 +186,7 @@ export function startPointerDrag(
   const longPressDuration = options?.longPressDuration ?? 0;
   const longPressSlop = options?.longPressSlop ?? 8;
   const pointerId = startEvent.pointerId;
+  const startButtons = startEvent.buttons;
 
   // Re-entrancy guard — silently ignore duplicate drags on same element/pointer
   if (!_claimPointer(captureTarget, pointerId)) {
@@ -263,10 +264,10 @@ export function startPointerDrag(
     }
   }
 
-  function cancel(): void {
+  function cancel(event?: PointerEvent): void {
     if (done) return;
     teardown();
-    onCancel?.();
+    onCancel?.(event);
   }
 
   // #endregion
@@ -276,6 +277,10 @@ export function startPointerDrag(
   function onPointerMove(event: Event): void {
     const e = event as PointerEvent;
     if (e.pointerId !== pointerId || done) return;
+    if ((startButtons ?? 0) !== 0 && e.buttons === 0) {
+      cancel(e);
+      return;
+    }
 
     const dx = e.clientX - startX;
     const dy = e.clientY - startY;
@@ -285,7 +290,7 @@ export function startPointerDrag(
       if (longPressDuration > 0) {
         // Cancel entire drag if movement exceeds slop while waiting for long-press
         if (dist > longPressSlop) {
-          cancel();
+          cancel(e);
           return;
         }
         // Long-press not yet elapsed — swallow event, no onMove
@@ -307,20 +312,20 @@ export function startPointerDrag(
     if (wasPromoted) {
       onEnd(e);
     } else {
-      onCancel?.();
+      onCancel?.(e);
     }
   }
 
   function onPointerCancel(event: Event): void {
     const e = event as PointerEvent;
     if (e.pointerId !== pointerId || done) return;
-    cancel();
+    cancel(e);
   }
 
   function onLostCapture(event: Event): void {
     const e = event as PointerEvent;
     if (e.pointerId !== pointerId || done) return;
-    cancel();
+    cancel(e);
   }
 
   function onEscapeKey(event: Event): void {

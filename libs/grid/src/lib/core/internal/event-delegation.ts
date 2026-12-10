@@ -343,9 +343,13 @@ function handlePointerDown(grid: InternalGrid, renderRoot: HTMLElement, e: Point
         grid._pluginManager?.onCellMouseUp(event);
         dragState.set(grid, false);
       },
-      onCancel: () => {
+      onCancel: (cancelEvent) => {
         restoreTouchAction?.();
         restoreTouchAction = null;
+        if (dragState.get(grid)) {
+          const event = buildCellMouseEvent(grid, renderRoot, cancelEvent ?? e, 'mouseup');
+          grid._pluginManager?.onCellMouseUp(event);
+        }
         dragState.set(grid, false);
       },
     },

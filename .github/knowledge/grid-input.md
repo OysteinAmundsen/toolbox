@@ -38,6 +38,7 @@ Read order for "my gesture doesn't fire on touch": long-press priority policy (i
 - TENSION: the JS path is main-thread bound, so long tasks (heavy renderers) stall the glide where compositor scroll would not. Mitigate by keeping the scroll render path cheap, not by going native.
 - INVARIANT (#708, open): per-frame displacement MUST scale with elapsed time (`velocity * elapsed`), like the friction already does. Today `velocity * 16` → ~2x fling distance at 120 Hz, ~0.5x at 30 fps.
 - INVARIANT (#850): RTL horizontal scroll ranges are signed (`-maxScroll` to `0`); edge and touch/wheel boundary checks MUST use the grid element's resolved direction instead of LTR-only `0`/`positive max` comparisons.
+- INVARIANT (#852): listener setup and grid disconnect MUST clear touch gesture state, including `activePointerId`; stale pointer ids must not block later touch gestures after teardown or DOM listener re-creation.
 
 ## long-press priority policy (#307 / touch-input epic #302)
 

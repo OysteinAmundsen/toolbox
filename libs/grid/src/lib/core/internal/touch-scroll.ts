@@ -81,6 +81,7 @@ export function resetTouchState(state: TouchScrollState): void {
   state.lastX = null;
   state.lastTime = null;
   state.locked = false;
+  state.activePointerId = null;
 }
 
 /**
@@ -302,6 +303,8 @@ export function setupTouchScrollListeners(
   elements: TouchScrollElements,
   signal: AbortSignal,
 ): void {
+  resetTouchState(state);
+
   gridContentEl.addEventListener(
     'pointerdown',
     (e: PointerEvent) => {

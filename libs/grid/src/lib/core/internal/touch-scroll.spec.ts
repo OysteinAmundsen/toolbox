@@ -47,6 +47,9 @@ describe('touch-scroll', () => {
       expect(state.lastX).toBeNull();
       expect(state.lastTime).toBeNull();
       expect(state.locked).toBe(false);
+      state.activePointerId = 7;
+      resetTouchState(state);
+      expect(state.activePointerId).toBeNull();
     });
 
     it('should not reset velocity or momentumRaf', () => {
@@ -578,16 +581,15 @@ describe('touch-scroll', () => {
       );
       expect(state.startY).toBe(200);
 
-      // Abort and reset state
       controller.abort();
-      state.startY = null;
-      state.activePointerId = null;
 
-      // Dispatch again - should not update state
+      setupTouchScrollListeners(gridContentEl, state, elements, new AbortController().signal);
+
       gridContentEl.dispatchEvent(
         createPointerEvent('pointerdown', { clientX: 50, clientY: 300, pointerId: 2, pointerType: 'touch' }),
       );
-      expect(state.startY).toBeNull();
+      expect(state.activePointerId).toBe(2);
+      expect(state.startY).toBe(300);
     });
 
     it('should clean up state on pointercancel', () => {

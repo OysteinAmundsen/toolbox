@@ -475,6 +475,97 @@ describe('touch-scroll', () => {
       expect(state.momentumRaf).toBe(999);
       rafSpy.mockRestore();
     });
+
+    it('should scale momentum displacement with elapsed frame time', () => {
+      let now = 1000;
+      let frame: FrameRequestCallback | undefined;
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => {
+        frame = callback;
+        return 999;
+      });
+      state.velocityY = 2;
+      state.lastTime = now;
+
+      handleTouchEnd(state, elements);
+
+      now = 1008;
+      frame?.(now);
+
+      const decayRate = -Math.log(0.95) / 16;
+      const integratedDistance = 2 * ((1 - Math.pow(0.95, 8 / 16)) / decayRate);
+      expect(elements.fauxScrollbar.scrollTop).toBeCloseTo(
+        120 + integratedDistance,
+        5,
+      );
+      vi.restoreAllMocks();
+    });
+
+    it('should integrate momentum displacement across a delayed frame', () => {
+      let now = 1000;
+      let frame: FrameRequestCallback | undefined;
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => {
+        frame = callback;
+        return 999;
+      });
+      state.velocityY = 2;
+      state.lastTime = now;
+
+      handleTouchEnd(state, elements);
+
+      now = 1033;
+      frame?.(now);
+
+      const decayRate = -Math.log(0.95) / 16;
+      const integratedDistance = 2 * ((1 - Math.pow(0.95, 33 / 16)) / decayRate);
+      expect(elements.fauxScrollbar.scrollTop).toBeCloseTo(120 + integratedDistance, 5);
+      vi.restoreAllMocks();
+    });
+
+    it('should cap momentum displacement and decay after a delayed frame', () => {
+      let now = 1000;
+      let frame: FrameRequestCallback | undefined;
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => {
+        frame = callback;
+        return 999;
+      });
+      state.velocityY = 2;
+      state.lastTime = now;
+
+      handleTouchEnd(state, elements);
+
+      now = 1400;
+      frame?.(now);
+
+      const decay = Math.pow(0.95, 50 / 16);
+      const decayRate = -Math.log(0.95) / 16;
+      const integratedDistance = 2 * ((1 - decay) / decayRate);
+      expect(elements.fauxScrollbar.scrollTop).toBeCloseTo(120 + integratedDistance, 5);
+      expect(state.velocityY).toBeCloseTo(2 * decay, 5);
+      vi.restoreAllMocks();
+    });
+
+    it('should continue low-velocity momentum at 120 Hz', () => {
+      let now = 1000;
+      let frame: FrameRequestCallback | undefined;
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      const rafSpy = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => {
+        frame = callback;
+        return 999;
+      });
+      state.velocityY = 0.11;
+      state.lastTime = now;
+
+      handleTouchEnd(state, elements);
+
+      now = 1008;
+      frame?.(now);
+
+      expect(rafSpy).toHaveBeenCalledTimes(2);
+      vi.restoreAllMocks();
+    });
   });
 
   describe('setupTouchScrollListeners', () => {

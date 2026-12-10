@@ -250,21 +250,24 @@ function startMomentumScroll(state: TouchScrollState, elements: TouchScrollEleme
 
   const animate = () => {
     const now = performance.now();
-    const elapsed = now - lastFrameTime;
+    const elapsed = Math.min(now - lastFrameTime, 50);
     lastFrameTime = now;
 
     // Apply friction proportional to actual elapsed time.
     const frames = elapsed / 16;
     const decay = Math.pow(friction, frames);
+    const initialVelocityY = state.velocityY;
+    const initialVelocityX = state.velocityX;
     state.velocityY *= decay;
     state.velocityX *= decay;
 
-    // Convert velocity (px/ms) to per-frame scroll amount (~16ms per frame)
-    const scrollY = state.velocityY * 16;
-    const scrollX = state.velocityX * 16;
+    // Integrate the exponential velocity curve over the elapsed interval.
+    const decayRate = -Math.log(friction) / 16;
+    const scrollY = decayRate > 0 ? (initialVelocityY * (1 - decay)) / decayRate : 0;
+    const scrollX = decayRate > 0 ? (initialVelocityX * (1 - decay)) / decayRate : 0;
 
-    const movingY = Math.abs(scrollY) >= minFrameScroll;
-    const movingX = Math.abs(scrollX) >= minFrameScroll;
+    const movingY = Math.abs(state.velocityY * 16) >= minFrameScroll;
+    const movingX = Math.abs(state.velocityX * 16) >= minFrameScroll;
 
     // Only apply scroll when per-frame amount is visible (>= 1px).
     // Without this guard, a delayed rAF callback (e.g. 400ms gap from

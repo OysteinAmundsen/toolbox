@@ -217,6 +217,75 @@ describe('event-delegation', () => {
  * two halves of that contract, because a regression here is invisible until
  * someone tests on a real phone.
  */
+describe('pointer release delegation (#851)', () => {
+  let renderRoot: HTMLElement;
+  let bodyEl: HTMLElement;
+  let cell: HTMLElement;
+  let abortController: AbortController;
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    renderRoot = document.createElement('div');
+    renderRoot.className = 'tbw-grid-root';
+    bodyEl = document.createElement('div');
+    bodyEl.className = 'rows';
+    renderRoot.appendChild(bodyEl);
+    bodyEl.appendChild(createRow(0, 3));
+    document.body.appendChild(renderRoot);
+
+    cell = bodyEl.querySelector('.cell[data-row="0"][data-col="0"]') as HTMLElement;
+    renderRoot.setPointerCapture = vi.fn();
+    renderRoot.releasePointerCapture = vi.fn();
+    renderRoot.hasPointerCapture = vi.fn().mockReturnValue(true);
+    abortController = new AbortController();
+  });
+
+  afterEach(() => {
+    abortController.abort();
+    document.body.innerHTML = '';
+  });
+
+  it('dispatches mouse-up to a plugin that claimed an unpromoted fine-pointer press', () => {
+    const onCellMouseUp = vi.fn();
+    const grid = createMockGrid({
+      _bodyEl: bodyEl,
+      _pluginManager: {
+        onCellMouseDown: vi.fn(() => true),
+        onCellMouseMove: vi.fn(),
+        onCellMouseUp,
+      } as Partial<NonNullable<InternalGrid['_pluginManager']>> as InternalGrid['_pluginManager'],
+    } as Partial<InternalGrid>);
+    setupRootEventDelegation(grid, renderRoot, renderRoot, abortController.signal);
+
+    cell.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerId: 1,
+        pointerType: 'mouse',
+        bubbles: true,
+        cancelable: true,
+        clientX: 10,
+        clientY: 10,
+        button: 0,
+        buttons: 1,
+      }),
+    );
+    renderRoot.dispatchEvent(
+      new PointerEvent('pointerup', {
+        pointerId: 1,
+        pointerType: 'mouse',
+        bubbles: true,
+        cancelable: true,
+        clientX: 10,
+        clientY: 10,
+        button: 0,
+        buttons: 0,
+      }),
+    );
+
+    expect(onCellMouseUp).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('long-press → contextmenu priority (#306)', () => {
   let renderRoot: HTMLElement;
   let bodyEl: HTMLElement;

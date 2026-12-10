@@ -1264,6 +1264,7 @@ describe('RTL support', () => {
     beforeEach(() => {
       host = document.createElement('div');
       host.setAttribute('dir', 'rtl');
+      host.style.direction = 'rtl';
       host.innerHTML = `
         <div class="header-row">
           <div class="cell" data-field="a">A</div>

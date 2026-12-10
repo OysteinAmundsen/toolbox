@@ -37,6 +37,7 @@ Read order for "my gesture doesn't fire on touch": long-press priority policy (i
 - DECIDED (Nov 2026, maintainer): keep JS-driven touch scroll; NOT a candidate "improvement" to switch to native/compositor touch scrolling. WHY: perceived > measured performance (development-principles.instructions.md trade-off rules); native async scroll can outrun the row recycler and flash blank rows (AG Grid's failure mode), while the JS path renders before it moves. Revisit only with evidence that a native path is blank-free on 1M rows + heavy renderers.
 - TENSION: the JS path is main-thread bound, so long tasks (heavy renderers) stall the glide where compositor scroll would not. Mitigate by keeping the scroll render path cheap, not by going native.
 - INVARIANT (#708, open): per-frame displacement MUST scale with elapsed time (`velocity * elapsed`), like the friction already does. Today `velocity * 16` → ~2x fling distance at 120 Hz, ~0.5x at 30 fps.
+- INVARIANT (#850): RTL horizontal scroll ranges are signed (`-maxScroll` to `0`); edge and touch/wheel boundary checks MUST use the grid element's resolved direction instead of LTR-only `0`/`positive max` comparisons.
 
 ## long-press priority policy (#307 / touch-input epic #302)
 

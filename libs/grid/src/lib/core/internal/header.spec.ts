@@ -187,7 +187,7 @@ describe('renderHeader', () => {
       expect(cell.classList.contains('sortable')).toBe(true);
     });
 
-    it('makes sortable cells focusable', () => {
+    it('makes sortable cells keyboard focusable', () => {
       const g = makeGrid({ columns: [{ field: 'id', sortable: true }] });
       renderHeader(g);
       const cell = g._headerRowEl.querySelector('.cell');

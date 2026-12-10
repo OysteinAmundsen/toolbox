@@ -1116,15 +1116,8 @@ function scrubRenderedCell(cell: HTMLElement, needsSanitization: boolean): void 
  * Mark keyboard-navigable cells. Event handlers are wired by delegation in
  * `setupCellEventDelegation()`, so only tabindex is set here.
  */
-function applyCellTabIndex(cell: HTMLElement, col: ColumnInternal, rowData: any): void {
-  const isEditable = typeof col.editable === 'function' ? col.editable(rowData) : col.editable;
-  if (isEditable) {
-    cell.tabIndex = 0;
-  } else if (col.type === 'boolean') {
-    // Non-editable boolean cells must NOT toggle on space; they are read-only
-    // and only need a tabindex for focus navigation.
-    if (!cell.hasAttribute('tabindex')) cell.tabIndex = 0;
-  }
+function applyCellTabIndex(cell: HTMLElement, _col: ColumnInternal, _rowData: any): void {
+  cell.tabIndex = -1;
 }
 
 /**

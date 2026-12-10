@@ -351,6 +351,16 @@ The `mount-external-view` event dispatch failed for a cell.
 
 ---
 
+<div id="tbw065" />
+
+### TBW065 — Sort Handler Rejected
+
+An async `gridConfig.sortHandler` rejected, or resolved with something that is not an array. The grid keeps the previous sort: the rows, the sort indicator and `sortModel` are unchanged.
+
+**Fix:** Handle the failure in your handler if you want to show it to the user, then rethrow or return a sorted array. See [`GridConfig.sortHandler`](/grid/api/core/interfaces/gridconfig/) for the async contract.
+
+---
+
 ## Shell
 
 <div id="tbw070" />

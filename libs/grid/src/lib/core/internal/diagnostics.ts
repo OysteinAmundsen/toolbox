@@ -119,6 +119,8 @@ export const FORMAT_ERROR = 'TBW062' as const;
 export const VIEW_MOUNT_ERROR = 'TBW063' as const;
 /** External view event dispatch error. */
 export const VIEW_DISPATCH_ERROR = 'TBW064' as const;
+/** An async `sortHandler` rejected; the previous sort is kept. */
+export const SORT_HANDLER_ERROR = 'TBW065' as const;
 
 // --- Shell (070–079) ---
 /** Tool panel missing required id. */
@@ -207,6 +209,7 @@ export type DiagnosticCode =
   | typeof FORMAT_ERROR
   | typeof VIEW_MOUNT_ERROR
   | typeof VIEW_DISPATCH_ERROR
+  | typeof SORT_HANDLER_ERROR
   | typeof TOOL_PANEL_MISSING_ATTR
   | typeof NO_TOOL_PANELS
   | typeof TOOL_PANEL_NOT_FOUND

@@ -56,6 +56,9 @@ function makeGrid(opts: Partial<any> = {}) {
     _schedulerRenderHeader: () => {
       /* header render is mocked via vi.mock('./header') above */
     },
+    _schedulerRequestHeader: () => {
+      /* scheduled header phase; nothing to render in this mock */
+    },
     requestStateChange: () => {
       /* empty */
     },
@@ -64,9 +67,9 @@ function makeGrid(opts: Partial<any> = {}) {
       (() => {
         /* noop */
       }),
-    // Stand-in for #rebuildRowModel with no sort and no plugins: the source passes through.
+    // Stand-in for #rebuildRowModel with no plugins: the source passes through the core sort.
     _schedulerProcessRows: vi.fn(function (this: any) {
-      this._rows = this.sourceRows;
+      this._rows = this._sortState ? reapplyCoreSort(this, [...this.sourceRows]) : this.sourceRows;
     }),
     __events: events,
   };

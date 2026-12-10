@@ -32,7 +32,15 @@ import { animateRow, animateRowById, animateRows } from './internal/row-animatio
 import { resolveRowIdOrThrow, RowManager, tryResolveRowId } from './internal/row-manager';
 import { releasePooledRow } from './internal/row-teardown';
 import { invalidateCellCache, renderVisibleRows, syncHeaderRowCount } from './internal/rows';
-import { applySort, clearSort, reapplyCoreSort, toggleSort } from './internal/sorting';
+import {
+  applySort,
+  canSeedInitialSort,
+  cancelPendingSort,
+  clearSort,
+  reapplyCoreSort,
+  restoreSort,
+  toggleSort,
+} from './internal/sorting';
 import { addPluginStyles, injectStyles } from './internal/style-injector';
 import { getActiveGridTag, GRID_TAG_NAME, setActiveGridTag } from './internal/tag-registry';
 import {
@@ -2203,11 +2211,16 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     const baseRows = this.#rows;
 
     // Apply initialSort on first data load (no active sort and config specifies one)
-    if (!this._sortState && !this.#initialSortCleared && this.#effectiveConfig.initialSort) {
+    if (
+      !this._sortState &&
+      !this.#initialSortCleared &&
+      this.#effectiveConfig.initialSort &&
+      canSeedInitialSort(this)
+    ) {
       const { field, direction } = this.#effectiveConfig.initialSort;
       const col = (this._columns as ColumnConfig<T>[]).find((c) => c.field === field);
       if (col) {
-        this._sortState = { field, direction: direction === 'desc' ? -1 : 1 };
+        restoreSort(this, { field, direction: direction === 'desc' ? -1 : 1 });
       }
     }
 
@@ -3675,6 +3688,7 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
       this.#initialSortCleared = true;
       // Clear sort — the column may be gone; the event and announcement still name its field.
       if (sorted != null) clearSort(this, col ?? { field: sorted });
+      else cancelPendingSort(this);
     } else if (col) {
       // An explicit direction, or toggle through the header click cycle.
       if (direction) applySort(this, col, direction === 'desc' ? -1 : 1);

@@ -2943,6 +2943,16 @@ export interface GridConfig<TRow = any, TField extends string = ColumnFieldKey<T
    *
    * Return the sorted array (sync) or a Promise that resolves to it (async).
    *
+   * **Async handlers commit on success.** While a request is in flight the header cell is marked
+   * `aria-busy`; the sort indicator, `sortModel`, column state and `sort-change` change only when
+   * the latest request resolves. A newer sort or `grid.sort(null)` supersedes it. If it rejects,
+   * the previous sort stays and the grid logs `TBW065`. The resolved array is used as an
+   * **ordering** of the grid's own rows — matched by identity, else by row ID — so rows never
+   * appear or vanish; rows it does not contain go last. Later rebuilds (new `rows`, filters)
+   * reapply that order without calling the handler again. An async `initialSort` or restored
+   * column state keeps the previous sort (none on first load) until its request succeeds. The
+   * handler must not sort or clear the grid itself (e.g. call `grid.sort()`) before it returns.
+   *
    * @example
    * ```ts
    * // Replace the entire client-side sort engine with a custom stable sort
@@ -3337,7 +3347,8 @@ export interface SortState {
  * @param rows - Current row array to sort
  * @param sortState - Sort field and direction
  * @param columns - Column configurations (for accessing sortComparator)
- * @returns Sorted array (sync) or Promise resolving to sorted array (async)
+ * @returns Sorted array (sync) or Promise resolving to sorted array (async). An async result is
+ * applied as an ordering of the grid's own rows once it resolves; see {@link GridConfig.sortHandler}.
  *
  * @example
  * ```typescript

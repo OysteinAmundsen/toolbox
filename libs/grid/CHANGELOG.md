@@ -6,6 +6,34 @@
 
 * **grid:** keep equal single-column sort values in source order instead of inheriting the previous sort order ([#711](https://github.com/OysteinAmundsen/toolbox/issues/711)).
 
+## [3.14.0](https://github.com/OysteinAmundsen/toolbox/compare/grid-3.13.1...grid-3.14.0) (2026-12-10)
+
+
+### Features
+
+* **filtering:** add cascading filter values ([#995](https://github.com/OysteinAmundsen/toolbox/issues/995)) ([#997](https://github.com/OysteinAmundsen/toolbox/issues/997)) ([d383e3a](https://github.com/OysteinAmundsen/toolbox/commit/d383e3abc60a03a8f945d50e37439db24978c658))
+* **filtering:** expose cascading filter values ([#1003](https://github.com/OysteinAmundsen/toolbox/issues/1003)) ([#1006](https://github.com/OysteinAmundsen/toolbox/issues/1006)) ([675975d](https://github.com/OysteinAmundsen/toolbox/commit/675975de408ea98902ecff666b124565e38821aa))
+
+
+### Bug Fixes
+
+* **clipboard/selection:** honor Caps Lock for shortcuts ([#966](https://github.com/OysteinAmundsen/toolbox/issues/966)) ([#994](https://github.com/OysteinAmundsen/toolbox/issues/994)) ([941ca77](https://github.com/OysteinAmundsen/toolbox/commit/941ca774a2a14af943d419503fa9765d062ea600))
+* **clipboard:** distinguish clipboard payload origins ([#1001](https://github.com/OysteinAmundsen/toolbox/issues/1001)) ([#1002](https://github.com/OysteinAmundsen/toolbox/issues/1002)) ([0eca48b](https://github.com/OysteinAmundsen/toolbox/commit/0eca48b6154e982333641cb50883984185d86e50)), closes [#1000](https://github.com/OysteinAmundsen/toolbox/issues/1000)
+* **context-menu:** restore default actions ([#777](https://github.com/OysteinAmundsen/toolbox/issues/777)) ([#991](https://github.com/OysteinAmundsen/toolbox/issues/991)) ([3a5051b](https://github.com/OysteinAmundsen/toolbox/commit/3a5051bc3f804da5b1c7f945c6d92a8c0648a926))
+* **export:** export data rows only ([#776](https://github.com/OysteinAmundsen/toolbox/issues/776)) ([#988](https://github.com/OysteinAmundsen/toolbox/issues/988)) ([e183c89](https://github.com/OysteinAmundsen/toolbox/commit/e183c892c0a61d52c7d37d3ed1d645cfe1726bf9))
+* **export:** produce valid Excel XML for special values ([#778](https://github.com/OysteinAmundsen/toolbox/issues/778)) ([#992](https://github.com/OysteinAmundsen/toolbox/issues/992)) ([6ae132d](https://github.com/OysteinAmundsen/toolbox/commit/6ae132d8e9892ea7dcd905467f5ca6e2b775660b))
+* **filtering:** prevent stale async filter results ([#765](https://github.com/OysteinAmundsen/toolbox/issues/765)) ([#987](https://github.com/OysteinAmundsen/toolbox/issues/987)) ([ce613f7](https://github.com/OysteinAmundsen/toolbox/commit/ce613f78c079f7c5ed08caed0779b2d18d1b0b92))
+* **filtering:** restore filter panel keyboard focus ([#857](https://github.com/OysteinAmundsen/toolbox/issues/857)) ([#993](https://github.com/OysteinAmundsen/toolbox/issues/993)) ([4298861](https://github.com/OysteinAmundsen/toolbox/commit/4298861c320abef08e50578258e2110353ddb13e))
+* **grid:** clear stale recycled row heights ([#730](https://github.com/OysteinAmundsen/toolbox/issues/730)) ([#1004](https://github.com/OysteinAmundsen/toolbox/issues/1004)) ([c06ecb2](https://github.com/OysteinAmundsen/toolbox/commit/c06ecb2a862abc83d887d7269044d7526c9a8012))
+* **grid:** clear stale updates across grid disconnect ([#750](https://github.com/OysteinAmundsen/toolbox/issues/750)) ([#999](https://github.com/OysteinAmundsen/toolbox/issues/999)) ([e822a4d](https://github.com/OysteinAmundsen/toolbox/commit/e822a4db6be5518b3582ac9243a8b1cfb0432254))
+* **grid:** dispatch mouse-up for cancelled cell press ([#851](https://github.com/OysteinAmundsen/toolbox/issues/851)) ([#1008](https://github.com/OysteinAmundsen/toolbox/issues/1008)) ([a46b172](https://github.com/OysteinAmundsen/toolbox/commit/a46b1729c034592b63944ae39b98d3a587103f72))
+* **grid:** honor RTL scroll direction ([#850](https://github.com/OysteinAmundsen/toolbox/issues/850)) ([#1005](https://github.com/OysteinAmundsen/toolbox/issues/1005)) ([c182802](https://github.com/OysteinAmundsen/toolbox/commit/c182802ae50ade9212bdc0e091127fa3cf7de2cd))
+* **grid:** keep virtual cells out of tab order ([#881](https://github.com/OysteinAmundsen/toolbox/issues/881)) ([#1009](https://github.com/OysteinAmundsen/toolbox/issues/1009)) ([6dea2ec](https://github.com/OysteinAmundsen/toolbox/commit/6dea2ecb15b9b3401ab9f318b0667ff3dfefc06a))
+* **grid:** prevent resize tap and abort state leaks ([#728](https://github.com/OysteinAmundsen/toolbox/issues/728)) ([#996](https://github.com/OysteinAmundsen/toolbox/issues/996)) ([f15f0fe](https://github.com/OysteinAmundsen/toolbox/commit/f15f0feb263ce020d1e8ebe586c5df404348482a))
+* **grid:** reobserve row height after pool replacement ([#727](https://github.com/OysteinAmundsen/toolbox/issues/727)) ([#990](https://github.com/OysteinAmundsen/toolbox/issues/990)) ([b735111](https://github.com/OysteinAmundsen/toolbox/commit/b7351112027d2f9d3e5a68701346dc1f7e6ab9ef))
+* **grid:** reset touch state after teardown ([#852](https://github.com/OysteinAmundsen/toolbox/issues/852)) ([#1007](https://github.com/OysteinAmundsen/toolbox/issues/1007)) ([c7343e3](https://github.com/OysteinAmundsen/toolbox/commit/c7343e302611938a103a7ad013af3c74bc2b8a89))
+* **grid:** skip synthetic rows in rowHeight callbacks ([#729](https://github.com/OysteinAmundsen/toolbox/issues/729)) ([#998](https://github.com/OysteinAmundsen/toolbox/issues/998)) ([2557ffb](https://github.com/OysteinAmundsen/toolbox/commit/2557ffb87541bbb67c54f416b83f580919627c79))
+
 ## [3.13.1](https://github.com/OysteinAmundsen/toolbox/compare/grid-3.13.0...grid-3.13.1) (2026-12-04)
 
 

@@ -1,5 +1,5 @@
 {
-  "libs/grid": "3.13.1",
+  "libs/grid": "3.14.0",
   "libs/grid-angular": "2.7.0",
   "libs/grid-react": "2.6.9",
   "libs/grid-vue": "2.7.0"

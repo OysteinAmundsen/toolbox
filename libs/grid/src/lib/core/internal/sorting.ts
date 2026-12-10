@@ -8,6 +8,16 @@ import type { ColumnConfig, GridHost, InternalGrid, SortHandler, SortState } fro
 import { announce, getA11yMessage } from './aria';
 import { accessorCacheRevision, createFieldReader, isPlainField, resolveCellValue } from './value-accessor';
 
+interface SortRollbackSnapshot {
+  request: symbol;
+  sortState: SortState | null;
+  rows: unknown[];
+  pending: boolean;
+  resolvedRows?: unknown[];
+}
+
+const sortRollbackSnapshots = new WeakMap<object, SortRollbackSnapshot>();
+
 /**
  * Default comparator used when no column-level `sortComparator` is configured.
  * Pushes `null`/`undefined`, `NaN`, and invalid `Date` values to the start and
@@ -255,6 +265,18 @@ function rerenderSortedRows(grid: GridHost): void {
   grid.refreshVirtualWindow(true);
 }
 
+function restoreSortAfterRejection<T>(grid: GridHost<T> | InternalGrid<T>, snapshot: SortRollbackSnapshot): void {
+  if (sortRollbackSnapshots.get(grid)?.request !== snapshot.request) return;
+
+  grid._sortState = snapshot.sortState;
+  grid._rows = snapshot.rows as T[];
+  grid.__rowRenderEpoch++;
+  for (const row of grid._rowPool) row.__epoch = -1;
+  grid._schedulerRenderHeader();
+  grid.refreshVirtualWindow(true);
+  sortRollbackSnapshots.delete(grid);
+}
+
 /**
  * Apply sort result to grid and update UI.
  * Called after sync or async sort completes.
@@ -327,6 +349,7 @@ export function toggleSort(grid: GridHost, col: ColumnConfig<any>): void {
  * `sort-change` event.
  */
 export function clearSort(grid: GridHost, col: ColumnConfig): void {
+  sortRollbackSnapshots.delete(grid);
   grid._sortState = null;
   // When row-model plugins are active (grouping, tree, etc.), delegate to the render scheduler:
   // RenderPhase.ROWS = 4 rebuilds the row model, which skips reapplyCoreSort when `_sortState` is
@@ -351,6 +374,13 @@ export function reapplyCoreSort<T>(grid: InternalGrid<T>, rows: T[]): T[] {
 
   const handler: SortHandler<any> = grid.effectiveConfig?.sortHandler ?? builtInSort;
 
+  const rollback = sortRollbackSnapshots.get(grid);
+  if (rollback?.resolvedRows) {
+    sortRollbackSnapshots.delete(grid);
+    return rollback.resolvedRows as T[];
+  }
+  if (rollback?.pending) return rows;
+
   // Reference equality gate: builtInSort is public API and must not mutate its input,
   // but internally we can bypass the copy when we know the caller already made one.
   // Do NOT replace with duck-typing or string comparison — the identity check is intentional.
@@ -366,7 +396,31 @@ export function reapplyCoreSort<T>(grid: InternalGrid<T>, rows: T[]): T[] {
   }
 
   const result = handler(rows, grid._sortState, grid._columns as ColumnConfig<any>[]);
-  if (result && typeof (result as Promise<unknown[]>).then === 'function') return rows;
+  if (result && typeof (result as Promise<unknown[]>).then === 'function') {
+    if (rollback?.pending) return rows;
+
+    const snapshot: SortRollbackSnapshot =
+      rollback ??
+      ({
+        request: Symbol('sort'),
+        sortState: grid._sortState,
+        rows: grid._rows,
+        pending: true,
+      } as SortRollbackSnapshot);
+    snapshot.pending = true;
+    sortRollbackSnapshots.set(grid, snapshot);
+
+    (result as Promise<unknown[]>).then(
+      (sortedRows) => {
+        if (sortRollbackSnapshots.get(grid)?.request !== snapshot.request) return;
+        snapshot.pending = false;
+        snapshot.resolvedRows = sortedRows;
+        grid._requestSchedulerPhase?.(4);
+      },
+      () => restoreSortAfterRejection(grid, snapshot),
+    );
+    return rows;
+  }
   return result as T[];
 }
 
@@ -402,12 +456,21 @@ function rowsInSourceOrder<T>(grid: GridHost<T>): T[] {
  */
 export function applySort(grid: GridHost, col: ColumnConfig<any>, dir: 1 | -1): void {
   const previousSort = grid._sortState;
+  const previousRows = grid._rows;
+  const snapshot: SortRollbackSnapshot = {
+    request: Symbol('sort'),
+    sortState: previousSort,
+    rows: previousRows,
+    pending: false,
+  };
+  sortRollbackSnapshots.set(grid, snapshot);
   grid._sortState = { field: col.field, direction: dir };
 
   // When row-model plugins are active, delegate to the render scheduler.
   // #rebuildRowModel will call reapplyCoreSort on the base rows, then processRows
   // rebuilds groups/trees on the sorted data.
   if (hasRowStructurePlugins(grid)) {
+    snapshot.pending = false;
     // RenderPhase.ROWS = 4
     grid._requestSchedulerPhase(4);
     emitSortChange(grid, col, dir);
@@ -436,6 +499,7 @@ export function applySort(grid: GridHost, col: ColumnConfig<any>, dir: 1 | -1): 
     grid._rows = needsSourceOrder ? input : input.slice();
     executeBuiltInSortInPlace(grid._rows as any[], col.field, dir, columns);
     grid.__sortEpoch = sortRevision;
+    sortRollbackSnapshots.delete(grid);
     finalizeSortResult(grid, grid._rows, col, dir);
     return;
   }
@@ -448,11 +512,18 @@ export function applySort(grid: GridHost, col: ColumnConfig<any>, dir: 1 | -1): 
   // Handle async (Promise) or sync result
   if (result && typeof (result as Promise<unknown[]>).then === 'function') {
     // Async handler - wait for result
-    (result as Promise<unknown[]>).then((sortedRows) => {
-      finalizeSortResult(grid, sortedRows, col, dir);
-    });
+    snapshot.pending = true;
+    (result as Promise<unknown[]>).then(
+      (sortedRows) => {
+        if (sortRollbackSnapshots.get(grid)?.request !== snapshot.request) return;
+        sortRollbackSnapshots.delete(grid);
+        finalizeSortResult(grid, sortedRows, col, dir);
+      },
+      () => restoreSortAfterRejection(grid, snapshot),
+    );
   } else {
     // Sync handler - apply immediately
+    sortRollbackSnapshots.delete(grid);
     finalizeSortResult(grid, result as unknown[], col, dir);
   }
 }

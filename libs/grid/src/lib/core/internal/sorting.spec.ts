@@ -419,6 +419,96 @@ describe('applySort', () => {
     expect(g._rows.map((r: any) => r.id)).toEqual([1, 2, 3]);
   });
 
+  it('restores the prior sort state and rows when an async sort rejects', async () => {
+    const g = makeGrid();
+
+    applySort(g, g._columns[0], 1);
+    const priorSort = { ...g._sortState };
+    const priorRows = g._rows;
+
+    let rejectSort!: (reason?: unknown) => void;
+    g.effectiveConfig = {
+      sortHandler: vi.fn(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectSort = reject;
+          }),
+      ),
+    };
+
+    applySort(g, g._columns[0], -1);
+    rejectSort(new Error('sort failed'));
+    await Promise.resolve();
+
+    expect(g._sortState).toEqual(priorSort);
+    expect(g._rows).toBe(priorRows);
+  });
+
+  it('restores the prior state when a delegated async sort rejects', async () => {
+    const g = makeGrid({
+      _pluginManager: { _hasRowStructurePlugins: true },
+    });
+    const priorSort = g._sortState;
+    const priorRows = g._rows;
+    let rejectSort!: (reason?: unknown) => void;
+    g.effectiveConfig = {
+      sortHandler: vi.fn(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectSort = reject;
+          }),
+      ),
+    };
+
+    applySort(g, g._columns[0], 1);
+    reapplyCoreSort(g, [...priorRows]);
+    rejectSort(new Error('delegated sort failed'));
+    await Promise.resolve();
+
+    expect(g._sortState).toEqual(priorSort);
+    expect(g._rows).toBe(priorRows);
+  });
+
+  it('invalidates a pending async sort when the sort is cleared', async () => {
+    const g = makeGrid();
+    let resolveSort!: (rows: any[]) => void;
+    g.effectiveConfig = {
+      sortHandler: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveSort = resolve;
+          }),
+      ),
+    };
+
+    applySort(g, g._columns[0], 1);
+    clearSort(g, g._columns[0]);
+    resolveSort([{ id: 1 }, { id: 2 }, { id: 3 }]);
+    await Promise.resolve();
+
+    expect(g._sortState).toBeNull();
+    expect(g._rows.map((r: any) => r.id)).toEqual([3, 1, 2]);
+  });
+
+  it('does not invoke a delegated async sortHandler again while the first request is pending', () => {
+    const g = makeGrid({
+      _pluginManager: { _hasRowStructurePlugins: true },
+    });
+    const sortHandler = vi.fn(
+      () =>
+        new Promise((_resolve, _reject) => {
+          /* intentionally pending */
+        }),
+    );
+    g.effectiveConfig = { sortHandler };
+
+    applySort(g, g._columns[0], 1);
+    reapplyCoreSort(g, [...g._rows]);
+    reapplyCoreSort(g, [...g._rows]);
+
+    expect(sortHandler).toHaveBeenCalledOnce();
+  });
+
   it('emits sort-change to BOTH the DOM and the plugin event bus', () => {
     // Regression: ServerSidePlugin (and other plugins) subscribe to sort-change via
     // `this.on(...)`, which listens on the plugin event bus — not DOM events.

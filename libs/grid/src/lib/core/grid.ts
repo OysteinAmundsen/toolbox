@@ -38,6 +38,7 @@ import { getActiveGridTag, GRID_TAG_NAME, setActiveGridTag } from './internal/ta
 import {
   cancelMomentum,
   createTouchScrollState,
+  resetTouchState,
   setupTouchScrollListeners,
   setupWheelScrollListeners,
   type TouchScrollState,
@@ -1497,6 +1498,7 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
 
     // Cancel any ongoing touch momentum animation
     cancelMomentum(this.#touchState);
+    resetTouchState(this.#touchState);
 
     // Abort all event listeners (internal + document-level)
     // This cleans up all listeners added with { signal } option

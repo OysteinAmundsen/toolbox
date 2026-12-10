@@ -6,6 +6,8 @@
 
 import type { ColumnConfig, GridHost, InternalGrid, SortHandler, SortState } from '../types';
 import { announce, getA11yMessage } from './aria';
+import { SORT_HANDLER_ERROR, warnDiagnostic } from './diagnostics';
+import { tryResolveRowId } from './row-manager';
 import { accessorCacheRevision, createFieldReader, isPlainField, resolveCellValue } from './value-accessor';
 
 /**
@@ -72,7 +74,8 @@ export function defaultComparator(a: unknown, b: unknown): number {
  * import type { SortHandler } from '@toolbox-web/grid';
  *
  * const customSort: SortHandler<Employee> = (rows, state, columns) => {
- *   // Server-side sort for the "salary" column, client-side for everything else
+ *   // Server-side sort for the "salary" column, client-side for everything else.
+ *   // The response is used as an ordering of the grid's rows (matched by row ID).
  *   if (state.field === 'salary') {
  *     return fetch(`/api/employees?sort=${state.field}&dir=${state.direction}`)
  *       .then(res => res.json());
@@ -256,14 +259,12 @@ function rerenderSortedRows(grid: GridHost): void {
 }
 
 /**
- * Apply sort result to grid and update UI.
- * Called after sync or async sort completes.
+ * Apply a sync sort result to grid and update UI.
  */
 function finalizeSortResult<T>(grid: GridHost<T>, sortedRows: T[], col: ColumnConfig<T>, dir: 1 | -1): void {
   grid._rows = sortedRows;
   // A direct sort only reorders: advance the row-model key's sort slots (#710) unless another
-  // input (e.g. a pending row mutation) is still unprocessed. This also preserves async
-  // (server) results, which a rebuild cannot reproduce.
+  // input (e.g. a pending row mutation) is still unprocessed.
   grid._markRowModelCurrent?.(true);
   rerenderSortedRows(grid);
   emitSortChange(grid, col, dir);
@@ -312,12 +313,226 @@ function hasRowStructurePlugins(grid: GridHost): boolean {
 }
 
 /**
+ * Rebuild the row model for the current `_sortState`. Row-structure plugins (grouping, tree, …)
+ * rebuild through the scheduler — RenderPhase.ROWS = 4 runs reapplyCoreSort on the base rows, then
+ * processRows. Otherwise rebuild synchronously from the source rather than restoring a snapshot:
+ * plugin row processing keeps filtered membership and editing's active row, and the source keeps
+ * its own objects when a custom `sortHandler` returned fresh ones (#714).
+ */
+function rebuildSortedView(grid: GridHost): void {
+  if (hasRowStructurePlugins(grid)) grid._requestSchedulerPhase(4);
+  else {
+    grid._schedulerProcessRows();
+    rerenderSortedRows(grid);
+  }
+}
+
+// #region Async sortHandler — commit on success (#743, #917)
+/** Result positions of one row: a single index, or every index when the row repeats. */
+type Ranks = number | number[];
+
+/** An async result kept as ranks per row, so rebuilds reapply it without calling the handler. */
+interface SortOrder {
+  state: SortState;
+  result: unknown[];
+  byRow: Map<unknown, Ranks>;
+  /** Built on the first row that is not one of the result's objects (e.g. the server sent copies). */
+  byId?: Map<string, Ranks>;
+  /** The `getRowId` and `accessorCacheRevision` that `byId` was built with; either changing rebuilds it. */
+  idOf?: unknown;
+  idRevision?: number;
+  /** A sync result handed to the next rebuild only: the source rows it was computed from. */
+  source?: unknown[];
+  /** `accessorCacheRevision` when the one-shot result was computed; an in-place update moves it. */
+  revision?: number;
+}
+
+/** Per-grid async bookkeeping. `_sortState` only ever holds the committed sort. */
+interface AsyncSort {
+  /** Token of the latest in-flight request: any other request that settles is stale. */
+  request?: symbol;
+  /** Sort the in-flight request commits on success; the header marks it busy. */
+  pending?: SortState;
+  /** Sort set by `initialSort` or `applyState` and not applied yet; an async one is requested. */
+  restored?: SortState;
+  /** Sort the rows on screen reflect; it stays in place while a restored async sort is pending. */
+  committed?: SortState | null;
+  /** Restored sort whose request rejected; `initialSort` is not seeded again after it. */
+  failed?: SortState;
+  /** The user picked a sort, so `initialSort` is not seeded again. */
+  sorted?: boolean;
+  order?: SortOrder;
+}
+
+const asyncSorts = new WeakMap<object, AsyncSort>();
+
+function asyncSortOf(grid: object): AsyncSort {
+  let s = asyncSorts.get(grid);
+  if (!s) asyncSorts.set(grid, (s = {}));
+  return s;
+}
+
+function sameSort(a: SortState | null | undefined, b: SortState | null | undefined): boolean {
+  return !!a && !!b && a.field === b.field && a.direction === b.direction;
+}
+
+function isPromise(value: unknown): value is Promise<unknown[]> {
+  return !!value && typeof (value as Promise<unknown[]>).then === 'function';
+}
+
+/** The sort an in-flight async request will commit, if any. */
+export function pendingSort(grid: object): SortState | undefined {
+  return asyncSorts.get(grid)?.pending;
+}
+
+/** Drop the in-flight async request, if any, without touching the committed sort. */
+export function cancelPendingSort(grid: InternalGrid): void {
+  const s = asyncSorts.get(grid);
+  if (!s?.pending) return;
+  s.request = s.pending = undefined;
+  grid._schedulerRequestHeader();
+}
+
+/**
+ * Whether `initialSort` may be seeded: not once the user has sorted, while a request is in flight
+ * (an async sort leaves `_sortState` alone until it commits), or after a restored request failed.
+ */
+export function canSeedInitialSort(grid: object): boolean {
+  const s = asyncSorts.get(grid);
+  return !s?.sorted && !s?.pending && !s?.failed;
+}
+
+/**
+ * Set a sort restored by `initialSort` or `applyState`; it supersedes any other request in flight,
+ * and may retry one that failed. The next rebuild applies it as before; with an async handler that
+ * rebuild requests it instead, and it commits only on success.
+ */
+export function restoreSort(grid: InternalGrid, state: SortState | null): void {
+  const s = asyncSortOf(grid);
+  if (!sameSort(state, s.pending)) cancelPendingSort(grid);
+  s.failed = undefined;
+  // A cleared sort cannot fail: it is committed at once, so a later async restore keeps it.
+  if (!state) {
+    s.sorted = false;
+    s.committed = null;
+  }
+  grid._sortState = state;
+  s.restored = state ?? undefined;
+}
+
+/** Record that the rows now reflect `state`: it is committed, and no longer an unapplied restore. */
+function markApplied(s: AsyncSort | undefined, state: SortState | null): void {
+  if (!s) return;
+  s.committed = state;
+  if (s.restored === state) s.restored = undefined;
+}
+
+/** Keep the committed sort while a restored async sort is pending, and sort `rows` by it. */
+function keepCommittedSort<T>(grid: InternalGrid<T>, s: AsyncSort, rows: T[]): T[] {
+  grid._sortState = s.committed ?? null;
+  return grid._sortState ? reapplyCoreSort(grid, rows) : rows;
+}
+
+function addRank<K>(map: Map<K, Ranks>, key: K, index: number): void {
+  const ranks = map.get(key);
+  if (ranks === undefined) map.set(key, index);
+  else if (typeof ranks === 'number') map.set(key, [ranks, index]);
+  else ranks.push(index);
+}
+
+function toSortOrder(state: SortState, result: unknown[], source?: unknown[]): SortOrder {
+  const byRow = new Map<unknown, Ranks>();
+  // A one-shot result is handed over as is; only a kept order needs ranks.
+  if (!source) result.forEach((row, i) => addRank(byRow, row, i));
+  return { state, result, byRow, source, revision: accessorCacheRevision };
+}
+
+/** The first of `ranks` that is still free in `placed`. */
+function freeRank(ranks: Ranks | undefined, placed: unknown[]): number | undefined {
+  if (typeof ranks === 'number') return placed[ranks] === undefined ? ranks : undefined;
+  return ranks?.find((i) => placed[i] === undefined);
+}
+
+/**
+ * Order `rows` by a committed result: by row identity, else by row ID. Rows the result does not
+ * contain keep their relative order after the ranked ones, so no row appears or vanishes.
+ */
+function applySortOrder<T>(grid: InternalGrid<T>, rows: T[], order: SortOrder): T[] {
+  const getRowId = grid.effectiveConfig?.getRowId as ((row: unknown) => string) | undefined;
+  const placed: T[] = [];
+  const rest: T[] = [];
+  for (const row of rows) {
+    // A repeated row takes its next free position. A row the result holds as a copy, or whose
+    // identity positions are all taken, falls back to its row ID.
+    let rank = freeRank(order.byRow.get(row), placed);
+    if (rank === undefined) {
+      let byId = order.byId;
+      // Row IDs can change in place (`updateRow`), and any in-place update moves the revision.
+      if (!byId || order.idOf !== getRowId || order.idRevision !== accessorCacheRevision) {
+        const ids = (byId = order.byId = new Map<string, Ranks>());
+        order.idOf = getRowId;
+        order.idRevision = accessorCacheRevision;
+        order.result.forEach((r, i) => {
+          const id = tryResolveRowId(r, getRowId);
+          if (id !== undefined) addRank(ids, id, i);
+        });
+      }
+      const id = tryResolveRowId(row, getRowId);
+      if (id !== undefined) rank = freeRank(byId.get(id), placed);
+    }
+    if (rank === undefined) rest.push(row);
+    else placed[rank] = row;
+  }
+  const sorted: T[] = [];
+  // `placed` is sparse: for…of yields its holes as undefined.
+  for (const row of placed) if (row !== undefined) sorted.push(row);
+  return rest.length ? sorted.concat(rest) : sorted;
+}
+
+/**
+ * Track an async request. Only the latest request may settle: on success it commits its sort and
+ * order; on rejection the committed sort is left as it is, so there is nothing to roll back.
+ */
+function requestAsyncSort(grid: GridHost, s: AsyncSort, state: SortState, result: Promise<unknown[]>): void {
+  const request = (s.request = Symbol());
+  s.pending = state;
+  const fail = (reason: unknown) => {
+    if (s.request !== request) return;
+    s.request = s.pending = undefined;
+    if (sameSort(s.restored, state)) s.failed = state;
+    grid._schedulerRequestHeader();
+    warnDiagnostic(
+      SORT_HANDLER_ERROR,
+      `sortHandler failed for "${state.field}" (${String(reason)}); kept the previous sort.`,
+      grid.id,
+    );
+  };
+  result.then((rows) => {
+    if (!Array.isArray(rows)) return fail('not an array');
+    if (s.request !== request) return;
+    s.request = s.pending = s.restored = undefined;
+    s.committed = state;
+    s.order = toSortOrder(state, rows);
+    grid._sortState = state;
+    grid.__sortEpoch = undefined;
+    rebuildSortedView(grid);
+    // The direct rebuild emits `data-change` synchronously; a listener may have cleared the sort
+    // (dropping this record) or committed a newer one, and that change has announced itself.
+    if (asyncSorts.get(grid) !== s || s.committed !== state) return;
+    emitSortChange(grid, grid._columns.find((c) => c.field === state.field) ?? { field: state.field }, state.direction);
+  }, fail);
+}
+// #endregion
+
+/**
  * Cycle sort state for a column: none -> ascending -> descending -> none.
  * Restores original row order when clearing sort.
  */
 export function toggleSort(grid: GridHost, col: ColumnConfig<any>): void {
-  if (!grid._sortState || grid._sortState.field !== col.field) applySort(grid, col, 1);
-  else if (grid._sortState.direction === 1) applySort(grid, col, -1);
+  // Cycle from the request in flight, if any: it is what the header shows as busy.
+  const current = pendingSort(grid) ?? grid._sortState;
+  if (!current || current.field !== col.field) applySort(grid, col, 1);
+  else if (current.direction === 1) applySort(grid, col, -1);
   else grid.sort(null);
 }
 
@@ -327,46 +542,71 @@ export function toggleSort(grid: GridHost, col: ColumnConfig<any>): void {
  * `sort-change` event.
  */
 export function clearSort(grid: GridHost, col: ColumnConfig): void {
+  // Invalidate the request in flight first: its callbacks hold the record, not the map entry.
+  const s = asyncSorts.get(grid);
+  if (s) s.request = s.pending = undefined;
+  asyncSorts.delete(grid);
   grid._sortState = null;
-  // When row-model plugins are active (grouping, tree, etc.), delegate to the render scheduler:
-  // RenderPhase.ROWS = 4 rebuilds the row model, which skips reapplyCoreSort when `_sortState` is
-  // null, then runs processRows to rebuild groups. Direct `_rows` manipulation would corrupt them.
-  if (hasRowStructurePlugins(grid)) grid._requestSchedulerPhase(4);
-  else {
-    // Rebuild synchronously from the source rather than restoring a snapshot: plugin row
-    // processing keeps filtered membership and editing's active row, and the source keeps its own
-    // objects when a custom/async `sortHandler` returned fresh ones (#714).
-    grid._schedulerProcessRows();
-    rerenderSortedRows(grid);
-  }
+  rebuildSortedView(grid);
   emitSortChange(grid, col, 0);
 }
 
 /**
- * Re-apply the current core sort to rows during #rebuildRowModel.
- * Returns rows unchanged if no core sort is active or handler is async.
+ * Re-apply the committed core sort to rows during #rebuildRowModel. A committed async result is
+ * reapplied as its remembered order; the handler is never called again for it (#743).
  */
 export function reapplyCoreSort<T>(grid: InternalGrid<T>, rows: T[]): T[] {
-  if (!grid._sortState) return rows;
+  const state = grid._sortState;
+  if (!state) {
+    markApplied(asyncSorts.get(grid), null);
+    return rows;
+  }
+
+  const s = asyncSorts.get(grid);
+  if (s) {
+    const order = s.order;
+    if (order && sameSort(order.state, state)) {
+      if (!order.source) {
+        markApplied(s, state);
+        return applySortOrder(grid, rows, order);
+      }
+      s.order = undefined;
+      // A sync result from `applySort`: hand it over as is, as the handler's output always was —
+      // unless the rows changed since (source replaced, or updated in place), in which case the
+      // handler sorts the current rows below.
+      if (order.source === grid.sourceRows && order.revision === accessorCacheRevision) {
+        markApplied(s, state);
+        return order.result as T[];
+      }
+    }
+    // A restored sort whose request is in flight stays uncommitted.
+    if (s.restored === state && sameSort(s.pending, state)) return keepCommittedSort(grid, s, rows);
+  }
 
   const handler: SortHandler<any> = grid.effectiveConfig?.sortHandler ?? builtInSort;
+  let result: unknown[] | Promise<unknown[]> = rows;
 
   // Reference equality gate: builtInSort is public API and must not mutate its input,
   // but internally we can bypass the copy when we know the caller already made one.
   // Do NOT replace with duck-typing or string comparison — the identity check is intentional.
   if (handler === builtInSort) {
     // Fast path: caller (#rebuildRowModel) already passed a copy of #rows.
-    executeBuiltInSortInPlace(
-      rows,
-      grid._sortState!.field,
-      grid._sortState!.direction,
-      grid._columns as ColumnConfig<any>[],
-    );
+    executeBuiltInSortInPlace(rows, state.field, state.direction, grid._columns as ColumnConfig<any>[]);
+  } else result = handler(rows, state, grid._columns as ColumnConfig<any>[]);
+
+  if (isPromise(result)) {
+    if (s?.restored === state) {
+      // `initialSort` / `applyState` with an async handler: request it; it commits on success.
+      // The handler may have sorted `rows` in place, so the uncommitted view starts from the source.
+      requestAsyncSort(grid as GridHost<T>, s, state, result);
+      return keepCommittedSort(grid, s, [...grid.sourceRows]);
+    }
+    // Not a sort core commits (e.g. Tree drives `_sortState` for its indicator and sorts its own
+    // levels): keep the rows, and never leave the rejection unhandled.
+    result.then(undefined, () => undefined);
     return rows;
   }
-
-  const result = handler(rows, grid._sortState, grid._columns as ColumnConfig<any>[]);
-  if (result && typeof (result as Promise<unknown[]>).then === 'function') return rows;
+  markApplied(s, state);
   return result as T[];
 }
 
@@ -394,32 +634,48 @@ function rowsInSourceOrder<T>(grid: GridHost<T>): T[] {
  * Apply a concrete sort direction to rows.
  *
  * Uses custom sortHandler from gridConfig if provided, otherwise uses built-in sorting.
- * Supports both sync and async handlers (for server-side sorting).
+ * A sync result commits at once. An async result commits only when it resolves and is still the
+ * latest request; until then the committed sort, rows and indicator stay as they were.
  *
  * When row-model plugins are active (grouping, tree, pivot), delegates to the render
  * scheduler so the full pipeline (reapplyCoreSort → processRows) runs on base rows.
  * This prevents sorting from corrupting plugin-generated row structures.
  */
 export function applySort(grid: GridHost, col: ColumnConfig<any>, dir: 1 | -1): void {
-  const previousSort = grid._sortState;
-  grid._sortState = { field: col.field, direction: dir };
+  const state: SortState = { field: col.field, direction: dir };
+  const s = asyncSortOf(grid);
+  // An explicit sort supersedes any request in flight and any restore not applied yet, and ends
+  // `initialSort` seeding. An unapplied restore never reached the rows: fall back to the committed sort.
+  if (s.restored && grid._sortState === s.restored) grid._sortState = s.committed ?? null;
+  s.request = s.pending = s.failed = undefined;
+  s.sorted = true;
+  const columns = grid._columns as ColumnConfig<any>[];
+  const handler: SortHandler<any> = grid.effectiveConfig?.sortHandler ?? builtInSort;
+  const isBuiltIn = handler === builtInSort;
 
-  // When row-model plugins are active, delegate to the render scheduler.
-  // #rebuildRowModel will call reapplyCoreSort on the base rows, then processRows
-  // rebuilds groups/trees on the sorted data.
   if (hasRowStructurePlugins(grid)) {
-    // RenderPhase.ROWS = 4
+    // A custom handler is asked here, once, on the base rows: an async result can then commit on
+    // success, and a sync one is handed to the rebuild instead of calling the handler again. The
+    // committed order stays in place until its replacement commits.
+    let order: SortOrder | undefined;
+    if (!isBuiltIn) {
+      const result = handler([...grid.sourceRows], state, columns);
+      if (isPromise(result)) {
+        requestAsyncSort(grid, s, state, result);
+        grid._schedulerRequestHeader();
+        return;
+      }
+      order = toSortOrder(state, result as unknown[], grid.sourceRows);
+    }
+    s.order = order;
+    s.committed = grid._sortState = state;
     grid._requestSchedulerPhase(4);
     emitSortChange(grid, col, dir);
     return;
   }
 
   // Fast path: no row-model plugins — sort _rows directly.
-  const columns = grid._columns as ColumnConfig<any>[];
-
-  // Get custom handler from effectiveConfig, or use built-in
-  const handler: SortHandler<any> = grid.effectiveConfig?.sortHandler ?? builtInSort;
-  const isBuiltIn = handler === builtInSort;
+  const previousSort = grid._sortState;
   const sortRevision = accessorCacheRevision;
   // Same-field flips can reuse the previous stable result unless a row mutation invalidated it.
   const needsSourceOrder = previousSort
@@ -433,6 +689,8 @@ export function applySort(grid: GridHost, col: ColumnConfig<any>, dir: 1 | -1): 
     // array (core hands `#rows` through when unsorted) or a plugin stage's cached
     // result (e.g. Filtering's `cachedResult`, reused while its input is unchanged).
     // The O(n) copy is small next to the O(n log n) sort.
+    s.committed = grid._sortState = state;
+    s.order = undefined;
     grid._rows = needsSourceOrder ? input : input.slice();
     executeBuiltInSortInPlace(grid._rows as any[], col.field, dir, columns);
     grid.__sortEpoch = sortRevision;
@@ -440,19 +698,16 @@ export function applySort(grid: GridHost, col: ColumnConfig<any>, dir: 1 | -1): 
     return;
   }
 
-  grid.__sortEpoch = undefined;
   // A custom handler may sort in place: never hand it `_rows`, which can be the consumer's source
   // array or a plugin stage's cache (same rule as the built-in path above).
-  const result = handler(needsSourceOrder ? input : input.slice(), { field: col.field, direction: dir }, columns);
-
-  // Handle async (Promise) or sync result
-  if (result && typeof (result as Promise<unknown[]>).then === 'function') {
-    // Async handler - wait for result
-    (result as Promise<unknown[]>).then((sortedRows) => {
-      finalizeSortResult(grid, sortedRows, col, dir);
-    });
-  } else {
-    // Sync handler - apply immediately
-    finalizeSortResult(grid, result as unknown[], col, dir);
+  const result = handler(needsSourceOrder ? input : input.slice(), state, columns);
+  if (isPromise(result)) {
+    requestAsyncSort(grid, s, state, result);
+    grid._schedulerRequestHeader();
+    return;
   }
+  s.committed = grid._sortState = state;
+  s.order = undefined;
+  grid.__sortEpoch = undefined;
+  finalizeSortResult(grid, result as unknown[], col, dir);
 }

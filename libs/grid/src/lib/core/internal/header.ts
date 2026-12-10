@@ -12,7 +12,7 @@ import type { ColumnInternal, GridHost, GridIcons, HeaderCellContext, InternalGr
 import { ariaColIndex } from './aria';
 import { columnWidthLabel } from './resize';
 import { sanitizeToFragment, setIconContent, setSanitizedHTML } from './sanitize';
-import { toggleSort } from './sorting';
+import { pendingSort, toggleSort } from './sorting';
 import { getDeepActiveElement } from './utils';
 
 // #region Helper Functions
@@ -129,6 +129,8 @@ function setupSortHandlers(grid: GridHost, col: ColumnInternal, colIndex: number
   cell.tabIndex = 0;
   const active = sortDirectionOf(grid, col);
   cell.setAttribute('aria-sort', active === 0 ? 'none' : active === 1 ? 'ascending' : 'descending');
+  // An async sort by this column is in flight; `aria-sort` keeps describing the rows on screen.
+  if (pendingSort(grid)?.field === col.field) cell.setAttribute('aria-busy', 'true');
 
   cell.addEventListener('click', (e) => {
     if (grid._resizeController?.isResizing) return;

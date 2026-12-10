@@ -37,6 +37,7 @@ import { renderHeader } from './header';
 import { inferColumns, overlayInferred } from './inference';
 import { RenderPhase } from './render-scheduler';
 import { compileTemplate } from './sanitize';
+import { restoreSort } from './sorting';
 import { accessorCacheIdentity } from './value-accessor';
 
 /** Debounce timeout for state change events */
@@ -642,13 +643,13 @@ export class ConfigManager<T = unknown> {
     if (sortedByPriority.length > 0) {
       const primarySort = sortedByPriority[0];
       if (primarySort.sort) {
-        this.#grid._sortState = {
+        restoreSort(this.#grid, {
           field: primarySort.field,
           direction: primarySort.sort.direction === 'asc' ? 1 : -1,
-        };
+        });
       }
     } else {
-      this.#grid._sortState = null;
+      restoreSort(this.#grid, null);
     }
 
     // Let plugins apply their state
@@ -720,7 +721,7 @@ export class ConfigManager<T = unknown> {
     this.#deferredStates = [];
 
     // Reset sort state
-    this.#grid._sortState = null;
+    restoreSort(this.#grid, null);
 
     // Clone original config back to effective (discards all runtime changes)
     this.#effectiveConfig = this.#cloneConfig(this.#originalConfig);

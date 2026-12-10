@@ -155,6 +155,11 @@
     .sortable {
       cursor: pointer;
       user-select: none;
+
+      /* An async sort by this column is in flight. */
+      &[aria-busy='true'] {
+        cursor: progress;
+      }
     }
 
     .resize-handle {

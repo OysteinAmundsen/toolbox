@@ -159,12 +159,20 @@ test.describe('Promo — hero scenario', () => {
 
     // ── Range selection ─────────────────────────────────────────────────────
     const selection = await captureGridEvent<{ ranges: unknown[] }>(page, 'selection-change');
-    await say(page, 'Drag across cells to select a range.');
-    await dragBetween(page, cellByField(page, 0, 'salary'), cellByField(page, 4, 'bonus'));
+    await say(page, 'Shift+click to extend a range.');
+    await glideClick(page, dataRows(page).nth(0).locator('[role="gridcell"]').nth(1));
+    await glideClick(
+      page,
+      dataRows(page).nth(4).locator('[role="gridcell"]').nth(3),
+      { modifiers: ['Shift'] },
+    );
 
     await expect
-      .poll(async () => (await selection.last())?.ranges?.length ?? 0, { message: 'range selection emitted' })
-      .toBeGreaterThan(0);
+      .poll(async () => (await selection.last())?.ranges?.at(-1), { message: 'Shift-click extended the range' })
+      .toMatchObject({
+        from: { row: 0 },
+        to: { row: 4 },
+      });
 
     // ── Master-detail ───────────────────────────────────────────────────────
     await say(page, 'Expand a row to drill into the full record.');

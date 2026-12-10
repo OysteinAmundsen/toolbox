@@ -3342,8 +3342,268 @@ describe('FilteringPlugin class', () => {
   // #endregion
 
   // #region Panel close handler cleanup
-
   describe('setupPanelCloseHandler cleanup on detach', () => {
+    it('keeps the filter panel styled and in the same shadow root as its trigger (#857)', async () => {
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const root = host.attachShadow({ mode: 'open' });
+      const button = document.createElement('button');
+      root.appendChild(button);
+      const plugin = new FilteringPlugin();
+      const grid = createGridMock([{ name: 'A' }], [{ field: 'name', header: 'Name' }]);
+      plugin.attach(grid as any);
+      (plugin as any).toggleFilterPanel('name', { field: 'name', header: 'Name' }, button);
+      const panel = root.querySelector('.tbw-filter-panel') as HTMLElement;
+      expect(panel).not.toBeNull();
+      expect(button.getAttribute('aria-controls')).toBe(panel.id);
+      expect(panel.getRootNode()).toBe(root);
+      expect(root.querySelector('#tbw-filter-panel-styles')).not.toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const input = document.createElement('input');
+      panel.appendChild(input);
+      input.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+      expect(panel.isConnected).toBe(true);
+      input.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, composed: true }));
+      expect(panel.isConnected).toBe(true);
+      plugin.detach();
+      host.remove();
+      grid._cleanup();
+    });
+
+    it('mounts in document.body when the trigger root is nested in a closed shadow root (#857)', async () => {
+      const outer = document.body.appendChild(document.createElement('div'));
+      const closedRoot = outer.attachShadow({ mode: 'closed' });
+      const inner = closedRoot.appendChild(document.createElement('div'));
+      const button = inner.attachShadow({ mode: 'open' }).appendChild(document.createElement('button'));
+      const plugin = new FilteringPlugin();
+      const grid = createGridMock([{ name: 'A' }], [{ field: 'name', header: 'Name' }]);
+      plugin.attach(grid as any);
+      (plugin as any).toggleFilterPanel('name', { field: 'name', header: 'Name' }, button);
+      const panel = document.body.querySelector(':scope > .tbw-filter-panel') as HTMLElement;
+      expect(panel).not.toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      panel
+        .querySelector('input[type="checkbox"]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+      expect(panel.isConnected).toBe(true);
+      plugin.detach();
+      outer.remove();
+      grid._cleanup();
+    });
+
+    it('moves focus into async values in a shadow-root filter panel', async () => {
+      let resolveValues!: (values: unknown[]) => void;
+      const plugin = new FilteringPlugin({
+        valuesHandler: () =>
+          new Promise((resolve) => {
+            resolveValues = resolve;
+          }),
+      });
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const root = host.attachShadow({ mode: 'open' });
+      const button = root.appendChild(document.createElement('button'));
+      const grid = createGridMock([{ name: 'A' }], [{ field: 'name', header: 'Name' }]);
+      plugin.attach(grid as any);
+      button.focus();
+      (plugin as any).toggleFilterPanel('name', { field: 'name', header: 'Name' }, button);
+      const panel = root.querySelector('.tbw-filter-panel') as HTMLElement;
+      expect(root.activeElement).toBe(panel);
+
+      resolveValues(['A']);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const firstControl = panel.querySelector<HTMLElement>('input, select, button');
+      expect(firstControl).not.toBeNull();
+      expect(root.activeElement).toBe(firstControl);
+      plugin.detach();
+      host.remove();
+      grid._cleanup();
+    });
+
+    it('keeps a closed-shadow-root filter panel in the document root', async () => {
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const hostRoot = host.attachShadow({ mode: 'closed' });
+      const button = hostRoot.appendChild(document.createElement('button'));
+      const plugin = new FilteringPlugin();
+      const grid = createGridMock([{ name: 'A' }], [{ field: 'name', header: 'Name' }]);
+      plugin.attach(grid as any);
+      (plugin as any).toggleFilterPanel('name', { field: 'name', header: 'Name' }, button);
+      const panel = document.body.querySelector(':scope > .tbw-filter-panel') as HTMLElement;
+      expect(panel).not.toBeNull();
+      expect(panel.getRootNode()).toBe(document);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const input = panel.appendChild(document.createElement('input'));
+      input.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+      expect(panel.isConnected).toBe(true);
+      input.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, composed: true }));
+      expect(panel.isConnected).toBe(true);
+      plugin.detach();
+      host.remove();
+      grid._cleanup();
+    });
+
+    it('does not close the filter panel when Escape was handled by a custom control (#857)', () => {
+      const plugin = new FilteringPlugin();
+      const grid = createGridMock([{ name: 'A' }], [{ field: 'name', header: 'Name' }]);
+      plugin.attach(grid as any);
+      const button = document.createElement('button');
+      document.body.appendChild(button);
+      (plugin as any).toggleFilterPanel('name', { field: 'name', header: 'Name' }, button);
+      const panel = document.body.querySelector(':scope > .tbw-filter-panel') as HTMLElement;
+      const customControl = panel.appendChild(document.createElement('input'));
+      customControl.addEventListener('keydown', (event) => event.preventDefault());
+      customControl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(document.body.querySelector(':scope > .tbw-filter-panel')).not.toBeNull();
+      grid._cleanup();
+    });
+
+    it('does not restore trigger focus when an outside press focuses another control (#857)', () => {
+      vi.useFakeTimers();
+      const plugin = new FilteringPlugin();
+      const grid = createGridMock([{ name: 'A' }], [{ field: 'name', header: 'Name' }]);
+      plugin.attach(grid as any);
+      const button = document.createElement('button');
+      const outside = document.createElement('button');
+      document.body.append(button, outside);
+      (plugin as any).toggleFilterPanel('name', { field: 'name', header: 'Name' }, button);
+      vi.advanceTimersByTime(1);
+      outside.focus();
+      document.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(document.activeElement).toBe(outside);
+      grid._cleanup();
+      vi.useRealTimers();
+    });
+
+    it('focuses and dismisses an async loading panel without stealing focus after resolution (#857)', async () => {
+      let resolveValues!: (values: unknown[]) => void;
+      const plugin = new FilteringPlugin({
+        valuesHandler: () =>
+          new Promise((resolve) => {
+            resolveValues = resolve;
+          }),
+      });
+      const grid = createGridMock([{ name: 'A' }], [{ field: 'name', header: 'Name' }]);
+      plugin.attach(grid as any);
+      const button = document.createElement('button');
+      document.body.appendChild(button);
+      button.focus();
+      (plugin as any).toggleFilterPanel('name', { field: 'name', header: 'Name' }, button);
+      const panel = document.body.querySelector(':scope > .tbw-filter-panel') as HTMLElement;
+      expect(document.activeElement).toBe(panel);
+      const outside = document.createElement('button');
+      document.body.appendChild(outside);
+      outside.focus();
+      resolveValues(['A']);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(document.activeElement).toBe(outside);
+      expect(document.body.querySelector(':scope > .tbw-filter-panel')).not.toBeNull();
+      grid._cleanup();
+    });
+
+    it('moves focus into and out of the header filter panel and exposes its open state (#857)', () => {
+      const plugin = new FilteringPlugin();
+      const grid = createGridMock([{ name: 'A' }], [{ field: 'name', header: 'Name' }]);
+      plugin.attach(grid as any);
+
+      const button = document.createElement('button');
+      document.body.appendChild(button);
+      button.focus();
+      (plugin as any).toggleFilterPanel('name', { field: 'name', header: 'Name' }, button);
+
+      const panel = document.body.querySelector(':scope > .tbw-filter-panel') as HTMLElement;
+      expect(panel).not.toBeNull();
+      expect(button.getAttribute('aria-expanded')).toBe('true');
+      expect(button.getAttribute('aria-controls')).toBe(panel.id);
+
+      const firstControl = panel.querySelector<HTMLElement>('input, select, button');
+      expect(firstControl).not.toBeNull();
+      expect(document.activeElement).toBe(firstControl);
+
+      panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(document.body.querySelector(':scope > .tbw-filter-panel')).toBeNull();
+      expect(document.activeElement).toBe(button);
+      expect(button.getAttribute('aria-expanded')).toBe('false');
+
+      (plugin as any).toggleFilterPanel('name', { field: 'name', header: 'Name' }, button);
+      const reopened = document.body.querySelector(':scope > .tbw-filter-panel') as HTMLElement;
+      const apply = [...reopened.querySelectorAll('button')].find((item) => item.textContent === 'Apply');
+      expect(apply).toBeDefined();
+      apply!.click();
+      expect(document.activeElement).toBe(button);
+
+      button.remove();
+      grid._cleanup();
+    });
+
+    const openCustomPanel = (renderer: (container: HTMLElement) => void) => {
+      const plugin = new FilteringPlugin({ filterPanelRenderer: renderer });
+      const grid = createGridMock([{ name: 'A' }], [{ field: 'name', header: 'Name' }]);
+      plugin.attach(grid as any);
+      const button = document.body.appendChild(document.createElement('button'));
+      button.focus();
+      (plugin as any).toggleFilterPanel('name', { field: 'name', header: 'Name' }, button);
+      const panel = document.body.querySelector(':scope > .tbw-filter-panel') as HTMLElement;
+      return { plugin, grid, button, panel };
+    };
+
+    it('skips disabled and unfocusable candidates when opening a custom panel (#857)', () => {
+      const { grid, button } = openCustomPanel((container) => {
+        const disabled = container.appendChild(document.createElement('button'));
+        disabled.disabled = true;
+        disabled.tabIndex = 0;
+        const hidden = container.appendChild(document.createElement('input'));
+        hidden.hidden = true;
+        hidden.focus = () => undefined; // a hidden control refuses focus in a real browser
+        container.appendChild(document.createElement('input')).id = 'visible';
+      });
+      expect(document.activeElement?.id).toBe('visible');
+      button.remove();
+      grid._cleanup();
+    });
+
+    it('moves focus to controls an adapter mounts after the panel opens (#857)', async () => {
+      const { grid, button, panel } = openCustomPanel((container) => {
+        const wrapper = container.appendChild(document.createElement('div')); // adapters mount into a wrapper later
+        requestAnimationFrame(() => (wrapper.appendChild(document.createElement('input')).id = 'late'));
+      });
+      expect(document.activeElement).toBe(panel);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      expect(document.activeElement?.id).toBe('late');
+      button.remove();
+      grid._cleanup();
+    });
+
+    it('does not pull focus back into a late-mounted panel after focus moved elsewhere (#857)', async () => {
+      const outside = document.body.appendChild(document.createElement('input'));
+      const { grid, button } = openCustomPanel((container) => {
+        const wrapper = container.appendChild(document.createElement('div'));
+        queueMicrotask(() => wrapper.appendChild(document.createElement('input')));
+      });
+      outside.focus();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      expect(document.activeElement).toBe(outside);
+      button.remove();
+      outside.remove();
+      grid._cleanup();
+    });
+
+    it('anchors the header panel with CSS anchor positioning when supported (#857)', () => {
+      const supports = vi.spyOn(CSS, 'supports').mockReturnValue(true);
+      const { plugin, grid, button, panel } = openCustomPanel(() => undefined);
+      expect((plugin as any).panelAnchorElement).toBe(button);
+      // No fixed JS coordinates: the stylesheet's anchor() rules track scrolling.
+      expect(panel.style.top).toBe('');
+      expect(panel.style.left).toBe('');
+      supports.mockRestore();
+      button.remove();
+      grid._cleanup();
+    });
+
     it('unmounts an open filter panel through the adapter on detach (#813)', () => {
       const plugin = new FilteringPlugin();
       const grid = createGridMock([{ name: 'A' }], [{ field: 'name', header: 'Name' }]);

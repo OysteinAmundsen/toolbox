@@ -200,6 +200,16 @@ filtering.setFilterModel(filters, { silent: true });
 filtering.clearAllFilters({ silent: true });
 ```
 
+## Accessibility
+
+The filter button exposes `aria-expanded` and `aria-controls` for the open filter panel.
+Opening a panel moves focus to its first control; <kbd>Escape</kbd> closes the panel and
+returning from Apply, Clear, or the close path restores focus to the filter button.
+When the trigger is inside an open shadow root, the panel and its stylesheet stay in that root.
+This automatic behavior satisfies [SC 2.1.1 Keyboard](https://www.w3.org/WAI/WCAG22/Understanding/keyboard.html),
+[SC 2.4.3 Focus Order](https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html),
+and [SC 4.1.2 Name, Role, Value](https://www.w3.org/WAI/WCAG22/Understanding/name-role-value.html).
+
 ### Stale Filter Detection
 
 ```typescript

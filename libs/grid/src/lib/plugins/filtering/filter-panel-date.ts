@@ -7,7 +7,14 @@
 
 import { formatLocalDate } from '../shared/local-date';
 import { toFilterDateTime } from './filter-model';
-import { createUnchangedApplyGuard } from './filter-panel-shared';
+import {
+  appendBlankOption,
+  appendFilterButtons,
+  appendRangeGroup,
+  createUnchangedApplyGuard,
+  el,
+  inputEl,
+} from './filter-panel-shared';
 import type { FilterModel, FilterPanelParams } from './types';
 
 // #region Helpers
@@ -104,93 +111,31 @@ export function renderDateFilterPanel(
   // date inputs are disabled while it's checked.
 
   // Date range inputs container
-  const rangeContainer = document.createElement('div');
-  rangeContainer.className = 'tbw-filter-date-range';
-
-  // From input
-  const fromGroup = document.createElement('div');
-  fromGroup.className = 'tbw-filter-date-group';
-
-  const fromLabel = document.createElement('label');
-  fromLabel.textContent = params.t('filter.from', 'From');
-  fromLabel.className = 'tbw-filter-range-label';
-
-  const fromInput = document.createElement('input');
-  fromInput.type = 'date';
-  fromInput.className = 'tbw-filter-date-input';
-  if (inputMin) fromInput.min = inputMin;
-  if (inputMax) fromInput.max = inputMax;
-  fromInput.value = currentFrom;
-
-  fromGroup.appendChild(fromLabel);
-  fromGroup.appendChild(fromInput);
-  rangeContainer.appendChild(fromGroup);
-
-  // Separator
-  const separator = document.createElement('span');
-  separator.className = 'tbw-filter-range-separator';
-  separator.textContent = '–';
-  rangeContainer.appendChild(separator);
-
-  // To input
-  const toGroup = document.createElement('div');
-  toGroup.className = 'tbw-filter-date-group';
-
-  const toLabel = document.createElement('label');
-  toLabel.textContent = 'To';
-  toLabel.className = 'tbw-filter-range-label';
-
-  const toInput = document.createElement('input');
-  toInput.type = 'date';
-  toInput.className = 'tbw-filter-date-input';
-  if (inputMin) toInput.min = inputMin;
-  if (inputMax) toInput.max = inputMax;
-  toInput.value = currentTo;
-
-  toGroup.appendChild(toLabel);
-  toGroup.appendChild(toInput);
-  rangeContainer.appendChild(toGroup);
-
+  const dateInput = (value: string): HTMLInputElement => {
+    const input = inputEl('date', 'tbw-filter-date-input');
+    if (inputMin) input.min = inputMin;
+    if (inputMax) input.max = inputMax;
+    input.value = value;
+    return input;
+  };
+  const rangeContainer = el('div', 'tbw-filter-date-range');
+  const fromInput = dateInput(currentFrom);
+  const toInput = dateInput(currentTo);
+  appendRangeGroup(rangeContainer, 'tbw-filter-date-group', params.t('filter.from', 'From'), fromInput);
+  rangeContainer.appendChild(el('span', 'tbw-filter-range-separator', '–'));
+  appendRangeGroup(rangeContainer, 'tbw-filter-date-group', 'To', toInput);
   panel.appendChild(rangeContainer);
 
-  // "Show only blank" checkbox
-  const blankRow = document.createElement('label');
-  blankRow.className = 'tbw-filter-blank-option';
-
-  const blankCheckbox = document.createElement('input');
-  blankCheckbox.type = 'checkbox';
-  blankCheckbox.className = 'tbw-filter-blank-checkbox';
-  blankCheckbox.checked = isBlankFilter;
-
-  const blankLabel = document.createTextNode('Show only blank');
-  blankRow.appendChild(blankCheckbox);
-  blankRow.appendChild(blankLabel);
-
-  // Toggle date inputs disabled state when blank is checked
-  const toggleDateInputs = (disabled: boolean): void => {
+  // "Show only blank" checkbox; disables the date inputs while checked
+  const blankCheckbox = appendBlankOption(panel, 'Show only blank', isBlankFilter, (disabled) => {
     fromInput.disabled = disabled;
     toInput.disabled = disabled;
     rangeContainer.classList.toggle('tbw-filter-disabled', disabled);
-  };
-  toggleDateInputs(isBlankFilter);
-
-  blankCheckbox.addEventListener('change', () => {
-    toggleDateInputs(blankCheckbox.checked);
   });
-
-  panel.appendChild(blankRow);
 
   const keepActiveFilter = createUnchangedApplyGuard(params, currentFilter, [fromInput, toInput, blankCheckbox]);
 
-  // Apply/Clear buttons
-  const buttonRow = document.createElement('div');
-  buttonRow.className = 'tbw-filter-buttons';
-
-  const applyBtn = document.createElement('button');
-  applyBtn.type = 'button';
-  applyBtn.className = 'tbw-filter-apply-btn';
-  applyBtn.textContent = params.t('filter.apply', 'Apply');
-  applyBtn.addEventListener('click', () => {
+  appendFilterButtons(panel, params, () => {
     if (keepActiveFilter()) return;
     if (blankCheckbox.checked) {
       params.applyTextFilter('blank', '');
@@ -219,18 +164,6 @@ export function renderDateFilterPanel(
       params.clearFilter();
     }
   });
-  buttonRow.appendChild(applyBtn);
-
-  const clearBtn = document.createElement('button');
-  clearBtn.type = 'button';
-  clearBtn.className = 'tbw-filter-clear-btn';
-  clearBtn.textContent = params.t('filter.clear', 'Clear Filter');
-  clearBtn.addEventListener('click', () => {
-    params.clearFilter();
-  });
-  buttonRow.appendChild(clearBtn);
-
-  panel.appendChild(buttonRow);
 }
 
 // #endregion

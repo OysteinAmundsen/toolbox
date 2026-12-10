@@ -1,8 +1,71 @@
 /**
- * Helpers shared by the built-in range filter panels (number, date).
+ * Helpers shared by the built-in filter panels (set, number, date).
+ *
+ * The DOM builders exist to keep the Filtering plugin within its bundle budget —
+ * every panel used to repeat the same `createElement` + `className` scaffolding.
  */
 
 import type { FilterModel, FilterPanelParams } from './types';
+
+/** `document.createElement` with an optional class name and text content. */
+export function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/** Create an `<input>` of the given type and class. */
+export function inputEl(type: string, className: string): HTMLInputElement {
+  const input = el('input', className);
+  input.type = type;
+  return input;
+}
+
+/** Append a range-panel input group: `<div class={groupClass}><label>{text}</label>{input}</div>`. */
+export function appendRangeGroup(container: HTMLElement, groupClass: string, text: string, input: HTMLElement): void {
+  const group = el('div', groupClass);
+  group.append(el('label', 'tbw-filter-range-label', text), input);
+  container.appendChild(group);
+}
+
+/**
+ * Append the "blank" checkbox row. `onToggle` runs immediately with the initial
+ * state and again on every change, so callers can disable their range inputs.
+ */
+export function appendBlankOption(
+  panel: HTMLElement,
+  text: string,
+  checked: boolean,
+  onToggle: (checked: boolean) => void,
+): HTMLInputElement {
+  const row = el('label', 'tbw-filter-blank-option');
+  const checkbox = inputEl('checkbox', 'tbw-filter-blank-checkbox');
+  checkbox.checked = checked;
+  row.append(checkbox, text);
+  onToggle(checked);
+  checkbox.addEventListener('change', () => onToggle(checkbox.checked));
+  panel.appendChild(row);
+  return checkbox;
+}
+
+/** Append the shared Apply / Clear Filter button row. */
+export function appendFilterButtons(panel: HTMLElement, params: FilterPanelParams, onApply: () => void): void {
+  const row = el('div', 'tbw-filter-buttons');
+  const addButton = (className: string, text: string, onClick: () => void): void => {
+    const button = el('button', className, text);
+    button.type = 'button';
+    button.addEventListener('click', onClick);
+    row.appendChild(button);
+  };
+  addButton('tbw-filter-apply-btn', params.t('filter.apply', 'Apply'), onApply);
+  addButton('tbw-filter-clear-btn', params.t('filter.clear', 'Clear Filter'), () => params.clearFilter());
+  panel.appendChild(row);
+}
 
 /**
  * Snapshot a range panel's controls at render and return an Apply guard.

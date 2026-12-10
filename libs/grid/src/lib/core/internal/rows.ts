@@ -545,6 +545,12 @@ export function renderVisibleRows(
       const rowIndex = start + i;
       const rowData = grid._rows[rowIndex];
       const rowEl = grid._rowPool[i] as RowElementInternal;
+      if (!varHeightFn && rowEl.__rowHeightOverride) {
+        if (rowEl.style.getPropertyValue('--tbw-row-height') === rowEl.__rowHeightOverride) {
+          rowEl.style.removeProperty('--tbw-row-height');
+        }
+        rowEl.__rowHeightOverride = undefined;
+      }
 
       // aria-rowindex is 1-based and accounts for header rows. Pooled rows keep the
       // same index across most renders (only scrolling shifts them), so guard the
@@ -567,8 +573,11 @@ export function renderVisibleRows(
         // adapter-mounted loader has to be released first — even when the row object is
         // unchanged (e.g. toggling ResponsivePlugin's card layout). The hook may still
         // decline the row, so snapshot the cells now and only release once it claims it.
-        if (varHeightFn && isSyntheticRow(rowData)) {
-          rowEl.style.removeProperty('--tbw-row-height');
+        if (rowEl.__rowHeightOverride && isSyntheticRow(rowData)) {
+          if (rowEl.style.getPropertyValue('--tbw-row-height') === rowEl.__rowHeightOverride) {
+            rowEl.style.removeProperty('--tbw-row-height');
+          }
+          rowEl.__rowHeightOverride = undefined;
         }
         const loadingCells = rowEl.__hasCellLoading ? Array.from(rowEl.children) : undefined;
         const wasBusy = rowEl.hasAttribute('aria-busy');
@@ -624,9 +633,12 @@ export function renderVisibleRows(
       if (varHeightFn) {
         const h = isSyntheticRow(rowData) ? undefined : varHeightFn(rowData, rowIndex);
         if (h !== undefined && h > 0) {
-          rowEl.style.setProperty('--tbw-row-height', `${h}px`);
+          const override = `${h}px`;
+          rowEl.style.setProperty('--tbw-row-height', override);
+          rowEl.__rowHeightOverride = override;
         } else {
           rowEl.style.removeProperty('--tbw-row-height');
+          rowEl.__rowHeightOverride = undefined;
         }
       }
 

@@ -464,9 +464,10 @@ export interface FilterPanelParams {
   column: ColumnConfig;
 
   /**
-   * All unique values present in the current dataset for this field,
-   * sorted and de-duplicated. For columns with a `filterValue` extractor,
-   * these are the extracted/flattened values (not the raw cell values).
+   * Values currently available in the filter panel for this field. In cascading
+   * mode, these come from rows matching every other active source-field filter.
+   * For columns with a `filterValue` extractor, these are the extracted/flattened
+   * values (not the raw cell values).
    *
    * When a `valuesHandler` is provided in the plugin config, this array
    * contains the values returned by the handler instead of locally-extracted ones

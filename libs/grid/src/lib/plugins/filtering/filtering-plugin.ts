@@ -1042,6 +1042,38 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   }
 
   /**
+   * Get a fresh snapshot of the values currently available in a field's filter panel.
+   *
+   * In cascading mode, local values are derived after applying every active filter
+   * except the field's own filter. When configured, `valuesHandler` is used instead;
+   * its failures are propagated to the caller.
+   *
+   * Local cascading is unavailable with a custom `filterHandler` or ServerSide
+   * `filterMode: 'server'`; provide `valuesHandler` to derive values from other filters.
+   *
+   * Unlike {@link getUniqueValues}, this method reflects cascading panel values.
+   * Consumers can refresh their snapshot on `filter-change` and after updating grid data.
+   *
+   * @param field The column field whose filter-panel values to retrieve.
+   * @returns A promise that resolves to the current panel values.
+   * @throws If `field` does not match a configured column, or if `valuesHandler` rejects.
+   * @since 3.14.0
+   */
+  async getFilterPanelValues(field: string): Promise<unknown[]> {
+    const column = this.getColumnByField(field);
+    if (!column) {
+      throw new Error(`Cannot get filter panel values for unknown field '${field}'`);
+    }
+
+    if (this.config.valuesHandler) {
+      const entries = await this.config.valuesHandler(field, column, { filters: this.getOtherActiveFilters(field) });
+      return normalizeValuesHandlerResult(entries, !this.getFilterExtractor(column)).values;
+    }
+
+    return getUniqueValues(this.getPanelValueRows(field), field, this.getFilterExtractor(column));
+  }
+
+  /**
    * Get set filters whose exclusion/inclusion list no longer matches any values
    * in the current data, effectively selecting zero rows.
    *

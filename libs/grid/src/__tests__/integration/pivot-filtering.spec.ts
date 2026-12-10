@@ -24,8 +24,9 @@ function mount(
   filteringFirst = true,
   sourceRows: object[] = rows,
   gridConfig: Partial<GridConfig> = {},
+  filteringOptions: ConstructorParameters<typeof FilteringPlugin>[0] = {},
 ) {
-  const filtering = new FilteringPlugin();
+  const filtering = new FilteringPlugin(filteringOptions);
   const pivot = new PivotPlugin({
     rowGroupFields: ['c0'],
     columnGroupFields: ['c2'],
@@ -167,6 +168,16 @@ describe('Filtering + Pivot (#622)', () => {
     // Both aggregates stay listed, including the one the filter currently hides.
     expect(filtering.getUniqueValues('k0|c1')).toEqual([1, 4]);
     expect(filtering.getUniqueValues('__pivotLabel')).toEqual(['A', 'B']);
+    await expect(filtering.getFilterPanelValues('k0|c1')).resolves.toEqual([1, 4]);
+    await expect(filtering.getFilterPanelValues('__pivotLabel')).resolves.toEqual(['A', 'B']);
+  });
+
+  it('keeps generated pivot filter-panel values on generated rows in cascading mode', async () => {
+    const { grid, filtering } = await setup({}, true, rows, {}, { valuesMode: 'cascading' });
+    filtering.setFilter('k0|c1', { type: 'number', operator: 'greaterThan', value: 1 });
+    await waitUpgrade(grid);
+
+    await expect(filtering.getFilterPanelValues('k0|c1')).resolves.toEqual([1, 4]);
   });
 
   it.each([true, false])(

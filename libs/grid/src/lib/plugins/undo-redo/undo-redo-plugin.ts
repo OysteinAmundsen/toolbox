@@ -8,7 +8,8 @@
 import { GridClasses } from '../../core/constants';
 import { NO_TRANSACTION, throwDiagnostic } from '../../core/internal/diagnostics';
 import { FOCUSABLE_EDITOR_SELECTOR } from '../../core/internal/rows';
-import { writeCellField } from '../../core/internal/value-accessor';
+import { readCellField, writeCellField } from '../../core/internal/value-accessor';
+import { deepEqual } from '../shared/deep-equal';
 import { BaseGridPlugin, type GridElement, type PluginDependency } from '../../core/plugin/base-plugin';
 import type { GridHost } from '../../core/types';
 import {
@@ -22,6 +23,83 @@ import {
   undo,
 } from './history';
 import type { EditAction, HistoryChangeDetail, UndoRedoAction, UndoRedoConfig, UndoRedoDetail } from './types';
+
+/** Row/cell identity on Editing's `edit-open`, `cell-edit-session-start` and `cell-edit-reverted` bus events. */
+interface RevertDetail {
+  rowId?: string;
+  rowIndex?: number;
+  /** The row object — the stable identity of an ID-less row, whose index drifts (e.g. `insertRow` above it). */
+  row?: unknown;
+  field?: string;
+  /** `session`/`grid-cell`: cancel of the open boundary; `row`: baseline `revertRow()`; `all`: `revertAll()`. */
+  scope?: 'session' | 'grid-cell' | 'row' | 'all';
+}
+
+interface RollbackSession {
+  rowId?: string;
+  rowIndex?: number;
+  row?: unknown;
+  field?: string;
+  /** Edits recorded for the session's row/cell — membership only, so evicted edits are not retained. */
+  actions: WeakSet<EditAction>;
+  /** Redo entries cleared by the session's own pushes; restored when the session is cancelled. */
+  clearedRedo: UndoRedoAction[];
+  /**
+   * Field values at the boundary — the values a successful cancel restores. Read from the
+   * live row when the session opens; a field outside the columns gets its value on first
+   * touch (an edit's `oldValue`, or the value just before an undo/redo replays it).
+   */
+  boundary: Map<string, unknown>;
+}
+
+/** A row whose history a rollback reconciles. Shared per row, so edits group by identity. */
+interface ReconcileTarget {
+  row: unknown;
+}
+
+/** Maps an edit to the row it belongs to for this rollback, or `undefined` when unaffected. */
+type ReconcileResolver = (edit: EditAction) => ReconcileTarget | undefined;
+
+/** Does a session-cancel revert name the open session's row (and cell)? Empty ids count as absent. */
+function sessionMatches(session: RollbackSession, detail: RevertDetail): boolean {
+  if (session.field !== undefined && detail.field !== session.field) return false;
+  const rowId = detail.rowId || undefined;
+  if (session.rowId !== undefined) return session.rowId === rowId;
+  if (rowId !== undefined) return false;
+  return session.row !== undefined ? detail.row === session.row : session.rowIndex === detail.rowIndex;
+}
+
+function sameActions(a: readonly UndoRedoAction[], b: readonly UndoRedoAction[]): boolean {
+  return a.length === b.length && a.every((action, i) => action === b[i]);
+}
+
+/** A stack's edits in apply order (compound edits in recorded order). */
+function flatten(stack: readonly UndoRedoAction[]): EditAction[] {
+  return stack.flatMap((action) => (action.type === 'compound' ? action.actions : [action]));
+}
+
+/**
+ * A redo stack's edits, bottom → top, with each compound reversed — so the last edit
+ * of a field is the first one the next redo applies (redo replays a compound forwards).
+ */
+function flattenRedo(stack: readonly UndoRedoAction[]): EditAction[] {
+  return stack.flatMap((action) => (action.type === 'compound' ? [...action.actions].reverse() : [action]));
+}
+
+/** Drop rolled-back edits from a stack; compound actions keep their surviving edits. */
+function pruneStack(stack: readonly UndoRedoAction[], isRolledBack: (edit: EditAction) => boolean): UndoRedoAction[] {
+  const result: UndoRedoAction[] = [];
+  for (const action of stack) {
+    if (action.type !== 'compound') {
+      if (!isRolledBack(action)) result.push(action);
+      continue;
+    }
+    const kept = action.actions.filter((edit) => !isRolledBack(edit));
+    if (kept.length === action.actions.length) result.push(action);
+    else if (kept.length > 0) result.push({ ...action, actions: kept });
+  }
+  return result;
+}
 
 /**
  * Undo/Redo Plugin for tbw-grid
@@ -113,8 +191,19 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
    */
   #transactionDepth = 0;
 
+  /**
+   * The open rollback boundary: a row-edit session (`edit-open`) or a grid-mode
+   * cell focus (`cell-edit-session-start`, with `field`). `actions` holds, by
+   * identity, every edit recorded for that row/cell since the boundary — a session
+   * cancel removes exactly those and nothing recorded before or for other rows (#756).
+   */
+  #session: RollbackSession | null = null;
+
   /** Cell to focus after the render scheduled by the last undo/redo (see `afterRender`). */
   #pendingFocus: EditAction | null = null;
+
+  /** A `revertAll()` happened; re-reconcile once the render rebuilt the processed rows. */
+  #reconcileAllAfterRender = false;
 
   /**
    * Resolve the stable ID of the row currently displayed at `rowIndex`.
@@ -237,6 +326,10 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
    * @internal
    */
   override afterRender(): void {
+    if (this.#reconcileAllAfterRender) {
+      this.#reconcileAllAfterRender = false;
+      this.#reconcileAll();
+    }
     const target = this.#pendingFocus;
     if (!target) return;
     this.#pendingFocus = null;
@@ -262,6 +355,233 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
         this.recordEdit(detail.rowIndex, detail.field, detail.oldValue, detail.newValue, detail.rowId);
       },
     );
+    this.on('edit-open', (detail: RevertDetail) => this.#openSession(detail));
+    this.on('cell-edit-session-start', (detail: RevertDetail) => this.#openSession(detail));
+    this.on('edit-close', () => {
+      this.#session = null;
+    });
+    this.on('cell-edit-reverted', (detail: RevertDetail) => this.#onEditReverted(detail));
+  }
+
+  #openSession(detail: RevertDetail): void {
+    const row = detail.row;
+    const boundary = new Map<string, unknown>();
+    if (row != null) {
+      const fields = detail.field !== undefined ? [detail.field] : this.columns.map((column) => column.field);
+      for (const field of fields) if (field != null) boundary.set(String(field), readCellField(row, String(field)));
+    }
+    this.#session = {
+      rowId: detail.rowId || undefined,
+      rowIndex: detail.rowIndex,
+      row,
+      field: detail.field,
+      actions: new WeakSet(),
+      clearedRedo: [],
+      boundary,
+    };
+  }
+
+  /**
+   * Was `edit` made to the open session's row/cell? Called at record time, while
+   * `edit.rowIndex` still addresses the current view — so an ID-less session row is
+   * matched by reference, surviving index moves (#572 migrates Editing's index too).
+   */
+  #inSession(edit: EditAction, session: RollbackSession): boolean {
+    if (session.rowId !== undefined || session.row === undefined) return this.#editMatches(edit, session);
+    if (session.field !== undefined && edit.field !== session.field) return false;
+    return edit.rowId === undefined && this.rows[edit.rowIndex] === session.row;
+  }
+
+  /** True when `edit` targets the row (and, when given, the field) a revert/session names. */
+  #editMatches(edit: EditAction, target: RevertDetail): boolean {
+    if (target.field !== undefined && edit.field !== target.field) return false;
+    const rowId = target.rowId || undefined;
+    if (rowId !== undefined) return edit.rowId === rowId;
+    return target.rowIndex !== undefined && edit.rowId === undefined && edit.rowIndex === target.rowIndex;
+  }
+
+  /**
+   * Bring history back in line with the row values a rollback produced (#756).
+   * `session`/`grid-cell`: cancel of the open boundary; `row`: baseline `revertRow()`;
+   * `all`: `revertAll()` — every row with history (id'd by id, ID-less by the index
+   * undo/redo would apply them to).
+   */
+  #onEditReverted(detail: RevertDetail): void {
+    const scope = detail.scope ?? (detail.rowId || detail.rowIndex !== undefined ? 'row' : 'all');
+    const session = this.#session;
+    if (scope === 'session' || scope === 'grid-cell') {
+      if (!session || !sessionMatches(session, detail)) return;
+      this.#session = null;
+      const target = { row: detail.row ?? session.row ?? this.#findRow(session.rowId) };
+      const field = session.field;
+      this.#reconcile(
+        (edit) =>
+          (field === undefined || edit.field === field) && (session.actions.has(edit) || this.#inSession(edit, session))
+            ? target
+            : undefined,
+        session,
+      );
+    } else if (scope === 'row') {
+      const rowId = detail.rowId || undefined;
+      const target = {
+        row: detail.row ?? (rowId !== undefined ? this.#findRow(rowId) : this.rows[detail.rowIndex ?? -1]),
+      };
+      this.#reconcile((edit) => (this.#editMatches(edit, detail) ? target : undefined));
+    } else {
+      this.#reconcileAll();
+      // revertAll can replace nested rows (a Tree parent's restored `children`) that the
+      // processed view only picks up on the next render — re-check against it then.
+      this.#reconcileAllAfterRender = true;
+    }
+  }
+
+  /** `revertAll()` reconciliation: every row with history. */
+  #reconcileAll(): void {
+    let sourceById: Map<string, unknown> | undefined;
+    const byId = new Map<string, ReconcileTarget>();
+    const byIndex = new Map<number, ReconcileTarget>();
+    this.#reconcile((edit) => {
+      if (edit.rowId === undefined) {
+        let target = byIndex.get(edit.rowIndex);
+        if (!target) byIndex.set(edit.rowIndex, (target = { row: this.rows[edit.rowIndex] }));
+        return target;
+      }
+      let target = byId.get(edit.rowId);
+      if (!target) {
+        // Processed view first (ServerSide's loaded rows live only there), then the source.
+        const host: GridHost = this.grid;
+        let row = host._getRowEntry(edit.rowId)?.row;
+        if (row === undefined) {
+          sourceById ??= this.#indexSourceRows();
+          row = sourceById.get(edit.rowId);
+        }
+        byId.set(edit.rowId, (target = { row }));
+      }
+      return target;
+    });
+  }
+
+  #indexSourceRows(): Map<string, unknown> {
+    const byId = new Map<string, unknown>();
+    for (const row of this.sourceRows) {
+      try {
+        const id = this.grid.getRowId(row);
+        if (id) byId.set(id, row); // '' is "no id" here, as in recordEdit
+      } catch {
+        // no resolvable id: such rows only carry ID-less (index) history
+      }
+    }
+    return byId;
+  }
+
+  #findRow(rowId: string | undefined): unknown {
+    const host: GridHost = this.grid;
+    return rowId === undefined ? undefined : host._getSourceRowEntry(rowId)?.row;
+  }
+
+  /**
+   * INVARIANT after any rollback, per (row, field) with live value `v`: the newest undo
+   * edit ends at `v` (`newValue === v`) and the next redo edit starts at `v`
+   * (`oldValue === v`). Undo edits above the first one ending at `v` were rolled back
+   * and go (stopping once one starts at `v`); a redo side not starting at `v` is stale.
+   * A field the rollback did not restore already satisfies this, so its edits stay —
+   * history is the way back (#758 shallow restores).
+   *
+   * A session cancel also drops its own edits of every field it restored to the
+   * boundary value and restores the redo entries its pushes cleared. Edits are only
+   * ever dropped, never moved between stacks: a pre-session edit an undo/redo
+   * replayed inside the session loses its entry rather than risk a mis-ordered
+   * history (multi-step replays, transactions) — consistent, never resurrecting.
+   */
+  #reconcile(resolve: ReconcileResolver, session?: RollbackSession): void {
+    const saved = session?.clearedRedo ?? this.#session?.clearedRedo ?? [];
+    // One pass: group every affected edit by (row target, field), keeping stack order.
+    const groups = new Map<ReconcileTarget, Map<string, { undo: EditAction[]; redo: EditAction[] }>>();
+    const collect = (edits: EditAction[], side: 'undo' | 'redo') => {
+      for (const edit of edits) {
+        const target = resolve(edit);
+        if (!target || target.row == null) continue; // unaffected, or unresolvable (e.g. deleted) row
+        let fields = groups.get(target);
+        if (!fields) groups.set(target, (fields = new Map()));
+        let group = fields.get(edit.field);
+        if (!group) fields.set(edit.field, (group = { undo: [], redo: [] }));
+        group[side].push(edit);
+      }
+    };
+    collect([...flatten(this.undoStack), ...(this.#transactionBuffer ?? [])], 'undo');
+    collect(flattenRedo([...saved, ...this.redoStack]), 'redo'); // bottom → top, next-applied last
+
+    const remove = new Set<EditAction>();
+    for (const [target, fields] of groups) {
+      for (const [field, group] of fields) {
+        const v = readCellField(target.row, field);
+        if (session && (!session.boundary.has(field) || deepEqual(v, session.boundary.get(field)))) {
+          for (const edit of [...group.undo, ...group.redo]) if (session.actions.has(edit)) remove.add(edit);
+        }
+
+        const undoSide = group.undo.filter((edit) => !remove.has(edit));
+        for (let i = undoSide.length - 1; i >= 0; i--) {
+          const edit = undoSide[i];
+          if (deepEqual(edit.newValue, v)) break;
+          remove.add(edit);
+          if (deepEqual(edit.oldValue, v)) break;
+        }
+
+        const redoSide = group.redo.filter((edit) => !remove.has(edit));
+        const next = redoSide.at(-1);
+        if (next && !deepEqual(next.oldValue, v)) for (const edit of redoSide) remove.add(edit);
+      }
+    }
+
+    const isRemoved = (edit: EditAction) => remove.has(edit);
+    // A surviving session edit (one the rollback did not undo) still invalidates the
+    // redo entries its push cleared.
+    const sessionEditSurvives =
+      session !== undefined &&
+      [...flatten(this.undoStack), ...flatten(this.redoStack), ...(this.#transactionBuffer ?? [])].some(
+        (edit) => session.actions.has(edit) && !remove.has(edit),
+      );
+    const undoStack = pruneStack(this.undoStack, isRemoved);
+    const redoStack = [
+      ...(session && !sessionEditSurvives ? pruneStack(session.clearedRedo, isRemoved) : []),
+      ...pruneStack(this.redoStack, isRemoved),
+    ];
+    const buffer = this.#transactionBuffer?.filter((edit) => !remove.has(edit)) ?? null;
+    if (!session && this.#session) this.#session.clearedRedo = pruneStack(this.#session.clearedRedo, isRemoved);
+    const changed =
+      !sameActions(undoStack, this.undoStack) ||
+      !sameActions(redoStack, this.redoStack) ||
+      buffer?.length !== this.#transactionBuffer?.length;
+
+    this.undoStack = undoStack;
+    this.redoStack = redoStack;
+    this.#transactionBuffer = buffer;
+    if (changed) this.#emitHistoryChange();
+  }
+
+  /**
+   * Push a finished action. A push clears the redo stack; when every edit in it belongs
+   * to the open rollback session, remember what it cleared so a cancel can restore it.
+   * A push with any surviving edit invalidates those entries for good.
+   */
+  #push(action: UndoRedoAction): void {
+    const session = this.#session;
+    if (session) {
+      const edits = action.type === 'compound' ? action.actions : [action];
+      // The session's own edits are excluded: a cancel discards them anyway, and saving
+      // them across commit/undo cycles would retain actions past `maxHistorySize`.
+      if (edits.every((edit) => session.actions.has(edit)))
+        session.clearedRedo.push(...pruneStack(this.redoStack, (edit) => session.actions.has(edit)));
+      else session.clearedRedo = [];
+    }
+    const newState = pushAction(
+      { undoStack: this.undoStack, redoStack: this.redoStack },
+      action,
+      this.config.maxHistorySize ?? 100,
+    );
+    this.undoStack = newState.undoStack;
+    this.redoStack = newState.redoStack;
+    this.#emitHistoryChange();
   }
 
   /**
@@ -274,6 +594,8 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
     this.#transactionBuffer = null;
     this.#transactionDepth = 0;
     this.#pendingFocus = null;
+    this.#reconcileAllAfterRender = false;
+    this.#session = null;
   }
 
   /**
@@ -326,6 +648,21 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
     const result = kind === 'undo' ? undo(state) : redo(state);
     if (!result.action) return null;
 
+    const session = this.#session;
+    if (session) {
+      const edits = result.action.type === 'compound' ? result.action.actions : [result.action];
+      // Apply order (undo walks a compound backwards): a field's first touch holds its boundary value.
+      for (const edit of kind === 'undo' ? [...edits].reverse() : edits) {
+        if (session.boundary.has(edit.field) || !this.#inSession(edit, session)) continue;
+        const value =
+          session.row != null
+            ? readCellField(session.row, edit.field)
+            : kind === 'undo'
+              ? edit.newValue
+              : edit.oldValue;
+        session.boundary.set(edit.field, value);
+      }
+    }
     this.#applyUndoRedoAction(result.action, kind);
     this.undoStack = result.newState.undoStack;
     this.redoStack = result.newState.redoStack;
@@ -395,6 +732,11 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
    */
   recordEdit(rowIndex: number, field: string, oldValue: unknown, newValue: unknown, rowId?: string): void {
     const action = createEditAction(rowIndex, field, oldValue, newValue, rowId || this.#resolveRowId(rowIndex));
+    const session = this.#session;
+    if (session && this.#inSession(action, session)) {
+      session.actions.add(action);
+      if (!session.boundary.has(field)) session.boundary.set(field, oldValue);
+    }
 
     // Buffer during transactions instead of pushing to undo stack
     if (this.#transactionBuffer) {
@@ -402,14 +744,7 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
       return;
     }
 
-    const newState = pushAction(
-      { undoStack: this.undoStack, redoStack: this.redoStack },
-      action,
-      this.config.maxHistorySize ?? 100,
-    );
-    this.undoStack = newState.undoStack;
-    this.redoStack = newState.redoStack;
-    this.#emitHistoryChange();
+    this.#push(action);
   }
 
   /**
@@ -479,14 +814,7 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
     if (!buffer || buffer.length === 0) return;
 
     const action: UndoRedoAction = buffer.length === 1 ? buffer[0] : createCompoundAction(buffer);
-    const newState = pushAction(
-      { undoStack: this.undoStack, redoStack: this.redoStack },
-      action,
-      this.config.maxHistorySize ?? 100,
-    );
-    this.undoStack = newState.undoStack;
-    this.redoStack = newState.redoStack;
-    this.#emitHistoryChange();
+    this.#push(action);
   }
 
   /**
@@ -539,6 +867,7 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
     this.redoStack = newState.redoStack;
     this.#transactionBuffer = null;
     this.#transactionDepth = 0;
+    if (this.#session) this.#session.clearedRedo = [];
     if (hadHistory) this.#emitHistoryChange();
   }
 

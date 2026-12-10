@@ -254,3 +254,70 @@ describe('row-ID map tracks direct _rows reassignment', () => {
     expect(grid._getRowEntry('1')?.index).toBe(0);
   });
 });
+
+describe('a cancelled row edit leaves no history behind (#756)', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('drops the edits of the cancelled session and keeps other rows edited meanwhile', async () => {
+    const grid = await createGrid({ filtering: false, multiSort: false });
+    const editing = grid.getPluginByName('editing');
+    const undoRedo = grid.getPluginByName('undoRedo');
+
+    editing.beginBulkEdit(2); // row 3
+    grid.updateRow('3', { active: true }); // committed inside the session
+    grid.updateRow('1', { active: false }); // another row, edited while row 3 is open
+    expect(undoRedo.getUndoStack()).toHaveLength(2);
+
+    editing.cancelActiveRowEdit();
+    await vi.waitFor(() => expect(grid.getRow('3')?.active).toBe(false));
+
+    expect(undoRedo.getUndoStack()).toEqual([expect.objectContaining({ rowId: '1', field: 'active' })]);
+    undoRedo.undo(); // row 1 → true
+    undoRedo.redo(); // row 1 → false; the cancelled row-3 edit must not come back
+    await vi.waitFor(() => expect(grid.getRow('1')?.active).toBe(false));
+    expect(grid.getRow('3')?.active).toBe(false);
+  });
+
+  it('keeps an earlier committed edit when the row is reopened and cancelled unchanged', async () => {
+    const grid = await createGrid({ filtering: false, multiSort: false });
+    const editing = grid.getPluginByName('editing');
+    const undoRedo = grid.getPluginByName('undoRedo');
+
+    grid.updateRow('3', { active: true });
+    editing.beginBulkEdit(2);
+    editing.cancelActiveRowEdit();
+    await vi.waitFor(() => expect(grid._activeEditRows).toBe(-1));
+
+    expect(grid.getRow('3')?.active).toBe(true);
+    expect(undoRedo.getUndoStack()).toHaveLength(1);
+  });
+
+  it('removes a cancelled nested-field edit from history only if the rollback restored it', async () => {
+    const grid = document.createElement('tbw-grid') as any;
+    grid.gridConfig = {
+      columns: [
+        { field: 'id', header: 'Id' },
+        { field: 'address.city', header: 'City', editable: true },
+      ],
+      getRowId: (row: { id: number }) => String(row.id),
+      features: { editing: true, undoRedo: true },
+    };
+    grid.rows = [{ id: 1, address: { city: 'Oslo' } }];
+    document.body.appendChild(grid);
+    await grid.ready();
+    const editing = grid.getPluginByName('editing');
+    const undoRedo = grid.getPluginByName('undoRedo');
+
+    editing.beginBulkEdit(0);
+    grid.updateRow('1', { 'address.city': 'Bergen' });
+    editing.cancelActiveRowEdit();
+    await vi.waitFor(() => expect(grid._activeEditRows).toBe(-1));
+
+    // The shallow row snapshot shares `address` (#758), so the cancel may not restore it:
+    // history must then keep the edit, the only remaining way back to 'Oslo'.
+    const restored = grid.getRow('1').address.city === 'Oslo';
+    expect(undoRedo.getUndoStack()).toHaveLength(restored ? 0 : 1);
+  });
+});

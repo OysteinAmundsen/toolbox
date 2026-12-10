@@ -2006,6 +2006,8 @@ export interface RowElementInternal extends HTMLElement {
   __epoch?: number;
   /** Reference to the row data object for change detection */
   __rowDataRef?: unknown;
+  /** Exact inline --tbw-row-height value written by core */
+  __rowHeightOverride?: string;
   /** Count of cells currently in edit mode */
   __editingCellCount?: number;
   /** Flag indicating this is a custom-rendered row (group row, etc.) */

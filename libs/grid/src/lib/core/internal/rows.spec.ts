@@ -2077,4 +2077,56 @@ describe('renderVisibleRows — variable row height CSS property', () => {
     renderVisibleRows(g, 0, 1, 2);
     expect(row.style.getPropertyValue('--tbw-row-height')).toBe('');
   });
+
+  it('clears a core-owned override when rowHeight becomes unavailable', () => {
+    const g = makeGrid();
+    g._rows = [{ id: 1 }];
+    g._columns = [{ field: 'name' }];
+    g._virtualization = { variableHeights: true, rowHeight: 35 };
+    g.effectiveConfig = { rowHeight: () => 70 };
+
+    renderVisibleRows(g, 0, 1, 1);
+    const row = g._bodyEl.querySelector('.data-grid-row') as HTMLElement;
+    expect(row.style.getPropertyValue('--tbw-row-height')).toBe('70px');
+
+    g.effectiveConfig = {};
+    renderVisibleRows(g, 0, 1, 2);
+    expect(row.style.getPropertyValue('--tbw-row-height')).toBe('');
+  });
+
+  it('preserves a consumer-set row height when rowHeight becomes unavailable', () => {
+    const g = makeGrid();
+    g._rows = [{ id: 1 }];
+    g._columns = [{ field: 'name' }];
+    g._virtualization = { variableHeights: true, rowHeight: 35 };
+    g.effectiveConfig = {};
+    renderVisibleRows(g, 0, 1, 1);
+
+    const row = g._bodyEl.querySelector('.data-grid-row') as HTMLElement;
+    row.style.setProperty('--tbw-row-height', '44px');
+    renderVisibleRows(g, 0, 1, 2);
+
+    expect(row.style.getPropertyValue('--tbw-row-height')).toBe('44px');
+  });
+
+  it('preserves a consumer overwrite of a core-owned row height', () => {
+    const g = makeGrid();
+    g._rows = [{ id: 1 }];
+    g._columns = [{ field: 'name' }];
+    g._virtualization = { variableHeights: true, rowHeight: 35 };
+    g.effectiveConfig = { rowHeight: () => 70 };
+
+    renderVisibleRows(g, 0, 1, 1);
+    const row = g._bodyEl.querySelector('.data-grid-row') as HTMLElement;
+    row.style.setProperty('--tbw-row-height', '44px');
+
+    g._rows = [{ __pivotRowKey: 'pivot' }];
+    renderVisibleRows(g, 0, 1, 2, (_row, recycledRow) => {
+      recycledRow.replaceChildren();
+      recycledRow.className = 'data-grid-row pivot-row';
+      return true;
+    });
+
+    expect(row.style.getPropertyValue('--tbw-row-height')).toBe('44px');
+  });
 });

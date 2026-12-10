@@ -82,6 +82,14 @@ describe('renderVisibleRows', () => {
     expect(cells.length).toBe(4);
   });
 
+  it('keeps editable and boolean cells out of the tab order', () => {
+    const g = makeGrid();
+    renderVisibleRows(g, 0, 1, 1);
+    const row = g._bodyEl.querySelector('.data-grid-row')!;
+    const activeCell = row.querySelector('.cell[data-col="2"]') as HTMLElement;
+    expect(activeCell.tabIndex).toBe(-1);
+  });
+
   it('formats boolean cells with checkbox glyphs', () => {
     const g = makeGrid();
     renderVisibleRows(g, 0, 2, 1);

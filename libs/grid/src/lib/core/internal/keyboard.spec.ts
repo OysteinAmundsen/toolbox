@@ -307,6 +307,34 @@ describe('keyboard navigation', () => {
       expect(scrollArea.scrollLeft).toBe(500); // 1000 - 500
     });
 
+    it('End key scrolls to inline-end in RTL (#850)', () => {
+      const { grid, scrollArea } = makeGridWithScrollArea();
+      scrollArea.setAttribute('dir', 'rtl');
+      scrollArea.style.direction = 'rtl';
+      scrollArea.scrollLeft = 0;
+      key(grid, 'End');
+      expect(scrollArea.scrollLeft).toBe(-500);
+    });
+
+    it('End key honors a computed LTR override under RTL ancestry (#850)', () => {
+      const { grid, scrollArea } = makeGridWithScrollArea();
+      const ancestry = document.createElement('div');
+      ancestry.setAttribute('dir', 'rtl');
+      const host = document.createElement('div');
+      host.style.direction = 'ltr';
+      ancestry.appendChild(host);
+      host.appendChild(scrollArea);
+      scrollArea.scrollLeft = 0;
+      const styleSpy = vi.spyOn(globalThis, 'getComputedStyle').mockReturnValue({
+        direction: 'ltr',
+      } as CSSStyleDeclaration);
+
+      key(grid, 'End');
+
+      expect(scrollArea.scrollLeft).toBe(500);
+      styleSpy.mockRestore();
+    });
+
     it('Home key scrolls left even when target cell is pinned (would normally skip scroll)', () => {
       const { grid, scrollArea } = makeGridWithScrollArea();
       // Make getHorizontalScrollOffsets return skipScroll: true (as if first column is pinned)
@@ -337,6 +365,19 @@ describe('keyboard navigation', () => {
       expect(grid._focusRow).toBe(4); // 5 rows, last is index 4
       expect(grid._focusCol).toBe(9); // 10 cols, last is index 9
       expect(scrollArea.scrollLeft).toBe(500); // 1000 - 500
+    });
+
+    it('CTRL+End scrolls to inline-end in RTL (#850)', () => {
+      const { grid, scrollArea } = makeGridWithScrollArea();
+      scrollArea.setAttribute('dir', 'rtl');
+      scrollArea.style.direction = 'rtl';
+      grid._focusRow = 0;
+      grid._focusCol = 0;
+      scrollArea.scrollLeft = 0;
+      key(grid, 'End', { ctrlKey: true });
+      expect(grid._focusRow).toBe(4);
+      expect(grid._focusCol).toBe(9);
+      expect(scrollArea.scrollLeft).toBe(-500);
     });
   });
 

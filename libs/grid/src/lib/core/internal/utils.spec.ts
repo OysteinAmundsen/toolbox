@@ -467,6 +467,7 @@ describe('utils', () => {
       it('should detect rtl from dir attribute', () => {
         const el = document.createElement('div');
         el.setAttribute('dir', 'rtl');
+        el.style.direction = 'rtl';
         document.body.appendChild(el);
         expect(getDirection(el)).toBe('rtl');
         el.remove();
@@ -475,10 +476,30 @@ describe('utils', () => {
       it('should inherit rtl from parent', () => {
         const parent = document.createElement('div');
         parent.setAttribute('dir', 'rtl');
+        parent.style.direction = 'rtl';
         const child = document.createElement('div');
         parent.appendChild(child);
         document.body.appendChild(parent);
         expect(getDirection(child)).toBe('rtl');
+        parent.remove();
+      });
+
+      it('should prefer an explicit computed LTR override under RTL ancestry', () => {
+        const parent = document.createElement('div');
+        parent.setAttribute('dir', 'rtl');
+        const host = document.createElement('div');
+        host.className = 'ltr-grid';
+        const el = document.createElement('div');
+        host.appendChild(el);
+        parent.appendChild(host);
+        document.body.appendChild(parent);
+        const styleSpy = vi.spyOn(globalThis, 'getComputedStyle').mockReturnValue({
+          direction: 'ltr',
+        } as CSSStyleDeclaration);
+
+        expect(getDirection(el)).toBe('ltr');
+
+        styleSpy.mockRestore();
         parent.remove();
       });
     });
@@ -494,6 +515,7 @@ describe('utils', () => {
       it('should return true for rtl', () => {
         const el = document.createElement('div');
         el.setAttribute('dir', 'rtl');
+        el.style.direction = 'rtl';
         document.body.appendChild(el);
         expect(isRTL(el)).toBe(true);
         el.remove();

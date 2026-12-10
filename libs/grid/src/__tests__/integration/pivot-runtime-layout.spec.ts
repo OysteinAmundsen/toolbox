@@ -263,7 +263,10 @@ describe('PivotPlugin runtime layout changes (#605)', () => {
       });
       const pinned = new PinnedColumnsPlugin();
       const grid = createGrid();
-      if (dir === 'rtl') grid.setAttribute('dir', 'rtl');
+      if (dir === 'rtl') {
+        grid.setAttribute('dir', 'rtl');
+        grid.style.direction = 'rtl';
+      }
       grid.gridConfig = { columns, plugins: [...before, pivot, pinned] };
       grid.rows = rows;
       await waitUpgrade(grid);
@@ -386,6 +389,7 @@ describe('PivotPlugin runtime layout changes (#605)', () => {
         { once: true },
       );
       grid.setAttribute('dir', 'rtl');
+      grid.style.direction = 'rtl';
       grid.requestRender();
       await waitUpgrade(grid);
 

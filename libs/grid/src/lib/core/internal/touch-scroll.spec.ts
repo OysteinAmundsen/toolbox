@@ -297,9 +297,96 @@ describe('touch-scroll', () => {
       elements.scrollArea = scrollArea;
 
       const result = handleTouchMove(30, 200, state, elements);
-
       expect(result).toBe(true);
       expect(scrollArea.scrollLeft).toBe(70); // 50 + 20
+    });
+
+    it('should scroll toward inline-end in RTL instead of propagating to the page (#850)', () => {
+      const scrollBySpy = vi.spyOn(window, 'scrollBy').mockImplementation(vi.fn());
+      const scrollArea = document.createElement('div');
+      scrollArea.setAttribute('dir', 'rtl');
+      scrollArea.style.direction = 'rtl';
+      scrollArea.style.direction = 'rtl';
+      Object.defineProperties(scrollArea, {
+        scrollLeft: { value: -100, writable: true },
+        scrollWidth: { value: 800 },
+        clientWidth: { value: 400 },
+      });
+      elements.scrollArea = scrollArea;
+      state.locked = true;
+
+      handleTouchMove(70, 200, state, elements);
+
+      expect(scrollBySpy).not.toHaveBeenCalled();
+      expect(scrollArea.scrollLeft).toBe(-120);
+      scrollBySpy.mockRestore();
+    });
+
+    it('should scroll toward inline-start in RTL instead of propagating at the inner boundary (#850)', () => {
+      const scrollBySpy = vi.spyOn(window, 'scrollBy').mockImplementation(vi.fn());
+      const scrollArea = document.createElement('div');
+      scrollArea.setAttribute('dir', 'rtl');
+      Object.defineProperties(scrollArea, {
+        scrollLeft: { value: -100, writable: true },
+        scrollWidth: { value: 800 },
+        clientWidth: { value: 400 },
+      });
+      elements.scrollArea = scrollArea;
+      state.locked = true;
+
+      handleTouchMove(30, 200, state, elements);
+
+      expect(scrollBySpy).not.toHaveBeenCalled();
+      expect(scrollArea.scrollLeft).toBe(-80);
+      scrollBySpy.mockRestore();
+    });
+
+    it('should honor a computed LTR override under RTL ancestry (#850)', () => {
+      const scrollBySpy = vi.spyOn(window, 'scrollBy').mockImplementation(vi.fn());
+      const scrollArea = document.createElement('div');
+      const ancestry = document.createElement('div');
+      ancestry.setAttribute('dir', 'rtl');
+      const host = document.createElement('div');
+      host.style.direction = 'ltr';
+      ancestry.appendChild(host);
+      host.appendChild(scrollArea);
+      Object.defineProperties(scrollArea, {
+        scrollLeft: { value: 100, writable: true },
+        scrollWidth: { value: 800 },
+        clientWidth: { value: 400 },
+      });
+      elements.scrollArea = scrollArea;
+      state.locked = true;
+      const styleSpy = vi.spyOn(globalThis, 'getComputedStyle').mockReturnValue({
+        direction: 'ltr',
+      } as CSSStyleDeclaration);
+
+      handleTouchMove(30, 200, state, elements);
+
+      expect(scrollBySpy).not.toHaveBeenCalled();
+      expect(scrollArea.scrollLeft).toBe(120);
+      styleSpy.mockRestore();
+      scrollBySpy.mockRestore();
+    });
+
+    it('should propagate a positive delta to the page at the RTL inline-start boundary (#850)', () => {
+      const scrollBySpy = vi.spyOn(window, 'scrollBy').mockImplementation(vi.fn());
+      const scrollArea = document.createElement('div');
+      scrollArea.setAttribute('dir', 'rtl');
+      scrollArea.style.direction = 'rtl';
+      Object.defineProperties(scrollArea, {
+        scrollLeft: { value: 0, writable: true },
+        scrollWidth: { value: 800 },
+        clientWidth: { value: 400 },
+      });
+      elements.scrollArea = scrollArea;
+      state.locked = true;
+
+      handleTouchMove(30, 200, state, elements);
+
+      expect(scrollBySpy).toHaveBeenCalledWith(20, 0);
+      expect(scrollArea.scrollLeft).toBe(0);
+      scrollBySpy.mockRestore();
     });
   });
 

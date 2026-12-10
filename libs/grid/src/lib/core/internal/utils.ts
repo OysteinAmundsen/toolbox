@@ -272,6 +272,7 @@ export function getDirection(element: Element): TextDirection {
   try {
     const computedDir = getComputedStyle(element).direction;
     if (computedDir === 'rtl') return 'rtl';
+    if (computedDir === 'ltr') return 'ltr';
   } catch {
     // getComputedStyle may fail in some test environments
   }

@@ -118,6 +118,7 @@ describe('PinnedColumns side switch (#619)', () => {
     await waitUpgrade(grid);
 
     grid.setAttribute('dir', 'rtl');
+    grid.style.direction = 'rtl';
     grid.requestRender();
     await waitUpgrade(grid);
 

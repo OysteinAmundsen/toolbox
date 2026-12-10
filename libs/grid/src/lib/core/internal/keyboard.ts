@@ -422,7 +422,8 @@ function scrollCellIntoViewHorizontally(
     return;
   }
   if (options?.forceScrollRight) {
-    scrollArea.scrollLeft = scrollArea.scrollWidth - scrollArea.clientWidth;
+    const maxScroll = scrollArea.scrollWidth - scrollArea.clientWidth;
+    scrollArea.scrollLeft = isRTL(scrollArea) ? -maxScroll : maxScroll;
     return;
   }
 

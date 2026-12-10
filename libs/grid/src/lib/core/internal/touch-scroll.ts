@@ -18,6 +18,18 @@
  * changes during scrolling (e.g., responsive card mode with variable-height rows).
  */
 
+import { isRTL } from './utils';
+
+function canScrollHorizontally(scrollArea: HTMLElement, delta: number): boolean {
+  if (!delta) return false;
+  const { scrollLeft, scrollWidth, clientWidth } = scrollArea;
+  const maxScroll = scrollWidth - clientWidth;
+  if (isRTL(scrollArea)) {
+    return delta < 0 ? scrollLeft > -maxScroll : scrollLeft < 0;
+  }
+  return delta > 0 ? scrollLeft < maxScroll : scrollLeft > 0;
+}
+
 // #region Types
 export interface TouchScrollState {
   startY: number | null;
@@ -146,8 +158,7 @@ export function handleTouchMove(
     }
 
     if (elements.scrollArea) {
-      const { scrollLeft, scrollWidth, clientWidth } = elements.scrollArea;
-      const canScrollX = (incrX > 0 && scrollLeft < scrollWidth - clientWidth) || (incrX < 0 && scrollLeft > 0);
+      const canScrollX = canScrollHorizontally(elements.scrollArea, incrX);
 
       if (canScrollX) {
         elements.scrollArea.scrollLeft += incrX;
@@ -375,9 +386,7 @@ export function setupWheelScrollListeners(
 
       if (isHorizontal && scrollArea) {
         const delta = e.shiftKey ? e.deltaY : e.deltaX;
-        const { scrollLeft, scrollWidth, clientWidth } = scrollArea;
-        const canScroll = (delta > 0 && scrollLeft < scrollWidth - clientWidth) || (delta < 0 && scrollLeft > 0);
-        if (canScroll) {
+        if (canScrollHorizontally(scrollArea, delta)) {
           e.preventDefault();
           scrollArea.scrollLeft += delta;
         }

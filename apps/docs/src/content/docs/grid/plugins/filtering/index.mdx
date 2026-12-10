@@ -191,6 +191,31 @@ Use `context.filters` to apply the other active filters server-side. ServerSide
 `filterMode: 'server'` and custom `filterHandler` implementations cannot be cascaded locally;
 provide `valuesHandler` with `context.filters` when the values need to match server filtering.
 
+For a filter drawer outside the built-in panel, call `getFilterPanelValues(field)` to get the
+same current values. It applies the local cascade and custom extractor, or uses `valuesHandler`
+when configured. `getUniqueValues(field)` continues to return all-data values.
+
+```ts
+const filtering = grid.getPluginByName('filtering');
+if (!filtering) throw new Error('Filtering plugin is not enabled');
+
+const refreshGradeOptions = async () => {
+  const values = await filtering.getFilterPanelValues('grade');
+  renderGradeOptions(values);
+};
+const onFilterChange = () => {
+  void refreshGradeOptions().catch((error: unknown) => console.error(error));
+};
+
+grid.addEventListener('filter-change', onFilterChange);
+
+// Also refresh after updating data from the application's data flow.
+grid.rows = freshRows;
+onFilterChange();
+```
+
+The method returns a promise; errors from `valuesHandler` reject it. Refresh on `filter-change`
+and again whenever your application replaces the grid's data.
 
 
 
@@ -208,7 +233,7 @@ When the renderer returns `undefined`, the default panel is used for that column
 #### FilterPanelParams
 
 Your custom renderer receives a `params` object carrying the field being filtered, its column
-config, the available values (`uniqueValues`, `excludedValues`, `searchText`), the active
+config, the available panel values (`uniqueValues`, `excludedValues`, `searchText`), the active
 `currentFilter` model to pre-populate your UI from, and four callbacks to write back:
 `applySetFilter`, `applyTextFilter`, `clearFilter` and `closePanel`.
 
@@ -566,7 +591,7 @@ grid.gridConfig = {
 
 | Handler         | Signature                                                                       | Returns                                     |
 | --------------- | ------------------------------------------------------------------------------- | ------------------------------------------- |
-| `valuesHandler` | `(field: string, column: ColumnConfig) => Promise<T[] \| FilterValueOption[]>` | Unique values (optionally `{ value, label }`) |
+| `valuesHandler` | `(field: string, column: ColumnConfig, context?: FilterValuesContext) => Promise<unknown[] \| FilterValueOption[]>` | Values (optionally `{ value, label }`) |
 | `filterHandler` | `(filters: FilterModel[], rows: T[]) => T[] \| Promise<T[]>`                    | Filtered rows                               |
 
 When `valuesHandler` is provided, the filter panel shows a loading indicator while fetching values.

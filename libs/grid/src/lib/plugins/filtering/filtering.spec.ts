@@ -2292,6 +2292,82 @@ describe('FilteringPlugin class', () => {
     grid._cleanup();
   });
 
+  it('getFilterPanelValues returns a fresh cascading snapshot and preserves getUniqueValues semantics', async () => {
+    const rows = [
+      { country: 'Norway', grade: ['A', 'B'] },
+      { country: 'Norway', grade: ['B'] },
+      { country: 'Sweden', grade: ['C'] },
+    ];
+    const columns = [
+      { field: 'country', filterable: true },
+      { field: 'grade', filterable: true, filterValue: (value: unknown) => value as string[] },
+    ];
+    const plugin = new FilteringPlugin({ valuesMode: 'cascading' });
+    const grid = createGridMock(rows, columns);
+    Object.assign(grid.effectiveConfig, { columns });
+    plugin.attach(grid as any);
+    plugin.setFilter('country', { type: 'set', operator: 'in', value: ['Norway'] });
+    plugin.setFilter('grade', { type: 'set', operator: 'in', value: ['C'] });
+
+    expect(await plugin.getFilterPanelValues('grade')).toEqual(['A', 'B']);
+    expect(plugin.getUniqueValues('grade')).toEqual(['A', 'B', 'C']);
+
+    plugin.setFilter('country', { type: 'set', operator: 'in', value: ['Sweden'] });
+    expect(await plugin.getFilterPanelValues('grade')).toEqual(['C']);
+    grid._cleanup();
+  });
+
+  it('getFilterPanelValues passes other filters to valuesHandler and normalizes its values', async () => {
+    const rows = [
+      { country: 'Norway', grade: 'A' },
+      { country: 'Sweden', grade: 'B' },
+    ];
+    const columns = [{ field: 'country', filterable: true }, { field: 'grade', filterable: true }];
+    const valuesHandler = vi.fn(async () => [{ value: 'A', label: 'Alpha' }, { value: null, label: 'Blank' }]);
+    const plugin = new FilteringPlugin({ valuesMode: 'cascading', valuesHandler });
+    const grid = createGridMock(rows, columns);
+    Object.assign(grid.effectiveConfig, { columns });
+    plugin.attach(grid as any);
+    plugin.setFilter('country', { type: 'set', operator: 'in', value: ['Norway'] });
+    plugin.setFilter('grade', { type: 'set', operator: 'in', value: ['B'] });
+
+    await expect(plugin.getFilterPanelValues('grade')).resolves.toEqual(['A', BLANK_FILTER_VALUE]);
+    expect(valuesHandler).toHaveBeenCalledWith(
+      'grade',
+      columns[1],
+      { filters: [expect.objectContaining({ field: 'country', operator: 'in' })] },
+    );
+    grid._cleanup();
+  });
+
+  it('getFilterPanelValues propagates valuesHandler failures', async () => {
+    const columns = [{ field: 'grade', filterable: true }];
+    const plugin = new FilteringPlugin({
+      valuesHandler: async () => {
+        throw new Error('values unavailable');
+      },
+    });
+    const grid = createGridMock([{ grade: 'A' }], columns);
+    Object.assign(grid.effectiveConfig, { columns });
+    plugin.attach(grid as any);
+
+    await expect(plugin.getFilterPanelValues('grade')).rejects.toThrow('values unavailable');
+    grid._cleanup();
+  });
+
+  it('getFilterPanelValues rejects fields without a configured column', async () => {
+    const columns = [{ field: 'grade', filterable: true }];
+    const plugin = new FilteringPlugin();
+    const grid = createGridMock([{ grade: 'A' }], columns);
+    Object.assign(grid.effectiveConfig, { columns });
+    plugin.attach(grid as any);
+
+    await expect(plugin.getFilterPanelValues('missing')).rejects.toThrow(
+      "Cannot get filter panel values for unknown field 'missing'",
+    );
+    grid._cleanup();
+  });
+
   it('keeps all-mode panel values unchanged and the default processRows hot path unchanged', () => {
     const rows = [
       { country: 'Norway', grade: 'A' },

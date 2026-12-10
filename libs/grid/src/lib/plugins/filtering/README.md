@@ -98,6 +98,34 @@ new FilteringPlugin({
 });
 ```
 
+For a filter drawer outside the built-in panel, use `getFilterPanelValues` to read the same
+current values. Unlike `getUniqueValues`, it reflects cascading filters and uses `valuesHandler`
+when configured.
+
+Local cascading is unavailable with a custom `filterHandler` or ServerSide `filterMode: 'server'`.
+Configure `valuesHandler` to derive values from the other-filter context.
+
+```typescript
+const filtering = grid.getPluginByName('filtering');
+if (!filtering) throw new Error('Filtering plugin is not enabled');
+
+const refreshGradeOptions = async () => {
+  renderGradeOptions(await filtering.getFilterPanelValues('grade'));
+};
+const onFilterChange = () => {
+  void refreshGradeOptions().catch((error: unknown) => console.error(error));
+};
+
+grid.addEventListener('filter-change', onFilterChange);
+
+// Refresh from the application's data-update flow as well.
+grid.rows = freshRows;
+onFilterChange();
+```
+
+`valuesHandler` errors reject the returned promise. `getUniqueValues(field)` remains an
+all-data snapshot.
+
 ## Column Formatters in Filter Panel
 
 When a column defines a `format` function, the built-in **set filter** panel automatically uses it to display formatted labels instead of raw values. This applies to:
@@ -140,7 +168,7 @@ The `filterPanelRenderer` option receives a `FilterPanelParams` object with thes
 | Property         | Type           | Description                                                                        |
 | ---------------- | -------------- | ---------------------------------------------------------------------------------- |
 | `currentFilter`  | `FilterModel?` | The currently active filter for this field (if any)                                |
-| `uniqueValues`   | `unknown[]`    | All unique values for the column (includes `BLANK_FILTER_VALUE` for blank entries) |
+| `uniqueValues`   | `unknown[]`    | Values currently available in the panel (includes `BLANK_FILTER_VALUE` for blanks) |
 | `excludedValues` | `Set<unknown>` | Currently excluded values                                                          |
 
 Key methods:
@@ -189,6 +217,9 @@ filtering.clearFieldFilter('name');
 
 // Check if a field has an active filter
 filtering.isFieldFiltered('name');
+
+// Read the current filter-panel values (including cascading values)
+const gradeValues = await filtering.getFilterPanelValues('grade');
 
 // Silent mode: update filter state without re-rendering
 // Useful for setting multiple filters, then applying at once

@@ -466,6 +466,7 @@ Bulk-edit lifecycle, change tracking, and active-row controls are provided by th
 
 `getPluginByName` is type-safe for all built-in plugins via the `PluginNameMap` interface — TypeScript automatically returns the correct plugin type (e.g., `SelectionPlugin` for `'selection'`).
 Plugin-specific methods are documented on their plugin pages, including [ServerSidePlugin.reloadBlocks()](/grid/plugins/server-side/#programmatic-api).
+For an external filter drawer, [FilteringPlugin.getFilterPanelValues()](/grid/plugins/filtering/#cascading-filter-values) returns the current panel values.
 
 ```typescript
 // Preferred — type-safe, no import needed

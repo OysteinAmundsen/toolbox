@@ -1,10 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { shiftedIndex, sourceWith, trackRows } from './row-order';
+import { END_OF_ROWS, resolveIntraDropPosition, shiftedIndex, sourceWith, trackRows } from './row-order';
 
 describe('shiftedIndex', () => {
   it('maps every slot through one splice, either direction', () => {
     expect([0, 1, 2, 3].map((i) => shiftedIndex(i, 2, 0))).toEqual([1, 2, 0, 3]);
     expect([0, 1, 2, 3].map((i) => shiftedIndex(i, 0, 2))).toEqual([2, 0, 1, 3]);
+  });
+});
+
+describe('resolveIntraDropPosition', () => {
+  it('adjusts a single-row downward insertion and preserves the hovered-row boundary', () => {
+    expect(
+      resolveIntraDropPosition([1], {
+        overIndex: 3,
+        insertIndex: 4,
+        isBefore: true,
+      }),
+    ).toEqual({ fromIndex: 1, targetIndex: 3, overIndex: 3, position: 'before' });
+  });
+
+  it('uses the end sentinel for empty-space drops without adjusting multi-row moves', () => {
+    expect(
+      resolveIntraDropPosition([1, 2], {
+        overIndex: null,
+        insertIndex: 4,
+        isBefore: false,
+      }),
+    ).toEqual({ fromIndex: 1, targetIndex: 4, overIndex: END_OF_ROWS, position: 'after' });
   });
 });
 

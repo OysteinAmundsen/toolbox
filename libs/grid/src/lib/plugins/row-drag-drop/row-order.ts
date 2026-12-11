@@ -8,6 +8,7 @@
  * live object — so each operation works on the OCCURRENCE that is shown: the
  * k-th display occurrence of a row maps to its k-th source occurrence.
  */
+import type { DropPosition } from '../shared/drag-drop-protocol';
 import type { RowMovePosition, RowMoveQuery, RowMoveResolution } from '../shared/row-move';
 
 /** Answers a `rows:resolve-move` query: `false` = veto, a resolution = handled, `undefined` = identity splice. */
@@ -21,6 +22,26 @@ export type PlannedMove = RowMoveResolution & { structural: boolean; display?: u
 
 /** `planMove` target index for "after every row" — a drop below the last row. */
 export const END_OF_ROWS = -1;
+
+export interface IntraDropPosition {
+  fromIndex: number;
+  targetIndex: number;
+  overIndex: number;
+  position: RowMovePosition;
+}
+
+export function resolveIntraDropPosition(
+  rowIndices: readonly number[],
+  drop: DropPosition,
+): IntraDropPosition {
+  const fromIndex = rowIndices[0];
+  return {
+    fromIndex,
+    targetIndex: rowIndices.length === 1 && drop.insertIndex > fromIndex ? drop.insertIndex - 1 : drop.insertIndex,
+    overIndex: drop.overIndex ?? END_OF_ROWS,
+    position: drop.overIndex !== null && drop.isBefore ? 'before' : 'after',
+  };
+}
 
 /** Index in `after` of the same occurrence as `before[index]` (k-th equal row ↔ k-th equal row); -1 if gone. */
 export function relocate(before: readonly unknown[], index: number, after: readonly unknown[]): number {

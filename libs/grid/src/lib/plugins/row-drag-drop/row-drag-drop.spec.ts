@@ -981,10 +981,130 @@ describe('RowDragDropPlugin', () => {
       });
       handle.dispatchEvent(startEvent);
 
-      gridEl.dispatchEvent(new Event('dragend', { bubbles: true }));
+      handle.dispatchEvent(new Event('dragend', { bubbles: true }));
 
       const rows = gridEl.querySelectorAll('.data-grid-row.dragging');
       expect(rows.length).toBe(0);
+    });
+
+    it('ends a drag when its detached source receives dragend', () => {
+      const handle = gridEl.querySelector('.dg-row-drag-handle')!;
+      const row = handle.closest('.data-grid-row')!;
+      const startEvent = new Event('dragstart', { bubbles: true }) as any;
+      Object.defineProperty(startEvent, 'dataTransfer', {
+        value: { effectAllowed: '', setData: vi.fn() },
+        writable: true,
+      });
+      handle.dispatchEvent(startEvent);
+      handle.remove();
+
+      handle.dispatchEvent(new Event('dragend', { bubbles: true }));
+
+      expect(row.classList.contains('dragging')).toBe(false);
+      expect(gridEl.classList.contains('tbw-grid--drag-source')).toBe(false);
+      expect(grid.dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'row-drag-end' }));
+    });
+
+    it('ends a row drag when a detached draggable child receives dragend', () => {
+      plugin.detach();
+      plugin = new RowDragDropPlugin({ dragFrom: 'row' });
+      plugin.attach(grid as any);
+      const row = gridEl.querySelector('.data-grid-row')!;
+      const source = document.createElement('img');
+      source.draggable = true;
+      row.querySelector('.cell')!.append(source);
+      const startEvent = new Event('dragstart', { bubbles: true, cancelable: true });
+      Object.defineProperty(startEvent, 'dataTransfer', {
+        value: { effectAllowed: '', setData: vi.fn(), setDragImage: vi.fn() },
+      });
+
+      source.dispatchEvent(startEvent);
+      expect(row.classList.contains('dragging')).toBe(true);
+      source.remove();
+      source.dispatchEvent(new Event('dragend', { bubbles: true }));
+
+      expect(row.classList.contains('dragging')).toBe(false);
+      expect(gridEl.classList.contains('tbw-grid--drag-source')).toBe(false);
+      expect(grid.dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'row-drag-end' }));
+    });
+
+    it('ends a detached-source drag on pointerdown elsewhere in the document', () => {
+      const handle = gridEl.querySelector('.dg-row-drag-handle')!;
+      const row = handle.closest('.data-grid-row')!;
+      const startEvent = new Event('dragstart', { bubbles: true, cancelable: true });
+      Object.defineProperty(startEvent, 'dataTransfer', {
+        value: { effectAllowed: '', setData: vi.fn(), setDragImage: vi.fn() },
+      });
+      handle.dispatchEvent(startEvent);
+      handle.remove();
+
+      const outside = document.createElement('button');
+      document.body.appendChild(outside);
+      outside.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+
+      expect(row.classList.contains('dragging')).toBe(false);
+      expect(gridEl.classList.contains('tbw-grid--drag-source')).toBe(false);
+      expect(grid.dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'row-drag-end' }));
+    });
+
+    it('allows same-window drops when row data cannot be JSON-encoded', () => {
+      const rows = [{ id: 1n }, { id: 2n }, { id: 3n }];
+      grid.rows = rows;
+      grid.sourceRows = rows;
+      Object.assign(grid, { _rows: rows });
+      const types: string[] = [];
+      const dataTransfer = {
+        effectAllowed: '',
+        dropEffect: '',
+        types,
+        setData: vi.fn((type: string) => {
+          if (!types.includes(type)) types.push(type);
+        }),
+        setDragImage: vi.fn(),
+        getData: vi.fn(() => ''),
+      };
+      const startEvent = new Event('dragstart', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(startEvent, 'dataTransfer', { value: dataTransfer });
+      gridEl.querySelector('.dg-row-drag-handle')!.dispatchEvent(startEvent);
+
+      const cell = gridEl.querySelectorAll('.data-grid-row')[2].querySelector('.cell')!;
+      const overEvent = new Event('dragover', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(overEvent, 'dataTransfer', { value: dataTransfer });
+      cell.dispatchEvent(overEvent);
+      const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(dropEvent, 'dataTransfer', { value: dataTransfer });
+      cell.dispatchEvent(dropEvent);
+
+      expect(overEvent.defaultPrevented).toBe(true);
+      expect(dropEvent.defaultPrevented).toBe(true);
+    });
+
+    it('does not accept a foreign drag while stale row-drag state remains', () => {
+      const handle = gridEl.querySelector('.dg-row-drag-handle')!;
+      const startEvent = new Event('dragstart', { bubbles: true }) as any;
+      Object.defineProperty(startEvent, 'dataTransfer', {
+        value: { effectAllowed: '', setData: vi.fn() },
+        writable: true,
+      });
+      handle.dispatchEvent(startEvent);
+      handle.remove();
+
+      const foreignDataTransfer = { types: ['text/plain'], dropEffect: '', getData: vi.fn(() => '') };
+      const row2Cell = gridEl.querySelectorAll('.data-grid-row')[2].querySelector('.cell')!;
+      const overEvent = new Event('dragover', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(overEvent, 'dataTransfer', { value: foreignDataTransfer });
+      row2Cell.dispatchEvent(overEvent);
+
+      const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(dropEvent, 'dataTransfer', { value: foreignDataTransfer });
+      row2Cell.dispatchEvent(dropEvent);
+
+      expect(overEvent.defaultPrevented).toBe(false);
+      expect(dropEvent.defaultPrevented).toBe(false);
+      expect(grid.rows).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+
+      row2Cell.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      expect(gridEl.classList.contains('tbw-grid--drag-source')).toBe(false);
     });
 
     it('uses the owning grid scrollbar instead of a nested grid scrollbar', () => {
@@ -1048,7 +1168,14 @@ describe('RowDragDropPlugin', () => {
       gridEl.replaceWith(viewport);
       viewport.append(sticky, gridEl);
 
-      gridEl.dispatchEvent(new Event('dragend', { bubbles: true }));
+      const handle = gridEl.querySelector('.dg-row-drag-handle')!;
+      const startEvent = new Event('dragstart', { bubbles: true }) as any;
+      Object.defineProperty(startEvent, 'dataTransfer', {
+        value: { effectAllowed: '', setData: vi.fn() },
+        writable: true,
+      });
+      handle.dispatchEvent(startEvent);
+      handle.dispatchEvent(new Event('dragend', { bubbles: true }));
 
       expect(clone.classList.contains('dragging')).toBe(false);
       expect(clone.classList.contains('drop-target')).toBe(false);
@@ -1059,8 +1186,14 @@ describe('RowDragDropPlugin', () => {
       const handle = gridEl.querySelector('.dg-row-drag-handle')!;
 
       const startEvent = new Event('dragstart', { bubbles: true }) as any;
+      const dataTransfer = {
+        effectAllowed: '',
+        types: [TBW_ROW_DRAG_MIME],
+        setData: vi.fn(),
+        getData: vi.fn(() => ''),
+      };
       Object.defineProperty(startEvent, 'dataTransfer', {
-        value: { effectAllowed: '', setData: vi.fn() },
+        value: dataTransfer,
         writable: true,
       });
       handle.dispatchEvent(startEvent);
@@ -1070,15 +1203,75 @@ describe('RowDragDropPlugin', () => {
       const overEvent = new Event('dragover', { bubbles: true, cancelable: true }) as any;
       Object.defineProperty(overEvent, 'clientY', { value: 9999 });
       overEvent.preventDefault = vi.fn();
+      Object.defineProperty(overEvent, 'dataTransfer', { value: dataTransfer });
       row2Cell.dispatchEvent(overEvent);
 
       // Drop
       const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as any;
       dropEvent.preventDefault = vi.fn();
+      Object.defineProperty(dropEvent, 'dataTransfer', { value: dataTransfer });
       gridEl.dispatchEvent(dropEvent);
 
       expect(getCurrentDragSession()).toBeNull();
       expect(grid.dispatchEvent).toHaveBeenCalled();
+    });
+
+    it('finalizes an intra-grid drop when the detached source omits dragend', () => {
+      const handle = gridEl.querySelector('.dg-row-drag-handle')!;
+      const types: string[] = [];
+      const payloads = new Map<string, string>();
+      const dataTransfer = {
+        effectAllowed: '',
+        dropEffect: '',
+        types,
+        setData: vi.fn((type: string, value: string) => {
+          if (!types.includes(type)) types.push(type);
+          payloads.set(type, value);
+        }),
+        setDragImage: vi.fn(),
+        getData: (type: string) => payloads.get(type) ?? '',
+      };
+      const startEvent = new Event('dragstart', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(startEvent, 'dataTransfer', { value: dataTransfer });
+      handle.dispatchEvent(startEvent);
+      handle.remove();
+
+      const cell = gridEl.querySelectorAll('.data-grid-row')[2].querySelector('.cell')!;
+      const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(dropEvent, 'clientY', { value: 9999 });
+      Object.defineProperty(dropEvent, 'dataTransfer', { value: dataTransfer });
+      cell.dispatchEvent(dropEvent);
+
+      expect(dropEvent.defaultPrevented).toBe(true);
+      expect(gridEl.classList.contains('tbw-grid--drag-source')).toBe(false);
+      expect(gridEl.querySelectorAll('.data-grid-row.dragging')).toHaveLength(0);
+      expect(grid.dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'row-drag-end' }));
+    });
+
+    it('finalizes a no-op intra-grid drop when the detached source omits dragend', () => {
+      const handle = gridEl.querySelector('.dg-row-drag-handle')!;
+      const dataTransfer = {
+        effectAllowed: '',
+        types: [TBW_ROW_DRAG_MIME],
+        setData: vi.fn(),
+        setDragImage: vi.fn(),
+        getData: vi.fn(() => ''),
+      };
+      const startEvent = new Event('dragstart', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(startEvent, 'dataTransfer', { value: dataTransfer });
+      handle.dispatchEvent(startEvent);
+      handle.remove();
+
+      const cell = gridEl.querySelector('.data-grid-row .cell')!;
+      const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(dropEvent, 'clientY', { value: 0 });
+      Object.defineProperty(dropEvent, 'dataTransfer', { value: dataTransfer });
+      cell.dispatchEvent(dropEvent);
+
+      expect(dropEvent.defaultPrevented).toBe(true);
+      expect(gridEl.classList.contains('tbw-grid--drag-source')).toBe(false);
+      expect(gridEl.querySelectorAll('.data-grid-row.dragging')).toHaveLength(0);
+      expect(grid.dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'row-drag-end' }));
     });
 
     it('clears cached drop position on virtual-window scroll', () => {
@@ -1385,7 +1578,7 @@ describe('RowDragDropPlugin', () => {
       dispatchDragStartFrom(cell);
       expect(gridEl.querySelector('.data-grid-row.dragging')).toBeTruthy();
 
-      gridEl.dispatchEvent(new Event('dragend', { bubbles: true }));
+      cell.dispatchEvent(new Event('dragend', { bubbles: true }));
       expect(gridEl.querySelector('.data-grid-row.dragging')).toBeNull();
 
       // From handle (added inside the row):
@@ -1588,6 +1781,13 @@ describe('RowDragDropPlugin', () => {
       return payload.sessionId;
     }
 
+    function endDrag(host: HTMLElement) {
+      const row = host.querySelector('.data-grid-row.dragging');
+      const source = row?.querySelector('.dg-row-drag-handle') ?? row;
+      if (!source) throw new Error('drag source was not found');
+      source.dispatchEvent(new Event('dragend', { bubbles: true }));
+    }
+
     /** What a target window broadcasts after accepting a `move` of `rows` (dragstart `rowIndices`). */
     function broadcastMove(sessionId: string, sourceGridId: string, rowIndices: number[], rows: Row[]) {
       channels[0].listeners.forEach((l) =>
@@ -1616,7 +1816,7 @@ describe('RowDragDropPlugin', () => {
       const rows = [alice, bob, carol];
       const { host, plugin, transfers } = mountSource('src-grid', rows, [0, 2]);
       const sessionId = startDrag(host, plugin, 0);
-      host.dispatchEvent(new Event('dragend', { bubbles: true }));
+      endDrag(host);
 
       broadcastMove(sessionId, 'src-grid', [0, 2], [alice, carol]);
 
@@ -1634,6 +1834,19 @@ describe('RowDragDropPlugin', () => {
     describe('removes the dragged rows, not the rows at the echoed dragstart indices (#666)', () => {
       const [p, q, r, x] = [{ id: 'p' }, { id: 'q' }, { id: 'r' }, { id: 'x' }];
 
+      it('keeps a detached-source move available for a delayed acknowledgement', () => {
+        const rows = [p, q, r];
+        const { host, plugin } = mountSource('src-666-detached', rows);
+        const sessionId = startDrag(host, plugin, 1);
+        const handle = host.querySelectorAll('.dg-row-drag-handle')[1];
+        handle.remove();
+        handle.dispatchEvent(new Event('dragend', { bubbles: true }));
+
+        broadcastMove(sessionId, 'src-666-detached', [1], [q]);
+
+        expect(rows).toEqual([p, r]);
+      });
+
       it.each([
         ['after dragend', true],
         ['before dragend', false],
@@ -1643,7 +1856,7 @@ describe('RowDragDropPlugin', () => {
         const sessionId = startDrag(host, plugin, 1);
         rows.splice(1, 0, x); // mid-drag re-render: a lazy child lands above Q → [P, x, Q, R]
         plugin.afterRender();
-        if (endFirst) host.dispatchEvent(new Event('dragend', { bubbles: true }));
+        if (endFirst) endDrag(host);
 
         broadcastMove(sessionId, 'src-666', [1], [q]);
 
@@ -1654,7 +1867,7 @@ describe('RowDragDropPlugin', () => {
         const rows = [p, q, r];
         const { host, plugin, transfers } = mountSource('src-666b', rows);
         startDrag(host, plugin, 1);
-        host.dispatchEvent(new Event('dragend', { bubbles: true }));
+        endDrag(host);
 
         broadcastMove('stale-session', 'src-666b', [1], [q]);
 
@@ -1666,7 +1879,7 @@ describe('RowDragDropPlugin', () => {
         const rows = [p, q, r];
         const { host, plugin, transfers } = mountSource('src-666c', rows);
         const sessionId = startDrag(host, plugin, 1);
-        host.dispatchEvent(new Event('dragend', { bubbles: true }));
+        endDrag(host);
 
         broadcastMove(sessionId, 'src-666c', [1], [q]);
         broadcastMove(sessionId, 'src-666c', [1], [q]);
@@ -1681,7 +1894,7 @@ describe('RowDragDropPlugin', () => {
         const rows = [a, b, a, c];
         const { host, grid, plugin } = mountSource('src-666e', rows);
         const sessionId = startDrag(host, plugin, 2);
-        host.dispatchEvent(new Event('dragend', { bubbles: true }));
+        endDrag(host);
 
         grid._focusRow = 0;
         pressMoveDown(plugin);
@@ -1703,7 +1916,7 @@ describe('RowDragDropPlugin', () => {
         pressMoveDown(plugin);
         pressMoveDown(plugin);
         pressMoveDown(plugin);
-        host.dispatchEvent(new Event('dragend', { bubbles: true }));
+        endDrag(host);
         broadcastMove(sessionId, 'src-666i', [2], [a]);
 
         expect(rows).toEqual([b, c, a]);
@@ -1728,7 +1941,7 @@ describe('RowDragDropPlugin', () => {
         pressMoveDown(plugin);
         pressMoveDown(plugin);
         pressMoveDown(plugin);
-        host.dispatchEvent(new Event('dragend', { bubbles: true }));
+        endDrag(host);
         broadcastMove(sessionId, 'src-666k', [2], [a]);
 
         expect(rows).toEqual([a, b, c]);
@@ -1750,7 +1963,7 @@ describe('RowDragDropPlugin', () => {
 
         grid._focusRow = 0;
         pressMoveDown(plugin);
-        host.dispatchEvent(new Event('dragend', { bubbles: true }));
+        endDrag(host);
 
         expect(endedIndices).toEqual([0]);
         broadcastMove(sessionId, 'src-666l', [0], [rows[0]]);
@@ -1769,7 +1982,7 @@ describe('RowDragDropPlugin', () => {
           return dispatchEvent(event);
         });
         const sessionId = startDrag(host, plugin, 0);
-        host.dispatchEvent(new Event('dragend', { bubbles: true }));
+        endDrag(host);
 
         grid._focusRow = 0;
         pressMoveDown(plugin);
@@ -1792,7 +2005,7 @@ describe('RowDragDropPlugin', () => {
           return dispatchEvent(event);
         });
         const sessionId = startDrag(host, plugin, 2);
-        host.dispatchEvent(new Event('dragend', { bubbles: true }));
+        endDrag(host);
 
         grid._focusRow = 0;
         pressMoveDown(plugin);
@@ -1846,7 +2059,7 @@ describe('RowDragDropPlugin', () => {
         const rows = [a, b, c];
         const { host, plugin, grid } = mountSource('src-666d', rows);
         const sessionId = startDrag(host, plugin, 0);
-        host.dispatchEvent(new Event('dragend', { bubbles: true }));
+        endDrag(host);
 
         grid._focusRow = 1;
         const keyboardMove = new KeyboardEvent('keydown', { key: 'ArrowDown', ctrlKey: true });

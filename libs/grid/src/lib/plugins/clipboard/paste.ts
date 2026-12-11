@@ -28,7 +28,7 @@ import type { ClipboardConfig } from './types';
  */
 export function parseClipboardText(text: string, config: ClipboardConfig): string[][] {
   const delimiter = config.delimiter ?? '\t';
-  const newline = config.newline ?? '\n';
+  const newline = (config.newline ?? '\n').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
   // Normalize Windows / old-Mac line endings.
   const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -57,7 +57,7 @@ export function parseClipboardText(text: string, config: ClipboardConfig): strin
   for (let i = 0; i < len; i++) {
     const char = normalized[i];
 
-    if (char === '"') {
+    if (char === '"' && (inQuotes || i === cellStart)) {
       cellHasQuotes = true;
       if (!inQuotes) {
         inQuotes = true;

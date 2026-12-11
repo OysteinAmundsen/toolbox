@@ -263,6 +263,8 @@ Explicit bounds bypass this masking — `copy({ columns })` and `copyRows(indice
 
 The clipboard plugin respects both selection bounds and the `editable` column property when pasting:
 
+Text-only paste treats a double quote as a field quote only at the start of a cell. Delimiters and line breaks inside quoted cells stay in the value; quote marks inside unquoted values stay literal. CRLF and CR line endings are normalized before matching the configured `newline`.
+
 ### Editable Columns
 
 **Paste only works on columns marked `editable: true`.** Non-editable columns are skipped during paste, preserving column alignment:

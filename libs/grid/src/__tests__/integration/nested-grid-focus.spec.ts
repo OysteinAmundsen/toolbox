@@ -20,6 +20,7 @@ import '../../lib/core/grid';
 import type { DataGridElement } from '../../lib/core/grid';
 import { BaseGridPlugin } from '../../lib/core/plugin';
 import { ContextMenuPlugin } from '../../lib/plugins/context-menu';
+import { TBW_ROW_DRAG_MIME } from '../../lib/plugins/shared/drag-drop-protocol';
 import { EditingPlugin } from '../../lib/plugins/editing';
 import { RowDragDropPlugin } from '../../lib/plugins/row-drag-drop';
 
@@ -33,6 +34,17 @@ describe('Nested grid isolation — core focus & RowDragDrop (#581)', () => {
   function expectFocused(el: HTMLElement, focused: boolean) {
     expect(el.classList.contains('cell-focus')).toBe(focused);
     expect(el.getAttribute('aria-selected') === 'true').toBe(focused);
+  }
+
+  function dragStartFrom(target: Element): Event {
+    const event = new Event('dragstart', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', {
+      value: { effectAllowed: '', setData: vi.fn(), setDragImage: vi.fn() },
+    });
+    Object.defineProperty(event, 'clientX', { value: 0 });
+    Object.defineProperty(event, 'clientY', { value: 0 });
+    target.dispatchEvent(event);
+    return event;
   }
 
   /** Focus parent (0,0) by mouse, then ArrowDown on the parent host. */
@@ -109,7 +121,9 @@ describe('Nested grid isolation — core focus & RowDragDrop (#581)', () => {
       childRow.classList.add('dragging', 'drop-target', 'drop-before');
       parentRow.classList.add('dragging', 'drop-target', 'drop-before');
 
-      parent.dispatchEvent(new Event('dragend', { bubbles: true }));
+      const source = parentRow.querySelector('.dg-row-drag-handle')!;
+      dragStartFrom(source);
+      source.dispatchEvent(new Event('dragend', { bubbles: true }));
 
       expect(parentRow.classList.contains('dragging')).toBe(false);
       expect(parentRow.classList.contains('drop-target')).toBe(false);
@@ -120,17 +134,6 @@ describe('Nested grid isolation — core focus & RowDragDrop (#581)', () => {
   });
 
   describe('delegated event handlers ignore the child grid (#585)', () => {
-    function dragStartFrom(target: Element): Event {
-      const event = new Event('dragstart', { bubbles: true, cancelable: true });
-      Object.defineProperty(event, 'dataTransfer', {
-        value: { effectAllowed: '', setData: vi.fn(), setDragImage: vi.fn() },
-      });
-      Object.defineProperty(event, 'clientX', { value: 0 });
-      Object.defineProperty(event, 'clientY', { value: 0 });
-      target.dispatchEvent(event);
-      return event;
-    }
-
     it('a mousedown on a child cell does not move the parent focus', async () => {
       const { parent } = t;
       const nested = await mountNestedGrid(parent);
@@ -303,7 +306,7 @@ describe('Nested grid isolation — core focus & RowDragDrop (#581)', () => {
       const own = dragStartFrom(parentRow);
       expect(own.defaultPrevented).toBe(false);
       expect(started).toHaveBeenCalledTimes(1);
-      parent.dispatchEvent(new Event('dragend', { bubbles: true }));
+      parentRow.dispatchEvent(new Event('dragend', { bubbles: true }));
     });
 
     it('a dragstart from a child row does not start a parent drag', async () => {
@@ -377,7 +380,9 @@ describe('Nested grid isolation — core focus & RowDragDrop (#581)', () => {
 
       const dragOver = (target: Element) => {
         const event = new Event('dragover', { bubbles: true, cancelable: true });
-        Object.defineProperty(event, 'dataTransfer', { value: { types: [], dropEffect: '' } });
+        Object.defineProperty(event, 'dataTransfer', {
+          value: { types: [TBW_ROW_DRAG_MIME], dropEffect: '' },
+        });
         Object.defineProperty(event, 'clientY', { value: 0 });
         target.dispatchEvent(event);
         return event;
@@ -393,7 +398,7 @@ describe('Nested grid isolation — core focus & RowDragDrop (#581)', () => {
       expect(parent.classList.contains('tbw-grid--drop-target-active')).toBe(false);
       expect(ownRows(parent)[2].classList.contains('drop-target')).toBe(false);
       expect(ownRows(nested)[1].classList.contains('drop-target')).toBe(false);
-      parent.dispatchEvent(new Event('dragend', { bubbles: true }));
+      parentRow.dispatchEvent(new Event('dragend', { bubbles: true }));
     });
 
     it('a pointerdown on a child cell is not dispatched to the parent plugins', async () => {

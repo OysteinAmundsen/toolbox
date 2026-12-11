@@ -95,18 +95,24 @@ const menuItem = (label: string) =>
   );
 
 /** Dispatch a native-DnD-shaped event (happy-dom has no DragEvent/DataTransfer). */
+const dragSources = new WeakMap<Element, Element>();
+
 function fireDrag(target: Element, type: string) {
   const event = new Event(type, { bubbles: true, cancelable: true });
   const dataTransfer = {
     effectAllowed: '',
     dropEffect: '',
-    types: [],
+    types: [TBW_ROW_DRAG_MIME],
     setData: vi.fn(),
     setDragImage: vi.fn(),
     getData: () => '',
   };
   Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
-  target.dispatchEvent(event);
+  const grid = target.closest('tbw-grid');
+  const source = type === 'dragend' && grid ? dragSources.get(grid) : undefined;
+  (source ?? target).dispatchEvent(event);
+  if (type === 'dragstart' && grid) dragSources.set(grid, target);
+  if (type === 'dragend' && grid) dragSources.delete(grid);
 }
 
 class TestBroadcastChannel {
@@ -140,11 +146,13 @@ class TestBroadcastChannel {
 
 function startCrossWindowDrag(grid: DataGridElement, rowIndex: number): RowDragPayload<Node> {
   const data = new Map<string, string>();
+  const source = grid.querySelector<HTMLElement>(`.cell[data-row="${rowIndex}"] .dg-row-drag-handle`)!;
   const event = new Event('dragstart', { bubbles: true, cancelable: true });
   Object.defineProperty(event, 'dataTransfer', {
     value: { effectAllowed: '', setData: (type: string, value: string) => data.set(type, value) },
   });
-  grid.querySelector<HTMLElement>(`.cell[data-row="${rowIndex}"] .dg-row-drag-handle`)!.dispatchEvent(event);
+  source.dispatchEvent(event);
+  dragSources.set(grid, source);
   const payload = decodePayload<Node>(data.get(TBW_ROW_DRAG_MIME) ?? '');
   if (!payload) throw new Error('dragstart did not set a row drag payload');
   return payload;
@@ -678,6 +686,11 @@ describe('RowDragDrop cross-window acknowledgements (#669)', () => {
     const rows = [node('P'), node('Q'), node('R'), node('S')];
     const { grid, rdd } = await mountFlat(rows);
     const payload = startCrossWindowDrag(grid, 1);
+    const dragEnd = vi.fn();
+    grid.addEventListener('row-drag-end', dragEnd);
+    fireDrag(grid, 'dragend');
+    expect(dragEnd).toHaveBeenCalledTimes(1);
+
     grid._focusRow = 0;
     rdd.onKeyDown(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true }));
 
@@ -697,6 +710,41 @@ describe('RowDragDrop cross-window acknowledgements (#669)', () => {
     rdd.moveRow(1, 2);
     await waitUpgrade(grid);
     expect(names(grid.sourceRows)).toEqual(['P', 'S', 'R']);
+  });
+
+  it('finalizes a detached source after a same-window cross-grid drop without dragend', async () => {
+    const source = await mountPeer('Source', [node('a'), node('b')]);
+    const target = await mountPeer('Target', [node('t')]);
+    const dragEnd = vi.fn();
+    source.addEventListener('row-drag-end', dragEnd);
+    const handle = source.querySelector('.cell[data-row="0"] .dg-row-drag-handle')!;
+
+    fireDrag(handle, 'dragstart');
+    handle.remove();
+    fireDrag(target.querySelector('.rows')!, 'drop');
+
+    expect(names(source.sourceRows)).toEqual(['b']);
+    expect(names(target.sourceRows)).toEqual(['t', 'a']);
+    expect(dragEnd).toHaveBeenCalledTimes(1);
+    expect(source.classList.contains('tbw-grid--drag-source')).toBe(false);
+    expect(source.querySelectorAll('.data-grid-row.dragging')).toHaveLength(0);
+  });
+
+  it('finalizes a detached source when a same-window cross-grid drop is rejected', async () => {
+    const source = await mountPeer('Source', [node('a'), node('b')]);
+    const target = await mountPeer('Target', [node('t')], [], { canDrop: () => false });
+    const dragEnd = vi.fn();
+    source.addEventListener('row-drag-end', dragEnd);
+    const handle = source.querySelector('.cell[data-row="0"] .dg-row-drag-handle')!;
+
+    fireDrag(handle, 'dragstart');
+    handle.remove();
+    fireDrag(target.querySelector('.rows')!, 'drop');
+
+    expect(names(source.sourceRows)).toEqual(['a', 'b']);
+    expect(names(target.sourceRows)).toEqual(['t']);
+    expect(dragEnd).toHaveBeenCalledTimes(1);
+    expect(source.classList.contains('tbw-grid--drag-source')).toBe(false);
   });
 
   it('reconciles an unacknowledged drag before shifting it through a keyboard move', async () => {

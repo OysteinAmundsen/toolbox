@@ -4,6 +4,8 @@ Copy and paste grid data with configurable delimiters.
 
 By default, the clipboard uses **copy-what-you-see** — copied values reflect column `format` functions (including `typeDefaults`), and for columns with custom renderers, the visible cell text is extracted from the DOM. A custom `processCell` callback, if provided, takes priority over the default behavior.
 
+Text-only paste parses quoted cells, preserves quote marks inside unquoted values, and normalizes CRLF and CR line endings before matching the configured row delimiter.
+
 ## Installation
 
 ```typescript

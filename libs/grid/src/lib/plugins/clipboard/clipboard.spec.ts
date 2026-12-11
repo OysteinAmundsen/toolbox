@@ -289,6 +289,24 @@ describe('clipboard', () => {
       ]);
     });
 
+    it('should preserve quotes inside unquoted values', () => {
+      const text = '5" pipe\t10\n6" pipe\t20';
+
+      expect(parseClipboardText(text, defaultConfig)).toEqual([
+        ['5" pipe', '10'],
+        ['6" pipe', '20'],
+      ]);
+    });
+
+    it('should parse normalized line endings when CRLF is configured', () => {
+      const text = 'a\tb\r\nc\td\r\n';
+
+      expect(parseClipboardText(text, { ...defaultConfig, newline: '\r\n' })).toEqual([
+        ['a', 'b'],
+        ['c', 'd'],
+      ]);
+    });
+
     it('should handle old Mac CR line endings', () => {
       const text = '1\tAlice\r2\tBob';
       const result = parseClipboardText(text, defaultConfig);

@@ -24,6 +24,7 @@ function createMockGrid(
 
   Object.assign(grid, {
     rows,
+    sourceRows: rows,
     gridConfig: {},
     disconnectSignal: new AbortController().signal,
     requestRender: vi.fn(),
@@ -101,6 +102,460 @@ describe('UndoRedoPlugin', () => {
     it('should subscribe to cell-edit-committed event bus', () => {
       expect(grid._pluginManager.subscribe).toHaveBeenCalledWith(plugin, 'cell-edit-committed', expect.any(Function));
     });
+  });
+
+  describe('rollback pruning (#756)', () => {
+    type BusDetail = { rowId?: string; rowIndex?: number; row?: unknown; field?: string; scope?: string };
+
+    /** Dispatch a plugin-bus event to the handler UndoRedo subscribed for it. */
+    const emitBus = (event: string, detail: BusDetail) => {
+      const handler = grid._pluginManager.subscribe.mock.calls.find(
+        ([, type]: [unknown, string]) => type === event,
+      )?.[2] as ((d: BusDetail) => void) | undefined;
+      if (!handler) throw new Error(`UndoRedo does not subscribe to ${event}`);
+      handler(detail);
+    };
+
+    it('keeps edits to fields a baseline revert did not restore', () => {
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed', '1'); // restored: rows[0].name is back at 'Alpha'
+      plugin.recordEdit(0, 'extra', undefined, 'x', '1');
+      rows[0]['extra'] = 'x'; // not in the baseline, so revertRow leaves it
+      emitBus('cell-edit-reverted', { rowId: '1', scope: 'row' });
+
+      expect(plugin.getUndoStack()).toEqual([expect.objectContaining({ field: 'extra' })]);
+    });
+
+    it('keeps edits a baseline revert leaves applied (made before a re-baseline)', () => {
+      plugin.recordEdit(0, 'name', 'Alpha', 'Beta', '1'); // then markAsPristine at 'Beta'
+      plugin.recordEdit(0, 'name', 'Beta', 'Gamma', '1');
+      rows[0]['name'] = 'Beta'; // revertRow restores the 'Beta' baseline
+      emitBus('cell-edit-reverted', { rowId: '1', scope: 'row' });
+
+      expect(plugin.getUndoStack()).toEqual([expect.objectContaining({ oldValue: 'Alpha', newValue: 'Beta' })]);
+    });
+
+    it('judges a session cancel against the edit-open value even after a mid-session baseline revert', () => {
+      grid.columns = [{ field: 'name' }];
+      const row = rows[0];
+      plugin.recordEdit(0, 'name', 'Alpha', 'Gamma', '1');
+      row['name'] = 'Gamma';
+      emitBus('edit-open', { rowId: '1', rowIndex: 0, row }); // boundary: 'Gamma'
+      row['name'] = 'Alpha';
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, row, scope: 'row' }); // revertRow mid-session
+      plugin.recordEdit(0, 'name', 'Alpha', 'Cancelled', '1');
+      row['name'] = 'Gamma'; // the cancel restores the edit-open snapshot
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, row, scope: 'session' });
+
+      const values = [...plugin.getUndoStack(), ...plugin.getRedoStack()].map(
+        (a) => (a as { newValue?: unknown }).newValue,
+      );
+      expect(values).not.toContain('Cancelled');
+    });
+
+    it('drops a cancelled edit that lands on the edit-open value after a mid-session baseline revert', () => {
+      grid.columns = [{ field: 'name' }];
+      const row = rows[0];
+      plugin.recordEdit(0, 'name', 'Alpha', 'Gamma', '1');
+      row['name'] = 'Gamma';
+      emitBus('edit-open', { rowId: '1', rowIndex: 0, row }); // boundary: 'Gamma'
+      row['name'] = 'Alpha';
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, row, scope: 'row' }); // revertRow mid-session
+      plugin.recordEdit(0, 'name', 'Alpha', 'Gamma', '1'); // typed back to the edit-open value
+      row['name'] = 'Gamma';
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, row, scope: 'session' });
+
+      expect(plugin.getUndoStack()).toEqual([]);
+    });
+
+    it('takes the boundary in apply order when an undone compound edits the field twice', () => {
+      const row = rows[0];
+      plugin.beginTransaction();
+      plugin.recordEdit(0, 'name', 'Alpha', 'Beta', '1');
+      plugin.recordEdit(0, 'name', 'Beta', 'Gamma', '1');
+      plugin.endTransaction();
+      row['name'] = 'Gamma';
+      emitBus('edit-open', { rowId: '1', rowIndex: 0, row });
+      plugin.undo(); // Gamma → Beta → Alpha
+      plugin.recordEdit(0, 'name', 'Alpha', 'Delta', '1');
+      row['name'] = 'Gamma'; // the cancel restores the edit-open snapshot
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, row, scope: 'session' });
+
+      const values = [...plugin.getUndoStack(), ...plugin.getRedoStack()].map(
+        (a) => (a as { newValue?: unknown }).newValue,
+      );
+      expect(values).not.toContain('Delta');
+    });
+
+    it('compares values structurally, so a baseline clone of a Date still matches its edit', () => {
+      plugin.recordEdit(0, 'due', new Date(0), new Date(1000), '1'); // then re-baselined (structuredClone)
+      plugin.recordEdit(0, 'due', new Date(1000), new Date(2000), '1');
+      rows[0]['due'] = new Date(1000); // revertRow restores a clone of the baseline Date
+      emitBus('cell-edit-reverted', { rowId: '1', scope: 'row' });
+
+      expect(plugin.getUndoStack()).toEqual([expect.objectContaining({ field: 'due', newValue: new Date(1000) })]);
+    });
+
+    it('reconciles ID-less history on revertAll against the row the edit addresses', () => {
+      grid.getRowId.mockReturnValue('');
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed'); // no id: tracked by index
+      emitBus('cell-edit-reverted', { scope: 'all' }); // rows[0].name is back at 'Alpha'
+
+      expect(plugin.getUndoStack()).toEqual([]);
+    });
+
+    it('reconciles a row revertAll restored that only the processed view holds (ServerSide)', () => {
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed', '1');
+      grid.sourceRows = []; // server-side: loaded rows live in the view, not the source array
+      emitBus('cell-edit-reverted', { scope: 'all' }); // rows[0].name is back at 'Alpha'
+
+      expect(plugin.getUndoStack()).toEqual([]);
+    });
+
+    it('re-reconciles revertAll after the render rebuilds rows the revert replaced (Tree children)', () => {
+      const staleChild = { id: 5, name: 'Beta' };
+      plugin.recordEdit(-1, 'name', 'Alpha', 'Beta', '5');
+      grid._getRowEntry.mockImplementation((id: string) => (id === '5' ? { row: staleChild, index: 2 } : undefined));
+      emitBus('cell-edit-reverted', { scope: 'all' }); // the processed model still holds the detached child
+      expect(plugin.getUndoStack()).toHaveLength(1);
+
+      const freshChild = { id: 5, name: 'Alpha' }; // the parent's restored baseline, after processRows
+      grid._getRowEntry.mockImplementation((id: string) => (id === '5' ? { row: freshChild, index: 2 } : undefined));
+      plugin.afterRender();
+
+      expect(plugin.getUndoStack()).toEqual([]);
+    });
+
+    it('checks the edit a compound redo applies first, not its last subaction', () => {
+      plugin.beginTransaction();
+      plugin.recordEdit(0, 'name', 'Alpha', 'Beta', '1');
+      plugin.recordEdit(0, 'name', 'Beta', 'Gamma', '1');
+      plugin.endTransaction();
+      plugin.undo(); // rows[0].name → Alpha; redo replays Alpha → Beta → Gamma
+      emitBus('cell-edit-reverted', { rowId: '1', scope: 'row' }); // row still at Alpha
+
+      expect(plugin.getRedoStack()).toHaveLength(1);
+    });
+
+    it('reconciles a many-row transaction on revertAll in linear work', () => {
+      const count = 1000;
+      rows.length = 0;
+      for (let i = 0; i < count; i++) rows.push({ id: i + 1, name: 'Alpha', price: 0 });
+      plugin.beginTransaction();
+      for (let i = 0; i < count; i++) plugin.recordEdit(i, 'name', 'Alpha', 'Beta', String(i + 1));
+      plugin.endTransaction();
+      let reads = 0;
+      for (const edit of (plugin.getUndoStack()[0] as { actions: object[] }).actions) {
+        const id = (edit as { rowId: string }).rowId;
+        Object.defineProperty(edit, 'rowId', { get: () => (reads++, id), configurable: true });
+      }
+
+      emitBus('cell-edit-reverted', { scope: 'all' }); // every row is back at 'Alpha'
+
+      expect(plugin.getUndoStack()).toEqual([]);
+      expect(reads).toBeLessThan(count * 10); // per-row rescans are ~count²
+    });
+
+    it('does not restore saved redo when a session edit the rollback missed survives', () => {
+      grid.columns = [{ field: 'name' }];
+      plugin.recordEdit(1, 'price', 20, 30, '2');
+      rows[1]['price'] = 30;
+      plugin.undo(); // row 2's edit is redoable
+      emitBus('edit-open', { rowId: '1', rowIndex: 0, row: rows[0] });
+      plugin.recordEdit(0, 'extra', undefined, 'x', '1'); // clears that redo entry
+      rows[0]['extra'] = 'x'; // not in the snapshot: the cancel leaves it
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, row: rows[0], scope: 'session' });
+
+      expect(plugin.getUndoStack()).toEqual([expect.objectContaining({ field: 'extra' })]);
+      expect(plugin.getRedoStack()).toEqual([]);
+    });
+
+    it('removes history for a reverted row', () => {
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed');
+      emitBus('cell-edit-reverted', { rowId: '1', scope: 'row' });
+
+      expect(plugin.getUndoStack()).toEqual([]);
+      expect(plugin.getRedoStack()).toEqual([]);
+    });
+
+    it('clears history when revertAll is emitted', () => {
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed');
+      plugin.recordEdit(1, 'price', 20, 30);
+      emitBus('cell-edit-reverted', { scope: 'all' });
+
+      expect(plugin.canUndo()).toBe(false);
+      expect(plugin.canRedo()).toBe(false);
+    });
+
+    it('removes only the reverted row edit from a compound action and emits history-change', () => {
+      plugin.beginTransaction();
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed');
+      plugin.recordEdit(1, 'price', 20, 30);
+      plugin.endTransaction();
+      const changes: unknown[] = [];
+      grid.addEventListener('history-change', (e: Event) => changes.push((e as CustomEvent).detail));
+
+      emitBus('cell-edit-reverted', { rowId: '1', scope: 'row' });
+
+      expect(plugin.getUndoStack()).toHaveLength(1);
+      expect(plugin.getUndoStack()[0]).toMatchObject({ type: 'compound', actions: [{ rowId: '2', field: 'price' }] });
+      expect(changes).toHaveLength(1);
+    });
+
+    it('matches an empty-string row id by row index, leaving other rows intact', () => {
+      grid.getRowId.mockReturnValue('');
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed');
+      plugin.recordEdit(1, 'price', 20, 30, '2');
+      emitBus('cell-edit-reverted', { rowId: '', rowIndex: 0, scope: 'row' });
+
+      expect(plugin.getUndoStack()).toHaveLength(1);
+      expect(plugin.getUndoStack()[0]).toMatchObject({ rowId: '2', field: 'price' });
+    });
+
+    it('keeps transaction depth consistent when revertAll is emitted', () => {
+      plugin.beginTransaction();
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed');
+      emitBus('cell-edit-reverted', { scope: 'all' });
+      plugin.recordEdit(1, 'price', 20, 30, '2');
+      expect(plugin.canUndo()).toBe(false);
+      plugin.endTransaction();
+
+      expect(plugin.getUndoStack()).toHaveLength(1);
+      expect(plugin.getUndoStack()[0]).toMatchObject({ rowId: '2', field: 'price' });
+    });
+
+    it('keeps prior history when a row session is cancelled without a new edit', () => {
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed', '1');
+      rows[0]['name'] = 'Changed';
+      emitBus('edit-open', { rowId: '1', rowIndex: 0 });
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, scope: 'session' });
+
+      expect(plugin.getUndoStack()).toHaveLength(1);
+    });
+
+    it('removes edits committed during a cancelled row session', () => {
+      emitBus('edit-open', { rowId: '1', rowIndex: 0 });
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed', '1');
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, scope: 'session' });
+
+      expect(plugin.canUndo()).toBe(false);
+      expect(plugin.canRedo()).toBe(false);
+    });
+
+    it('keeps other rows edited during a cancelled row session', () => {
+      emitBus('edit-open', { rowId: '1', rowIndex: 0 });
+      plugin.recordEdit(1, 'price', 20, 30, '2');
+      rows[1]['price'] = 30;
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed', '1');
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, scope: 'session' });
+
+      expect(plugin.getUndoStack()).toHaveLength(1);
+      expect(plugin.getUndoStack()[0]).toMatchObject({ rowId: '2', field: 'price' });
+    });
+
+    it('keeps unrelated edits buffered before the cancelled row session opened', () => {
+      plugin.beginTransaction();
+      plugin.recordEdit(1, 'price', 20, 30, '2');
+      emitBus('edit-open', { rowId: '1', rowIndex: 0 });
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed', '1');
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, scope: 'session' });
+      plugin.endTransaction();
+
+      expect(plugin.getUndoStack()).toHaveLength(1);
+      expect(plugin.getUndoStack()[0]).toMatchObject({ rowId: '2', field: 'price' });
+    });
+
+    it('does not resurrect history discarded by revertAll when a later session is cancelled', () => {
+      plugin.recordEdit(1, 'price', 20, 30, '2');
+      emitBus('edit-open', { rowId: '1', rowIndex: 0 });
+      emitBus('cell-edit-reverted', { scope: 'all' });
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, scope: 'session' });
+
+      expect(plugin.canUndo()).toBe(false);
+      expect(plugin.canRedo()).toBe(false);
+    });
+
+    it('keeps the earlier edit of a grid-mode cell refocused and cancelled without editing', () => {
+      plugin.recordEdit(0, 'name', 'Alpha', 'Beta', '1');
+      rows[0]['name'] = 'Beta';
+      emitBus('cell-edit-session-start', { rowId: '1', rowIndex: 0, field: 'name' });
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, field: 'name', scope: 'grid-cell' });
+
+      expect(plugin.getUndoStack()).toHaveLength(1);
+      expect(plugin.getUndoStack()[0]).toMatchObject({ oldValue: 'Alpha', newValue: 'Beta' });
+    });
+
+    it('removes only the grid-mode cell edits committed since focus', () => {
+      plugin.recordEdit(0, 'name', 'Alpha', 'Beta', '1');
+      rows[0]['name'] = 'Beta'; // also the value Escape restores
+      emitBus('cell-edit-session-start', { rowId: '1', rowIndex: 0, field: 'name' });
+      plugin.recordEdit(0, 'name', 'Beta', 'Gamma', '1');
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, field: 'name', scope: 'grid-cell' });
+
+      expect(plugin.getUndoStack()).toHaveLength(1);
+      expect(plugin.getUndoStack()[0]).toMatchObject({ oldValue: 'Alpha', newValue: 'Beta' });
+    });
+
+    it('keeps edits to other fields of the row during a grid-mode cell session', () => {
+      emitBus('cell-edit-session-start', { rowId: '1', rowIndex: 0, field: 'name' });
+      plugin.recordEdit(0, 'price', 10, 11, '1');
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, field: 'name', scope: 'grid-cell' });
+
+      expect(plugin.getUndoStack()).toEqual([expect.objectContaining({ field: 'price' })]);
+    });
+
+    it('follows an ID-less session row by reference after a row is inserted above it', () => {
+      grid.getRowId.mockReturnValue('');
+      const edited = rows[0];
+      emitBus('edit-open', { rowIndex: 0, row: edited });
+      rows.unshift({ id: 9, name: 'New', price: 0 }); // edited row is now at index 1
+      plugin.recordEdit(1, 'name', 'Alpha', 'Changed');
+      plugin.recordEdit(0, 'name', 'New', 'Other'); // the inserted row, outside the session
+      emitBus('cell-edit-reverted', { rowIndex: 1, row: edited, scope: 'session' });
+
+      expect(plugin.getUndoStack()).toEqual([expect.objectContaining({ rowIndex: 0, newValue: 'Other' })]);
+    });
+
+    it('restores the redo entries a cancelled session edit cleared', () => {
+      plugin.recordEdit(1, 'price', 20, 30, '2');
+      rows[1]['price'] = 30;
+      plugin.undo(); // row 2's edit is now redoable
+      emitBus('edit-open', { rowId: '1', rowIndex: 0 });
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed', '1'); // a new edit clears the redo stack
+      expect(plugin.canRedo()).toBe(false);
+
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, scope: 'session' });
+
+      expect(plugin.getUndoStack()).toEqual([]);
+      expect(plugin.getRedoStack()).toEqual([expect.objectContaining({ rowId: '2', newValue: 30 })]);
+    });
+
+    it('does not restore redo entries that a surviving edit invalidated', () => {
+      plugin.recordEdit(1, 'price', 20, 30, '2');
+      rows[1]['price'] = 30;
+      plugin.undo();
+      emitBus('edit-open', { rowId: '1', rowIndex: 0 });
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed', '1');
+      plugin.recordEdit(1, 'price', 20, 40, '2'); // another row: survives the cancel
+      rows[1]['price'] = 40;
+
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, scope: 'session' });
+
+      expect(plugin.getUndoStack()).toEqual([expect.objectContaining({ rowId: '2', newValue: 40 })]);
+      expect(plugin.canRedo()).toBe(false);
+    });
+
+    it('does not restore saved redo entries a revertAll made stale during the session', () => {
+      plugin.recordEdit(1, 'price', 20, 30, '2');
+      rows[1]['price'] = 30;
+      plugin.undo(); // row 2 → 20, its edit redoable
+      emitBus('edit-open', { rowId: '1', rowIndex: 0 });
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed', '1');
+      rows[1]['price'] = 25; // revertAll restores a different baseline: the 20 → 30 redo is stale
+      emitBus('cell-edit-reverted', { scope: 'all' });
+
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, scope: 'session' });
+
+      expect(plugin.canUndo()).toBe(false);
+      expect(plugin.canRedo()).toBe(false);
+    });
+
+    it('drops a pre-session edit replayed during the cancelled session, keeping other rows', () => {
+      plugin.recordEdit(1, 'price', 20, 30, '2'); // unrelated row: survives
+      rows[1]['price'] = 30;
+      plugin.recordEdit(0, 'name', 'Alpha', 'Beta', '1');
+      plugin.undo(); // row 1 → Alpha
+      emitBus('edit-open', { rowId: '1', rowIndex: 0 }); // snapshot: Alpha
+      plugin.redo(); // row 1 → Beta, inside the session
+      rows[0]['name'] = 'Alpha'; // the cancel restores the snapshot
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, scope: 'session' });
+
+      expect(plugin.getUndoStack()).toEqual([expect.objectContaining({ rowId: '2' })]);
+      expect(plugin.getRedoStack()).toEqual([]);
+    });
+
+    it.each([
+      ['two undos', (p: UndoRedoPlugin) => (p.undo(), p.undo())],
+      ['one undo of a same-field transaction', (p: UndoRedoPlugin) => p.undo()],
+    ])('leaves no stale entry after %s replayed inside a cancelled session', (label, replay) => {
+      const row = rows[0];
+      if (label.includes('transaction')) plugin.beginTransaction();
+      plugin.recordEdit(0, 'name', 'Alpha', 'Beta', '1');
+      plugin.recordEdit(0, 'name', 'Beta', 'Gamma', '1');
+      if (label.includes('transaction')) plugin.endTransaction();
+      row['name'] = 'Gamma';
+      emitBus('edit-open', { rowId: '1', rowIndex: 0, row }); // snapshot: Gamma
+      replay(plugin); // row → Alpha
+      row['name'] = 'Gamma'; // the cancel restores the snapshot
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, row, scope: 'session' });
+
+      // Every surviving entry must line up with Gamma: undo ends there, redo starts there.
+      expect(plugin.getRedoStack()).toEqual([]);
+      const undoTop = plugin.getUndoStack().at(-1);
+      if (undoTop) expect(undoTop).toMatchObject({ newValue: 'Gamma' });
+    });
+
+    it('keeps the session row history when only a session edit was undone before the cancel', () => {
+      plugin.recordEdit(0, 'name', 'Alpha', 'Beta', '1');
+      rows[0]['name'] = 'Beta';
+      emitBus('edit-open', { rowId: '1', rowIndex: 0 });
+      plugin.recordEdit(0, 'name', 'Beta', 'Gamma', '1');
+      rows[0]['name'] = 'Gamma';
+      plugin.undo(); // undoes the session's own edit
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, scope: 'session' });
+
+      expect(plugin.getUndoStack()).toEqual([expect.objectContaining({ oldValue: 'Alpha', newValue: 'Beta' })]);
+      expect(plugin.getRedoStack()).toEqual([]);
+    });
+
+    it('keeps session edits whose field the rollback did not restore', () => {
+      const row = rows[0];
+      emitBus('edit-open', { rowId: '1', rowIndex: 0, row });
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed', '1');
+      plugin.recordEdit(0, 'price', 10, 99, '1');
+      row.name = 'Changed'; // applied, and the rollback failed to restore it (e.g. a nested field, #758)
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, row, scope: 'session' });
+
+      expect(plugin.getUndoStack()).toEqual([expect.objectContaining({ field: 'name', newValue: 'Changed' })]);
+    });
+
+    it('does not restore saved redo entries when the rollback left a session field changed', () => {
+      const row = rows[0];
+      plugin.recordEdit(0, 'name', 'Alpha', 'Beta', '1');
+      plugin.undo(); // row.name → Alpha; the edit is redoable
+      emitBus('edit-open', { rowId: '1', rowIndex: 0, row });
+      plugin.recordEdit(0, 'name', 'Alpha', 'Trondheim', '1'); // clears that redo entry
+      row.name = 'Trondheim'; // applied, and the rollback fails to restore it
+      emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, row, scope: 'session' });
+
+      expect(plugin.getUndoStack()).toEqual([expect.objectContaining({ newValue: 'Trondheim' })]);
+      expect(plugin.getRedoStack()).toEqual([]);
+    });
+
+    it.each([
+      ['undo', 'Beta', 'Alpha', 'getUndoStack'],
+      ['redo', 'Alpha', 'Beta', 'getRedoStack'],
+    ] as const)(
+      'judges the rollback against the boundary value when a %s replayed the field first',
+      (kind, boundary, replayed, home) => {
+        const row = rows[0];
+        plugin.recordEdit(0, 'name', 'Alpha', 'Beta', '1');
+        row.name = 'Beta';
+        if (kind === 'redo') plugin.undo(); // row.name → Alpha
+        emitBus('edit-open', { rowId: '1', rowIndex: 0, row }); // boundary value
+        plugin[kind](); // replay moves the field off the boundary value
+        expect(row.name).toBe(replayed);
+        plugin.recordEdit(0, 'name', replayed, 'Gamma', '1');
+        row.name = boundary; // Editing restores the boundary snapshot
+        emitBus('cell-edit-reverted', { rowId: '1', rowIndex: 0, row, scope: 'session' });
+
+        const values = [...plugin.getUndoStack(), ...plugin.getRedoStack()].map(
+          (a) => (a as { newValue?: unknown }).newValue,
+        );
+        expect(values).not.toContain('Gamma');
+        // The replayed pre-session edit no longer lines up with the restored value: dropped, not moved.
+        expect(plugin[home]()).toEqual([]);
+      },
+    );
   });
 
   describe('detach', () => {

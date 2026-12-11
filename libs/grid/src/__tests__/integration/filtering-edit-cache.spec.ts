@@ -21,14 +21,14 @@ interface Row {
   active: boolean;
 }
 
-async function createGrid(features: Record<string, unknown>) {
+async function createGrid(features: Record<string, unknown>, getRowId = (row: Row) => String(row.id)) {
   const grid = document.createElement('tbw-grid') as any;
   grid.gridConfig = {
     columns: [
       { field: 'id', header: 'Id' },
       { field: 'active', header: 'Active', type: 'boolean', editable: true },
     ],
-    getRowId: (row: Row) => String(row.id),
+    getRowId,
     features,
   };
   grid.rows = [
@@ -114,13 +114,67 @@ describe('Filtering re-filters after an in-place edit', () => {
     await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
   });
 
-  it('a rollback does not add an undo history entry', async () => {
+  it('a rollback removes the reverted edit from undo history', async () => {
     const grid = await editThenFilter({ editing: { dirtyTracking: true }, undoRedo: true });
     const undoRedo = grid.getPluginByName('undoRedo');
     expect(undoRedo.getUndoStack()).toHaveLength(1);
 
     grid.getPluginByName('editing').revertRow('3');
     await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
-    expect(undoRedo.getUndoStack()).toHaveLength(1);
+    expect(undoRedo.getUndoStack()).toHaveLength(0);
+  });
+
+  it('revertAll reverts a dirty row the filter now hides, not just its history (#756)', async () => {
+    const grid = await createGrid({ filtering: true, editing: { dirtyTracking: true }, undoRedo: true });
+    grid.getPluginByName('filtering').setFilter('active', { type: 'boolean', operator: 'equals', value: true });
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
+    toggleActive(grid, 0); // row 1 → inactive: dirty AND filtered out
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([2]));
+
+    grid.getPluginByName('editing').revertAll();
+
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
+    expect(grid.getPluginByName('undoRedo').getUndoStack()).toEqual([]);
+  });
+
+  it('revertAll stays linear when the filter hides every dirty-tracked row', async () => {
+    const count = 2000;
+    let idCalls = 0;
+    const grid = document.createElement('tbw-grid') as any;
+    grid.gridConfig = {
+      columns: [
+        { field: 'id', header: 'Id' },
+        { field: 'active', header: 'Active', type: 'boolean', editable: true },
+      ],
+      getRowId: (row: Row) => {
+        idCalls++;
+        return String(row.id);
+      },
+      features: { filtering: true, editing: { dirtyTracking: true } },
+    };
+    grid.rows = Array.from({ length: count }, (_, i) => ({ id: i + 1, active: false }));
+    document.body.appendChild(grid);
+    await grid.ready();
+    grid.getPluginByName('filtering').setFilter('active', { type: 'boolean', operator: 'equals', value: true });
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([]));
+
+    idCalls = 0;
+    grid.getPluginByName('editing').revertAll();
+
+    expect(idCalls).toBeLessThan(count * 4); // a per-row source scan is ~count² / 2
+  });
+
+  it('revertAll reverts a hidden dirty row whose id is the empty string', async () => {
+    const grid = await createGrid({ filtering: true, editing: { dirtyTracking: true } }, (row: Row) =>
+      row.id === 1 ? '' : String(row.id),
+    );
+    grid.getPluginByName('filtering').setFilter('active', { type: 'boolean', operator: 'equals', value: true });
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
+    toggleActive(grid, 0); // row 1 (id '') → inactive: dirty AND filtered out
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([2]));
+
+    grid.getPluginByName('editing').revertAll();
+
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
   });
 });

@@ -200,6 +200,10 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
         description:
           'Emitted when row values are rolled back in place (revertRow/revertAll, row-edit cancel, grid-mode Escape) — not recorded as history',
       },
+      {
+        type: 'cell-edit-session-start',
+        description: 'Emitted when grid mode snapshots a focused cell for Escape — the start of its rollback boundary',
+      },
     ],
     queries: [
       {
@@ -693,6 +697,13 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
                 field,
                 value: readCellField(rowData, field),
               };
+              // Escape reverts to this snapshot: tell history where the rollback boundary starts.
+              this.emitPluginEvent('cell-edit-session-start', {
+                rowId: this.#safeGetRowId(rowData as T),
+                rowIndex: focusRow,
+                row: rowData,
+                field,
+              });
             }
           }
 
@@ -1912,7 +1923,8 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     this.#internalGrid.__sortEpoch = undefined;
     if (this.#dirty.revertRow(rowId, row)) {
       this.#emitDirtyChange(rowId, row, 'reverted');
-      this.emitPluginEvent('cell-edit-reverted', { rowId });
+      const rowIndex = this.#internalGrid._getRowEntry(rowId)?.index;
+      this.emitPluginEvent('cell-edit-reverted', { rowId, rowIndex, row, scope: 'row' });
       this.requestRender();
     }
   }
@@ -1924,8 +1936,22 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (!this.config.dirtyTracking) return;
     const internalGrid = this.#internalGrid;
     internalGrid.__sortEpoch = undefined;
-    this.#dirty.revertAll((rowId) => internalGrid._getRowEntry(rowId)?.row as T | undefined);
-    this.emitPluginEvent('cell-edit-reverted', {});
+    // A dirty row the current filter hides must still be reverted. Index the source
+    // rows once (on the first miss) — a per-row `_getSourceRowEntry` scan is O(n²).
+    let sourceById: Map<string, T> | undefined;
+    this.#dirty.revertAll((rowId) => {
+      const visible = internalGrid._getRowEntry(rowId)?.row as T | undefined;
+      if (visible) return visible;
+      if (!sourceById) {
+        sourceById = new Map();
+        for (const row of this.sourceRows as T[]) {
+          const id = this.#safeGetRowId(row);
+          if (id != null) sourceById.set(id, row); // same id rule as captureBaselines ('' is valid)
+        }
+      }
+      return sourceById.get(rowId);
+    });
+    this.emitPluginEvent('cell-edit-reverted', { scope: 'all' });
     this.requestRender();
   }
 
@@ -2194,7 +2220,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    * bookkeeping. Called both from the explicit-revert path and from the
    * `row-commit` cancellation path in `#exitRowEdit`.
    */
-  #revertRowFromSnapshot(rowId: string | undefined, current: T, snapshot: T | undefined): void {
+  #revertRowFromSnapshot(rowId: string | undefined, current: T, snapshot: T | undefined, rowIndex?: number): void {
     if (!snapshot) return;
     this.#internalGrid.__sortEpoch = undefined;
     Object.keys(snapshot as object).forEach((k) => {
@@ -2205,7 +2231,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       this.#dirty.committedDirtyRowIds.delete(rowId);
       this.clearRowInvalid(rowId);
     }
-    this.emitPluginEvent('cell-edit-reverted', { rowId });
+    this.emitPluginEvent('cell-edit-reverted', { rowId, rowIndex, row: current, scope: 'session' });
   }
 
   /**
@@ -2338,7 +2364,13 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (rowData) {
       internalGrid.__sortEpoch = undefined;
       writeCellField(rowData, snapshot.field, snapshot.value);
-      this.emitPluginEvent('cell-edit-reverted', { rowId: this.#safeGetRowId(rowData as T) });
+      this.emitPluginEvent('cell-edit-reverted', {
+        rowId: this.#safeGetRowId(rowData as T),
+        rowIndex: snapshot.rowIndex,
+        row: rowData,
+        field: snapshot.field,
+        scope: 'grid-cell',
+      });
     }
 
     // Push the reverted value to the editor's input element so that the
@@ -2589,7 +2621,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
     // Revert if requested
     if (revert && current) {
-      this.#revertRowFromSnapshot(rowId, current, snapshot);
+      this.#revertRowFromSnapshot(rowId, current, snapshot, rowIndex);
     } else if (!revert && current) {
       this.#finalizeRowCommit(rowIndex, rowId, current, snapshot);
     }
@@ -2702,7 +2734,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
     // If consumer called preventDefault(), revert the row
     if (cancelled) {
-      if (snapshot) this.#revertRowFromSnapshot(rowId, current, snapshot);
+      if (snapshot) this.#revertRowFromSnapshot(rowId, current, snapshot, rowIndex);
       return;
     }
 

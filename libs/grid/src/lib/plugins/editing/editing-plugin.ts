@@ -1813,7 +1813,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   isDirty(rowId: string): boolean {
     if (!this.config.dirtyTracking) return false;
     if (this.#dirty.newRowIds.has(rowId)) return true;
-    const row = this.grid.getRow(rowId) as T | undefined;
+    const row = this.#internalGrid._getSourceRowEntry(rowId)?.row as T | undefined;
     if (!row) return false;
     return this.#dirty.isRowDirty(rowId, row);
   }
@@ -1918,7 +1918,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    */
   revertRow(rowId: string): void {
     if (!this.config.dirtyTracking) return;
-    const row = this.grid.getRow(rowId) as T | undefined;
+    const row = this.#internalGrid._getSourceRowEntry(rowId)?.row as T | undefined;
     if (!row) return;
     this.#internalGrid.__sortEpoch = undefined;
     if (this.#dirty.revertRow(rowId, row)) {

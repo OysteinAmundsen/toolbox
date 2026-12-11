@@ -6,6 +6,18 @@
 
 * **grid:** keep equal single-column sort values in source order instead of inheriting the previous sort order ([#711](https://github.com/OysteinAmundsen/toolbox/issues/711)).
 
+## [3.14.1](https://github.com/OysteinAmundsen/toolbox/compare/grid-3.14.0...grid-3.14.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **clipboard:** correct text paste quote and newline parsing ([#779](https://github.com/OysteinAmundsen/toolbox/issues/779)) ([#1017](https://github.com/OysteinAmundsen/toolbox/issues/1017)) ([9ae80f2](https://github.com/OysteinAmundsen/toolbox/commit/9ae80f24df87885c9818b4a2f99fecbdf969c160))
+* **editing/undo-redo:** compare cyclic and binary values ([#1019](https://github.com/OysteinAmundsen/toolbox/issues/1019)) ([#1021](https://github.com/OysteinAmundsen/toolbox/issues/1021)) ([39b146c](https://github.com/OysteinAmundsen/toolbox/commit/39b146ca9c23069dfe7d5baa6bbb0be0eb94cf15))
+* **grid:** commit async sortHandler sorts only on success ([#743](https://github.com/OysteinAmundsen/toolbox/issues/743), [#917](https://github.com/OysteinAmundsen/toolbox/issues/917)) ([#1015](https://github.com/OysteinAmundsen/toolbox/issues/1015)) ([b039d28](https://github.com/OysteinAmundsen/toolbox/commit/b039d28553606b68b2cd715e75fe340c31140c98))
+* **grid:** make touch momentum refresh-rate independent ([#708](https://github.com/OysteinAmundsen/toolbox/issues/708)) ([#1011](https://github.com/OysteinAmundsen/toolbox/issues/1011)) ([3a65574](https://github.com/OysteinAmundsen/toolbox/commit/3a65574da61329cf78b3041a122b633732e0a89f))
+* **row-drag-drop:** clean up drags when the source detaches ([#795](https://github.com/OysteinAmundsen/toolbox/issues/795)) ([#1020](https://github.com/OysteinAmundsen/toolbox/issues/1020)) ([dee5821](https://github.com/OysteinAmundsen/toolbox/commit/dee5821fe210cb86fcabb54cf0fb735fddd60da4))
+* **undo-redo:** remove reverted edits from history ([#756](https://github.com/OysteinAmundsen/toolbox/issues/756)) ([#1010](https://github.com/OysteinAmundsen/toolbox/issues/1010)) ([64bb9b2](https://github.com/OysteinAmundsen/toolbox/commit/64bb9b211e7d9588fa6a5cd35722360742bb46b4))
+
 ## [3.14.0](https://github.com/OysteinAmundsen/toolbox/compare/grid-3.13.1...grid-3.14.0) (2026-12-10)
 
 

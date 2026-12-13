@@ -137,6 +137,24 @@ describe('Filtering re-filters after an in-place edit', () => {
     expect(grid.getPluginByName('undoRedo').getUndoStack()).toEqual([]);
   });
 
+  it('isDirty and revertRow resolve a dirty row hidden by filtering (#1014)', async () => {
+    const grid = await createGrid({ filtering: true, editing: { dirtyTracking: true } });
+    const editing = grid.getPluginByName('editing');
+    grid.getPluginByName('filtering').setFilter('active', { type: 'boolean', operator: 'equals', value: true });
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
+
+    toggleActive(grid, 0);
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([2]));
+
+    const dirtyBeforeRevert = editing.isDirty('1');
+    expect(dirtyBeforeRevert).toBe(true);
+    editing.revertRow('1');
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
+
+    expect(grid.sourceRows[0].active).toBe(true);
+    expect(editing.isDirty('1')).toBe(false);
+  });
+
   it('revertAll stays linear when the filter hides every dirty-tracked row', async () => {
     const count = 2000;
     let idCalls = 0;

@@ -33,9 +33,9 @@ type ClaimableEventName = keyof DataGridEventMap<unknown>;
 
 /**
  * Reads the directive-owned config value for a feature. The function is
- * called during {@link Grid}'s `createFeaturePlugins` effect, so reading a
- * signal inside it establishes reactive dependency tracking — the effect
- * re-runs when the directive's input changes.
+ * called by {@link Grid}'s `featurePlugins` computed, which tracks Angular
+ * input signals read by the getter. The config effect consumes that computed
+ * and re-runs when a claimed input changes.
  * @internal
  * @since 1.4.0
  */

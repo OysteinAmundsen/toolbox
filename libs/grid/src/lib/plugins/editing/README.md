@@ -147,6 +147,8 @@ editing.revertRow(rowId); // revert to baseline values
 editing.getOriginalRow(rowId); // deep clone of baseline
 ```
 
+Dirty-tracking APIs include source rows hidden by active filters; filtering changes visibility but does not clear unsaved state. The `changedRows` getter and the `rows` payload of `changed-rows-reset` also include modified rows hidden by a filter.
+
 ## Row CSS Classes
 
 When `dirtyTracking: true`, the plugin applies CSS classes to rows:

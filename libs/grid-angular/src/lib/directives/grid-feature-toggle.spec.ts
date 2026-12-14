@@ -2,6 +2,7 @@
  * @vitest-environment happy-dom
  */
 import '@angular/compiler';
+import { signal } from '@angular/core';
 import { DataGridElement } from '@toolbox-web/grid';
 import '@toolbox-web/grid/features/filtering';
 import '@toolbox-web/grid/features/selection';
@@ -44,15 +45,15 @@ describe('Grid feature directives', () => {
     state.grid = grid;
     document.body.appendChild(grid);
     grid.rows = [{ name: 'Alice' }];
-    let filtering: boolean | undefined = true;
-    registerFeatureClaim(grid, 'filtering', () => filtering);
+    const filtering = signal<boolean | undefined>(true);
+    registerFeatureClaim(grid, 'filtering', () => filtering());
 
     const directive = new Grid();
     directive.ngOnInit();
     state.effects[0]();
     await vi.waitFor(() => expect(grid.getPluginByName('filtering')).toBeDefined());
 
-    filtering = disabled;
+    filtering.set(disabled);
     state.effects[0]();
     await vi.waitFor(() => expect(grid.getPluginByName('filtering')).toBeUndefined());
 
@@ -65,8 +66,8 @@ describe('Grid feature directives', () => {
     state.grid = grid;
     document.body.appendChild(grid);
     grid.rows = [{ name: 'Alice' }];
-    let filtering = true;
-    registerFeatureClaim(grid, 'filtering', () => filtering);
+    const filtering = signal(true);
+    registerFeatureClaim(grid, 'filtering', () => filtering());
     registerFeatureClaim(grid, 'selection', () => 'row');
 
     const directive = new Grid();
@@ -74,18 +75,53 @@ describe('Grid feature directives', () => {
     directive.ngOnInit();
     state.effects[0]();
     await vi.waitFor(() => expect(grid.getPluginByName('filtering')).toBeDefined());
-    filtering = false;
+    filtering.set(false);
     state.effects[0]();
     await vi.waitFor(() => expect(grid.getPluginByName('filtering')).toBeUndefined());
     expect(grid.getPluginByName('selection')).toBeDefined();
     expect(grid.gridConfig?.rowHeight).toBe(40);
-    filtering = true;
+    filtering.set(true);
     state.effects[0]();
     await vi.waitFor(() => expect(grid.getPluginByName('filtering')).toBeDefined());
     expect(grid.getPluginByName('selection')).toBeDefined();
 
     unregisterFeatureClaim(grid, 'filtering');
     unregisterFeatureClaim(grid, 'selection');
+    directive.ngOnDestroy();
+  });
+
+  it('preserves feature plugin instances across unrelated config and core input changes', async () => {
+    const grid = document.createElement('tbw-grid') as DataGridElement;
+    state.grid = grid;
+    document.body.appendChild(grid);
+
+    const filteringConfig = signal({ debounceMs: 50 });
+    const gridConfig = signal({ rowHeight: 40 });
+    const sortable = signal(false);
+    registerFeatureClaim(grid, 'filtering', () => filteringConfig());
+
+    const directive = new Grid();
+    Object.defineProperty(directive, 'gridConfig', { value: () => gridConfig() });
+    Object.defineProperty(directive, 'sortable', { value: () => sortable() });
+    directive.ngOnInit();
+    state.effects[0]();
+    await vi.waitFor(() => expect(grid.getPluginByName('filtering')).toBeDefined());
+    const initialPlugin = grid.getPluginByName('filtering');
+    initialPlugin?.setFilter('name', { type: 'text', operator: 'contains', value: 'Alice' }, { silent: true });
+    expect(initialPlugin?.getFilter('name')).toBeDefined();
+
+    gridConfig.set({ rowHeight: 48 });
+    sortable.set(true);
+    state.effects[0]();
+    await vi.waitFor(() => expect(grid.gridConfig?.rowHeight).toBe(48));
+    expect(grid.getPluginByName('filtering')?.getFilter('name')).toMatchObject({ value: 'Alice' });
+    expect(grid.getPluginByName('filtering')).toBe(initialPlugin);
+
+    filteringConfig.set({ debounceMs: 100 });
+    state.effects[0]();
+    await vi.waitFor(() => expect(grid.getPluginByName('filtering')).not.toBe(initialPlugin));
+
+    unregisterFeatureClaim(grid, 'filtering');
     directive.ngOnDestroy();
   });
 

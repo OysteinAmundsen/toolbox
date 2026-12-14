@@ -1,6 +1,7 @@
 import {
   AfterContentInit,
   ApplicationRef,
+  computed,
   Directive,
   effect,
   ElementRef,
@@ -157,6 +158,7 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
   }
 
   private adapter: GridAdapter | null = null;
+  private readonly featurePlugins = computed(() => this.createFeaturePlugins());
   private configApplied = false;
 
   /**
@@ -178,7 +180,7 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
       // escape hatch: when present it takes over entirely, matching
       // `<DataGrid plugins={...}>` (React) and `<TbwGrid :plugins>` (Vue).
       const manualPlugins = this.plugins();
-      const featurePlugins = manualPlugins ? [] : this.createFeaturePlugins();
+      const featurePlugins = manualPlugins ? [] : this.featurePlugins();
 
       const coreConfigOverrides = this.buildCoreConfigOverrides(angularCfg);
       const grid = this.elementRef.nativeElement;
@@ -895,9 +897,8 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
 
     // Helper to add a plugin when its per-feature directive claims the feature.
     const addPlugin = (name: FeatureName) => {
-      // Reading the claim's getter registers the directive's input signal as a
-      // dependency, so changes to e.g. `[filtering]` on the directive
-      // re-trigger this effect.
+      // The featurePlugins computed tracks the input signal read by this
+      // getter, invalidating its cache and re-triggering this effect on change.
       const claim = getFeatureClaim(grid, name);
       const config = claim ? claim() : undefined;
       if (config === undefined || config === null || config === false) return;

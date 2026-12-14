@@ -15,6 +15,7 @@
 import type { DataGridElement, GridConfig } from '@toolbox-web/grid';
 import { EditingPlugin } from '@toolbox-web/grid/plugins/editing';
 import type { ExportPlugin } from '@toolbox-web/grid/plugins/export';
+import { FilteringPlugin } from '@toolbox-web/grid/plugins/filtering';
 import { GroupingRowsPlugin } from '@toolbox-web/grid/plugins/grouping-rows';
 import { act, createContext, StrictMode, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -683,6 +684,35 @@ describe('DataGrid feature props', () => {
     await render(true);
     await vi.waitFor(() => expect(grid.getPluginByName('filtering')).toBeDefined());
     expect(grid.getPluginByName('selection')).toBeDefined();
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('preserves the filtering plugin and its active filter when gridConfig changes', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const rows = [{ name: 'Alice' }, { name: 'Bob' }];
+    const filteringConfig = { debounceMs: 50 };
+    const render = async (rowHeight: number) => {
+      await act(async () => {
+        root.render(<DataGrid rows={rows} gridConfig={{ rowHeight }} filtering={filteringConfig} />);
+      });
+    };
+
+    await render(40);
+    const grid = container.querySelector('tbw-grid') as DataGridElement;
+    await vi.waitFor(() => expect(grid.getPluginByName('filtering')).toBeDefined());
+
+    const filtering = grid.getPlugin(FilteringPlugin);
+    if (!filtering) throw new Error('Filtering plugin was not attached');
+    filtering.setFilter('name', { type: 'text', operator: 'contains', value: 'Alice' }, { silent: true });
+
+    await render(48);
+
+    expect(grid.getPlugin(FilteringPlugin)).toBe(filtering);
+    expect(grid.getPlugin(FilteringPlugin)?.getFilter('name')).toMatchObject({ value: 'Alice' });
 
     await act(async () => root.unmount());
     container.remove();

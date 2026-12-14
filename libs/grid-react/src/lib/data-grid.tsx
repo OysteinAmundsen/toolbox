@@ -540,7 +540,7 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
       filteredChildFeatures[key] = value;
     }
     return { ...filteredChildFeatures, ...featureProps } as FeatureProps<TRow>;
-  }, [featureProps, childFeatures, gridConfig]);
+  }, [featureProps, childFeatures, gridConfig?.features]);
 
   // ═══════════════════════════════════════════════════════════════════
   // PLUGIN INSTANTIATION (sync via feature registry)

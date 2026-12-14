@@ -2,18 +2,18 @@
 
 ## Problem
 
-With dirty tracking enabled, `EditingPlugin.isDirty(rowId)` and `revertRow(rowId)` currently resolve through the processed row view. A row hidden by an active filter is therefore reported pristine and cannot be reverted, even though its source row and baseline still exist.
+With dirty tracking enabled, dirty status queries and row-scoped dirty actions resolve through the processed row view. A row hidden by an active filter can therefore disappear from unsaved-change checks and cannot be reverted or marked pristine, even though its source row and baseline still exist. The `changedRows` getter also omits filtered-out modified rows, leaving `changed-rows-reset` with an incomplete row payload.
 
 ## Design
 
-Use the existing synchronous `_getSourceRowEntry(rowId)` resolver in only `isDirty` and `revertRow`. It returns visible rows through the existing fast lookup and falls back to the full source rows when the active filter hides the row. This matches the established row-update and `revertAll` behavior without changing public `getRow()` semantics or adding a new resolver.
+Treat dirty state as source-data state, independent of the filtered processed view. Use `_getSourceRowEntry(rowId)` for individual dirty queries and actions that need a row by ID: `isDirty`, `markAsDirty`, `markAsPristine`, `markAsNew`, and `revertRow`. For bulk queries/actions (`dirty`, `changedRows`, `getDirtyRows`, `dirtyRowIds`, `markAllPristine`, and `revertAll`), use the visible-row fast path and lazily index source rows once, avoiding an O(n²) scan when many tracked rows are hidden.
 
-Keep the existing successful-revert flow: mutate the current row in place, emit the existing dirty/revert notifications, and request a render so filtering can include the restored row again. Leave the revert event's processed-view `rowIndex` lookup unchanged; for a hidden row that optional index remains absent until the view is rebuilt.
+Do not change public `getRow()` semantics. Preserve existing mutation, event, and render flows; leave the revert event's processed-view `rowIndex` lookup unchanged, so a hidden row's optional index remains absent until the view is rebuilt.
 
 ## Validation
 
-Add an integration regression using the editing and filtering features: filter to active rows, toggle a row inactive so it becomes hidden and dirty, assert `isDirty(rowId)` is true, call `revertRow(rowId)`, then verify the source value is restored, the row returns to the view, and `isDirty(rowId)` is false. Existing visible-row dirty tracking and `revertAll` coverage must remain green.
+Add an integration regression using editing and filtering: make a row dirty, filter it out, and assert the dirty aggregate, ID list, and row list still include it. Verify row-scoped mark/revert operations, `markAllPristine`, `changedRows`, and the `changed-rows-reset` payload work while it is hidden, then confirm the source data, dirty queries, and filtered view agree afterward. Existing visible-row dirty tracking and `revertAll` coverage must remain green.
 
 ## Scope and compatibility
 
-No public API, event shape, lifecycle timing, or render contract changes. The behavior change is limited to dirty-tracking queries/actions for source rows omitted from the processed view; visible-row resolution retains the fast path.
+No public API, event shape, lifecycle timing, or render contract changes. Dirty queries/actions, `changedRows`, and the reset event's row payload now include source rows omitted from the processed view; visible-row resolution retains the fast path.

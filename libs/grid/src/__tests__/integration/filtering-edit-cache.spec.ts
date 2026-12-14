@@ -137,7 +137,7 @@ describe('Filtering re-filters after an in-place edit', () => {
     expect(grid.getPluginByName('undoRedo').getUndoStack()).toEqual([]);
   });
 
-  it('isDirty and revertRow resolve a dirty row hidden by filtering (#1014)', async () => {
+  it('dirty status APIs and revertRow resolve a dirty row hidden by filtering (#1014)', async () => {
     const grid = await createGrid({ filtering: true, editing: { dirtyTracking: true } });
     const editing = grid.getPluginByName('editing');
     grid.getPluginByName('filtering').setFilter('active', { type: 'boolean', operator: 'equals', value: true });
@@ -148,11 +148,107 @@ describe('Filtering re-filters after an in-place edit', () => {
 
     const dirtyBeforeRevert = editing.isDirty('1');
     expect(dirtyBeforeRevert).toBe(true);
+    expect(editing.isPristine('1')).toBe(false);
+    expect(editing.dirty).toBe(true);
+    expect(editing.pristine).toBe(false);
+    expect(editing.dirtyRowIds).toEqual(['1']);
+    expect(editing.getDirtyRows()).toEqual([
+      {
+        id: '1',
+        original: { id: 1, active: true },
+        current: { id: 1, active: false },
+      },
+    ]);
+
     editing.revertRow('1');
     await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
 
     expect(grid.sourceRows[0].active).toBe(true);
     expect(editing.isDirty('1')).toBe(false);
+    expect(editing.dirty).toBe(false);
+    expect(editing.dirtyRowIds).toEqual([]);
+    expect(editing.getDirtyRows()).toEqual([]);
+  });
+
+  it('changedRows and reset payload include a modified row hidden by filtering', async () => {
+    const grid = await createGrid({ filtering: true, editing: true });
+    const editing = grid.getPluginByName('editing');
+    grid.getPluginByName('filtering').setFilter('active', { type: 'boolean', operator: 'equals', value: true });
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
+
+    const resetEvents: CustomEvent[] = [];
+    grid.addEventListener('changed-rows-reset', (event: Event) => resetEvents.push(event as CustomEvent));
+    toggleActive(grid, 0);
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([2]));
+
+    expect(editing.changedRows).toEqual([grid.sourceRows[0]]);
+    expect(editing.changedRowIds).toEqual(['1']);
+
+    grid.resetChangedRows();
+
+    expect(resetEvents[0].detail.rows).toEqual([grid.sourceRows[0]]);
+    expect(resetEvents[0].detail.ids).toEqual(['1']);
+    expect(editing.changedRows).toEqual([]);
+  });
+
+  it.each([
+    ['markAsPristine', (editing: any) => editing.markAsPristine('1')],
+    ['markAllPristine', (editing: any) => editing.markAllPristine()],
+  ])('%s updates a dirty row hidden by filtering', async (_label, markPristine) => {
+    const grid = await createGrid({ filtering: true, editing: { dirtyTracking: true } });
+    const editing = grid.getPluginByName('editing');
+    grid.getPluginByName('filtering').setFilter('active', { type: 'boolean', operator: 'equals', value: true });
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
+
+    toggleActive(grid, 0);
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([2]));
+
+    markPristine(editing);
+
+    expect(editing.isDirty('1')).toBe(false);
+    expect(editing.dirty).toBe(false);
+    expect(editing.dirtyRowIds).toEqual([]);
+    expect(editing.getDirtyRows()).toEqual([]);
+  });
+
+  it('markAsDirty resolves the source row when it is hidden by filtering', async () => {
+    const grid = await createGrid({ filtering: true, editing: { dirtyTracking: true } });
+    const editing = grid.getPluginByName('editing');
+    grid.getPluginByName('filtering').setFilter('active', { type: 'boolean', operator: 'equals', value: true });
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
+
+    const dirtyChanges: CustomEvent[] = [];
+    grid.addEventListener('dirty-change', (event: Event) => dirtyChanges.push(event as CustomEvent));
+    editing.markAsDirty('3');
+
+    expect(editing.isRowChangedById('3')).toBe(true);
+    expect(dirtyChanges).toHaveLength(1);
+    expect(dirtyChanges[0].detail.row).toBe(grid.sourceRows[2]);
+  });
+
+  it('includes a newly inserted row hidden by filtering in getDirtyRows', async () => {
+    const grid = await createGrid({ filtering: true, editing: { dirtyTracking: true } });
+    const editing = grid.getPluginByName('editing');
+    grid.getPluginByName('filtering').setFilter('active', { type: 'boolean', operator: 'equals', value: true });
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
+    let newRow: Row | undefined;
+    grid.addEventListener('dirty-change', (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail.type === 'new') newRow = detail.row;
+    });
+
+    await grid.insertRow(0, { id: 5, active: false }, false);
+    grid.getPluginByName('filtering').setFilter('active', { type: 'boolean', operator: 'equals', value: true });
+    await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
+    editing.markAsNew('5');
+
+    expect(editing.dirtyRowIds).toContain('5');
+    expect(newRow).toBe(grid.sourceRows.find((row: Row) => row.id === 5));
+    expect(editing.getDirtyRows()).toContainEqual({
+      id: '5',
+      original: undefined,
+      current: { id: 5, active: false },
+    });
   });
 
   it('revertAll stays linear when the filter hides every dirty-tracked row', async () => {

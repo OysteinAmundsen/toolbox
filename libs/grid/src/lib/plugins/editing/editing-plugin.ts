@@ -1736,11 +1736,11 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   // #region Public API
 
   /**
-   * Get all rows that have been modified.
+   * Get all rows that have been modified, including rows hidden by active filters.
    * Uses ID-based lookup for stability when rows are reordered.
    */
   get changedRows(): T[] {
-    return this.#dirty.getChangedRows((id) => this.grid.getRow(id) as T | undefined);
+    return this.#dirty.getChangedRows(this.#createSourceRowResolver());
   }
 
   /**
@@ -1823,11 +1823,28 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     return !this.isDirty(rowId);
   }
 
+  #createSourceRowResolver(): (rowId: string) => T | undefined {
+    const internalGrid = this.#internalGrid;
+    let sourceById: Map<string, T> | undefined;
+    return (rowId) => {
+      const visible = internalGrid._getRowEntry(rowId)?.row as T | undefined;
+      if (visible) return visible;
+      if (!sourceById) {
+        // Bulk dirty operations must not rescan sourceRows for every hidden ID.
+        sourceById = new Map();
+        for (const row of this.sourceRows as T[]) {
+          const id = this.#safeGetRowId(row);
+          if (id != null) sourceById.set(id, row);
+        }
+      }
+      return sourceById.get(rowId);
+    };
+  }
+
   /** Whether any row in the grid is dirty. */
   get dirty(): boolean {
     if (!this.config.dirtyTracking) return false;
-    const internalGrid = this.#internalGrid;
-    return this.#dirty.hasAnyDirty((rowId) => internalGrid._getRowEntry(rowId)?.row as T | undefined);
+    return this.#dirty.hasAnyDirty(this.#createSourceRowResolver());
   }
 
   /** Whether all rows are pristine. */
@@ -1838,7 +1855,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   /** Re-snapshot baseline from current data (call after a successful save). */
   markAsPristine(rowId: string): void {
     if (!this.config.dirtyTracking) return;
-    const row = this.grid.getRow(rowId) as T | undefined;
+    const row = this.#internalGrid._getSourceRowEntry(rowId)?.row as T | undefined;
     if (!row) return;
     this.#dirty.markPristine(rowId, row);
     // After mark-pristine, original === current — emit row as the canonical value.
@@ -1854,7 +1871,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   markAsNew(rowId: string): void {
     if (!this.config.dirtyTracking) return;
     this.#dirty.markNew(rowId);
-    const row = this.grid.getRow(rowId) as T | undefined;
+    const row = this.#internalGrid._getSourceRowEntry(rowId)?.row as T | undefined;
     // `original` is intentionally undefined for new rows — emit directly
     // rather than via #emitDirtyChange (which always derives original from
     // the baseline map).
@@ -1869,7 +1886,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   /** Mark a row as dirty after an external mutation that bypassed the editing pipeline. */
   markAsDirty(rowId: string): void {
     if (!this.config.dirtyTracking) return;
-    const row = this.grid.getRow(rowId) as T | undefined;
+    const row = this.#internalGrid._getSourceRowEntry(rowId)?.row as T | undefined;
     if (!row) return;
     this.#dirty.markDirty(rowId);
     this.#emitDirtyChange(rowId, row, 'modified');
@@ -1878,8 +1895,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   /** Mark all tracked rows as pristine (call after a batch save). */
   markAllPristine(): void {
     if (!this.config.dirtyTracking) return;
-    const internalGrid = this.#internalGrid;
-    this.#dirty.markAllPristine((rowId) => internalGrid._getRowEntry(rowId)?.row as T | undefined);
+    this.#dirty.markAllPristine(this.#createSourceRowResolver());
   }
 
   /** Get a deep clone of the original (baseline) row data. Returns `undefined` for new rows. */
@@ -1897,8 +1913,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   /** Get all dirty rows with their original and current data. */
   getDirtyRows(): DirtyRowEntry<T>[] {
     if (!this.config.dirtyTracking) return [];
-    const internalGrid = this.#internalGrid;
-    return this.#dirty.getDirtyRows((rowId) => internalGrid._getRowEntry(rowId)?.row as T | undefined);
+    return this.#dirty.getDirtyRows(this.#createSourceRowResolver());
   }
 
   /**
@@ -1906,8 +1921,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    */
   get dirtyRowIds(): string[] {
     if (!this.config.dirtyTracking) return [];
-    const internalGrid = this.#internalGrid;
-    return this.#dirty.getDirtyRowIds((rowId) => internalGrid._getRowEntry(rowId)?.row as T | undefined);
+    return this.#dirty.getDirtyRowIds(this.#createSourceRowResolver());
   }
 
   /**
@@ -1936,21 +1950,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (!this.config.dirtyTracking) return;
     const internalGrid = this.#internalGrid;
     internalGrid.__sortEpoch = undefined;
-    // A dirty row the current filter hides must still be reverted. Index the source
-    // rows once (on the first miss) — a per-row `_getSourceRowEntry` scan is O(n²).
-    let sourceById: Map<string, T> | undefined;
-    this.#dirty.revertAll((rowId) => {
-      const visible = internalGrid._getRowEntry(rowId)?.row as T | undefined;
-      if (visible) return visible;
-      if (!sourceById) {
-        sourceById = new Map();
-        for (const row of this.sourceRows as T[]) {
-          const id = this.#safeGetRowId(row);
-          if (id != null) sourceById.set(id, row); // same id rule as captureBaselines ('' is valid)
-        }
-      }
-      return sourceById.get(rowId);
-    });
+    this.#dirty.revertAll(this.#createSourceRowResolver());
     this.emitPluginEvent('cell-edit-reverted', { scope: 'all' });
     this.requestRender();
   }

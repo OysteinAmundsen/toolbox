@@ -1403,6 +1403,8 @@ Access via `grid.getPluginByName('editing')`:
 | `markAllPristine()` | `void` | Re-snapshot all baselines (call after batch save) |
 | `revertRow(rowId)` | `void` | Revert a row to its baseline values |
 
+Dirty tracking uses source rows, so filtering does not clear unsaved changes. `dirty`, `dirtyRowIds`, and `getDirtyRows()` include rows hidden by an active filter. Row-ID actions such as `markAsDirty()`, `markAsPristine()`, `markAsNew()`, and `revertRow()`, as well as `markAllPristine()`, also work while rows are hidden. The `changedRows` getter and the `rows` payload of `changed-rows-reset` likewise include modified rows hidden by a filter.
+
 ### Events
 
 The `dirty-change` event fires whenever a row's dirty state changes:

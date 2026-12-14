@@ -370,7 +370,9 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   // --- Dirty Tracking State (delegated to DirtyTrackingManager) ---
 
   /** Manages all dirty tracking state: baselines, changed/new/committed sets. */
-  readonly #dirty = new DirtyTrackingManager<T>();
+  readonly #dirty = new DirtyTrackingManager<T>((roots, baselines, accept) =>
+    this.#queryRows('rows:resolve-source-rows', { roots, baselines, accept }),
+  );
 
   /**
    * Cells currently mid-`cell-commit`, keyed `` `${rowId ?? rowIndex}\0${field}` ``.
@@ -632,20 +634,24 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     }
   }
 
+  /** First hierarchy query result, or `undefined` without a responder. */
+  #queryRows<R>(type: string, context: unknown): R | undefined {
+    return this.#internalGrid.query?.<R>(type, context)?.[0];
+  }
+
+  /** Lazily snapshot a non-new row before a programmatic or interactive write. */
+  #captureRowBaseline(row: T): void {
+    if (!this.config.dirtyTracking) return;
+    const rowId = this.#safeGetRowId(row);
+    if (rowId != null && !this.#dirty.newRowIds.has(rowId)) this.#captureBaselines([row]);
+  }
+
   /**
    * Capture dirty-tracking baselines for `rows` (first-write-wins; rows without an id are skipped).
    * @returns whether any new baseline was captured
    */
   #captureBaselines(rows: readonly T[]): boolean {
-    const internalGrid = this.#internalGrid;
-    if (!internalGrid.getRowId) return false;
-    return this.#dirty.capture(rows, (r) => {
-      try {
-        return internalGrid.getRowId?.(r);
-      } catch {
-        return undefined;
-      }
-    });
+    return !!this.#internalGrid.getRowId && this.#dirty.capture(rows, (r) => this.#safeGetRowId(r));
   }
 
   /**
@@ -928,18 +934,42 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       // Handled before the column guard so non-column fields (dirty tracking
       // snapshots the whole row) are re-baselined too.
       if (!rowData || !isSafePropertyKey(ctx.field)) return undefined;
+      // Resolve the baseline owner BEFORE writing so a synced ID change still finds it.
+      // A hierarchy plugin may name the nested row that owns a dotted write (its baseline
+      // is shared by every ancestor snapshot) plus the remaining path segments.
+      const rowId = this.config.dirtyTracking ? this.#safeGetRowId(rowData) : undefined;
+      const owner =
+        rowId == null
+          ? undefined
+          : this.#queryRows<{ row: T; path: string[]; structural: boolean }>('rows:resolve-sync-owner', {
+              row: rowData,
+              field: ctx.field,
+              values: [ctx.oldValue, ctx.newValue],
+            });
+      let target: T = owner?.row ?? rowData;
+      const targetId = owner ? this.#safeGetRowId(target) : rowId;
       writeCellField(rowData, ctx.field, ctx.newValue);
       invalidateAccessorCache(rowData as object);
-      const rowId = this.#safeGetRowId(rowData);
-      if (rowId && this.config.dirtyTracking) {
-        this.#dirty.rebaselineCell(rowId, ctx.field, ctx.newValue);
-        const stillDirty = this.#dirty.isRowDirty(rowId, rowData);
-        if (!stillDirty) this.#dirty.changedRowIds.delete(rowId);
-        this.#emitDirtyChange(rowId, rowData, stillDirty ? 'modified' : 'pristine');
+      if (targetId != null) {
+        const value = ctx.newValue;
+        this.#dirty.rebaselineCell(targetId, owner?.path ?? ctx.field, value, owner?.structural, target);
+        // A whole-row replacement leaves the written object in the owner's place.
+        if (owner && !owner.path.length) target = value as T;
+        const syncedId = this.#safeGetRowId(target) ?? targetId;
+        if (syncedId !== targetId) this.#dirty.rekey(targetId, syncedId);
+        for (const [changedId, changedRow] of new Map<string | undefined, T>([
+          [this.#safeGetRowId(rowData), rowData],
+          [syncedId, target],
+        ])) {
+          if (changedId == null) continue;
+          const stillDirty = this.#dirty.isRowDirty(changedId, changedRow);
+          if (!stillDirty) this.#dirty.changedRowIds.delete(changedId);
+          this.#emitDirtyChange(changedId, changedRow, stillDirty ? 'modified' : 'pristine');
+        }
       }
       return true;
     }
-
+    if (rowData) this.#captureRowBaseline(rowData);
     if (!column || !rowData || !isSafePropertyKey(ctx.field)) return undefined; // core applies directly
 
     if (ctx.source === 'history') {
@@ -1699,9 +1729,8 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   override afterRowRender(context: AfterRowRenderContext): void {
     if (!this.config.dirtyTracking) return;
 
-    const internalGrid = this.#internalGrid;
-    const rowId = internalGrid.getRowId?.(context.row as T);
-    if (!rowId) return;
+    const rowId = this.#safeGetRowId(context.row as T);
+    if (rowId == null) return;
 
     const { isNew, isCommittedDirty, hasBaseline } = this.#dirty.getRowDirtyState(rowId, context.row as T);
 
@@ -1835,10 +1864,25 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
   #createSourceRowResolver(): (rowId: string) => T | undefined {
     const internalGrid = this.#internalGrid;
+    let hierarchyById: Map<string, T> | undefined;
+    let hierarchyResolved = false;
     let sourceById: Map<string, T> | undefined;
     return (rowId) => {
       const visible = internalGrid._getRowEntry(rowId)?.row as T | undefined;
       if (visible) return visible;
+      if (!hierarchyResolved) {
+        hierarchyResolved = true;
+        const trackedIds = new Set([
+          ...this.#dirty.baselines.keys(),
+          ...this.#dirty.newRowIds,
+          ...this.#dirty.changedRowIds,
+          ...this.#dirty.committedDirtyRowIds,
+        ]);
+        hierarchyById = this.#queryRows('rows:resolve-source-rows', {
+          ids: [...trackedIds],
+        });
+      }
+      if (hierarchyById) return hierarchyById.get(rowId);
       if (!sourceById) {
         // Bulk dirty operations must not rescan sourceRows for every hidden ID.
         sourceById = new Map();
@@ -1867,7 +1911,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (!this.config.dirtyTracking) return;
     const row = this.#internalGrid._getSourceRowEntry(rowId)?.row as T | undefined;
     if (!row) return;
-    this.#dirty.markPristine(rowId, row);
+    this.#dirty.markPristine(rowId, row, this.#activeEditRowId, this.#activeEditRowRef);
     // After mark-pristine, original === current — emit row as the canonical value.
     this.emit<DirtyChangeDetail<T>>('dirty-change', {
       rowId,
@@ -1905,7 +1949,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   /** Mark all tracked rows as pristine (call after a batch save). */
   markAllPristine(): void {
     if (!this.config.dirtyTracking) return;
-    this.#dirty.markAllPristine(this.#createSourceRowResolver());
+    this.#dirty.markAllPristine(this.#createSourceRowResolver(), this.#activeEditRowId, this.#activeEditRowRef);
   }
 
   /** Get a deep clone of the original (baseline) row data. Returns `undefined` for new rows. */
@@ -1960,8 +2004,20 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (!this.config.dirtyTracking) return;
     const internalGrid = this.#internalGrid;
     internalGrid.__sortEpoch = undefined;
-    this.#dirty.revertAll(this.#createSourceRowResolver());
-    this.emitPluginEvent('cell-edit-reverted', { scope: 'all' });
+    const resolveRow = this.#createSourceRowResolver();
+    const resolvedBaselineRoots: { id: string; baseline: T; current: T }[] = [];
+    for (const [rowId, baseline] of this.#dirty.baselines) {
+      const current = resolveRow(rowId);
+      if (current) resolvedBaselineRoots.push({ id: rowId, baseline, current });
+    }
+    const nestedRowIds = this.#queryRows<Set<string>>('rows:resolve-revert-covered-row-ids', {
+      roots: resolvedBaselineRoots,
+    });
+    if (this.#activeEditRowId) nestedRowIds?.delete(this.#activeEditRowId);
+    // UndoRedo reconciles against the exact restored objects: the view may still show
+    // replaced nested rows, while a retained edit row may differ from its source row.
+    const rows = this.#dirty.revertAll(resolveRow, nestedRowIds);
+    this.emitPluginEvent('cell-edit-reverted', { scope: 'all', rows });
     this.requestRender();
   }
 
@@ -2863,6 +2919,10 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
     // Get row ID for change tracking (may not exist if getRowId not configured)
     const rowId = this.#safeGetRowId(rowData);
+
+    // Tree descendants are absent from sourceRows; snapshot them lazily on their
+    // first edit so dirty tracking can still restore the pre-edit row.
+    this.#captureRowBaseline(rowData);
 
     const firstTime = rowId ? !this.#dirty.changedRowIds.has(rowId) : true;
 

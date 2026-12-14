@@ -93,7 +93,9 @@ export class RowManager<T = any> {
   // --- Row lookup ---
 
   getRow(id: string): T | undefined {
-    return this.#grid._getRowEntry(id)?.row;
+    const visible = this.#grid._getRowEntry(id);
+    if (visible) return visible.row;
+    return this.#grid.query?.<T>('rows:resolve-source-row', { id, viewOnly: true })[0];
   }
 
   // --- Row updates ---

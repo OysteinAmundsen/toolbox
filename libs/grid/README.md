@@ -187,15 +187,15 @@ The grid supports configuration via HTML attributes with JSON-serialized values:
 
 #### Data Methods
 
-| Method                            | Returns               | Description                     |
-| --------------------------------- | --------------------- | ------------------------------- |
-| `ready()`                         | `Promise<void>`       | Resolves when fully initialized |
-| `forceLayout()`                   | `Promise<void>`       | Force re-layout                 |
-| `getConfig()`                     | `Promise<GridConfig>` | Get effective configuration     |
-| `getRowId(row)`                   | `string`              | Get unique identifier for a row |
-| `getRow(id)`                      | `T \| undefined`      | Get row by its ID               |
-| `updateRow(id, changes, source?)` | `void`                | Update a single row by ID       |
-| `updateRows(updates, source?)`    | `void`                | Batch update multiple rows      |
+| Method                            | Returns               | Description                                    |
+| --------------------------------- | --------------------- | ---------------------------------------------- |
+| `ready()`                         | `Promise<void>`       | Resolves when fully initialized                |
+| `forceLayout()`                   | `Promise<void>`       | Force re-layout                                |
+| `getConfig()`                     | `Promise<GridConfig>` | Get effective configuration                    |
+| `getRowId(row)`                   | `string`              | Get unique identifier for a row                |
+| `getRow(id)`                      | `T \| undefined`      | Get a visible row or collapsed Tree descendant |
+| `updateRow(id, changes, source?)` | `void`                | Update a single row by ID                      |
+| `updateRows(updates, source?)`    | `void`                | Batch update multiple rows                     |
 
 #### Editing Methods (require EditingPlugin)
 

@@ -54,6 +54,8 @@ grid.rows = data;
 
 The Tree plugin automatically detects tree structures in your data. If rows contain a property with an array of nested objects, it will be used as the children field.
 
+When the target row has a resolvable ID, `grid.getRow(id)` and `grid.updateRow(id, changes)` can address embedded descendants beneath collapsed ancestors, even if those ancestors have no IDs. With ServerSide, this includes children embedded beneath loaded roots; it does not fetch unloaded rows. `updateRow()` still uses the Editing plugin's commit pipeline when Editing is enabled.
+
 ## Events
 
 ### `tree-expand`

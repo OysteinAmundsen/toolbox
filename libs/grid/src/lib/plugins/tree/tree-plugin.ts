@@ -33,6 +33,19 @@ import type { RowMoveQuery, RowMoveResolution } from '../shared/row-move';
 import { mapViewportToRoots } from './tree-datasource';
 import { detectTreeStructure, inferChildrenField } from './tree-detect';
 import { resolveTreeMove } from './tree-move';
+import { resolveRevertCoveredRowIds, type TreeRevertCoverageContext } from './tree-revert-coverage';
+import {
+  collapsedViewRoots,
+  collectTreeRows,
+  type CollapsedView,
+  indexTreeRows,
+  isIndexedRowLinked,
+  resolveSyncOwner,
+  safeRowId,
+  treeRowAnchors,
+  type TreeRowIndex,
+  type TreeSyncOwnerContext,
+} from './tree-row-lookup';
 import styles from './tree.css?inline';
 import type {
   ExpandCollapseAnimation,
@@ -154,6 +167,24 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
         type: 'rows:resolve-move',
         description:
           'Resolves row drag-drop moves in the tree: siblings reorder with their subtrees, parent changes need canReparent',
+      },
+      {
+        type: 'rows:resolve-source-row',
+        description: 'Resolves Tree descendants by ID, including descendants hidden by collapsed ancestors.',
+      },
+      {
+        type: 'rows:resolve-source-rows',
+        description:
+          'Resolves multiple Tree row IDs in one traversal or indexes descendants of supplied roots; optional field guard matches the configured children field; optional baselines are spliced into the roots in place.',
+      },
+      {
+        type: 'rows:resolve-sync-owner',
+        description:
+          'Finds the Tree row that owns a synced (possibly dotted) field write and whether it replaces Tree rows.',
+      },
+      {
+        type: 'rows:resolve-revert-covered-row-ids',
+        description: 'Finds matching descendants in baseline and current rows.',
       },
       {
         type: 'datasource:viewport-mapping',
@@ -288,6 +319,10 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
   #treeColumnWrapped = false;
   /** Guards `#syncTreeColumn` against queueing more than one microtask. */
   #treeColumnSyncScheduled = false;
+  /** Same-task single-row lookup indexes: `[full, viewOnly]` (see `#findSourceRow`). */
+  #lookups: (TreeRowIndex | undefined)[] = [];
+  /** Whether the microtask that drops `#lookups` is queued. */
+  #lookupsExpire = false;
 
   /** @internal */
   override detach(): void {
@@ -312,6 +347,7 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
     this.originalTreeColumnRendererProperty = 'viewRenderer';
     this.wrappedTreeColumnField = undefined;
     this.#treeColumnWrapped = false;
+    this.#lookups = [];
     // WeakMaps GC themselves once row references are dropped — nothing to clear.
   }
 
@@ -320,6 +356,54 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
    * @internal
    */
   override handleQuery(query: PluginQuery): unknown {
+    if (query.type === 'rows:resolve-source-row') {
+      const { id, viewOnly } = query.context as { id: string; viewOnly?: boolean };
+      return this.#findSourceRow(id, viewOnly === true);
+    }
+
+    if (query.type === 'rows:resolve-source-rows') {
+      const { ids, roots, field, baselines, accept } = query.context as {
+        ids?: readonly string[];
+        roots?: readonly TreeRow[];
+        field?: string;
+        baselines?: ReadonlyMap<string, TreeRow>;
+        accept?: Map<string, TreeRow>;
+      };
+      const childrenField = this.config.childrenField ?? 'children';
+      const getRowId = this.grid.effectiveConfig?.getRowId;
+      if (field !== undefined && field !== childrenField) return new Map<string, TreeRow>();
+      if (roots) {
+        return collectTreeRows(
+          roots,
+          childrenField,
+          getRowId,
+          undefined,
+          false,
+          undefined,
+          undefined,
+          baselines,
+          accept,
+        );
+      }
+      if (!ids?.length) return new Map<string, TreeRow>();
+      return this.#resolveSourceRows(ids, childrenField, getRowId);
+    }
+
+    if (query.type === 'rows:resolve-sync-owner') {
+      return resolveSyncOwner(
+        query.context as TreeSyncOwnerContext,
+        this.config.childrenField ?? 'children',
+        this.grid.effectiveConfig?.getRowId,
+      );
+    }
+
+    if (query.type === 'rows:resolve-revert-covered-row-ids') {
+      return resolveRevertCoveredRowIds(
+        query.context as TreeRevertCoverageContext,
+        this.config.childrenField ?? 'children',
+        this.grid.effectiveConfig?.getRowId,
+      );
+    }
     if (query.type === 'rows:resolve-move') {
       return this.#resolveRowMove(query.context as RowMoveQuery);
     }
@@ -332,6 +416,84 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
     }
 
     return undefined;
+  }
+
+  /**
+   * Single-row lookup, backed by an ID index reused for the rest of the current task so
+   * an `updateRows` batch of collapsed rows costs one traversal, not one per row. A hit is
+   * re-verified (same ID, parent links intact, same source/view arrays, ServerSide
+   * loaded-roots array — replaced whenever its block cache changes — and the rows other
+   * plugins currently pin) because earlier updates in the batch may change IDs, replace
+   * subtrees, purge the cache, or end the edit that retained a row; a failed check
+   * rebuilds. Loaded roots are indexed WITH their roots (filtering may hide them; they
+   * are absent from `sourceRows`), so a miss is final.
+   */
+  #findSourceRow(id: string, viewOnly: boolean): TreeRow | undefined {
+    const childrenField = this.config.childrenField ?? 'children';
+    const getRowId = this.grid.effectiveConfig?.getRowId;
+    const loadedRoots = this.grid.query<TreeRow[]>('datasource:loaded-roots', undefined)[0];
+    const pinned = this.#pinnedRows();
+    const keys = [this.sourceRows, this.rows, this.flattenedRows, loadedRoots, ...pinned];
+    let index = this.#lookups[+viewOnly];
+    const fresh = index?.keys.length === keys.length && index.keys.every((key, at) => key === keys[at]);
+    let hit = fresh ? index?.rows.get(id) : undefined;
+    if (!hit || safeRowId(hit, getRowId) !== id || !isIndexedRowLinked(index as TreeRowIndex, hit, childrenField)) {
+      index = treeRowAnchors(keys);
+      const groups = [this.#visibleCollapsedRoots(index, viewOnly, pinned)];
+      if (!viewOnly) groups.push(this.sourceRows as TreeRow[], loadedRoots ?? []);
+      this.#lookups[+viewOnly] = indexTreeRows(groups, childrenField, getRowId, index, [loadedRoots]);
+      if (!this.#lookupsExpire) {
+        this.#lookupsExpire = true;
+        queueMicrotask(() => {
+          this.#lookups = [];
+          this.#lookupsExpire = false;
+        });
+      }
+      hit = index.rows.get(id);
+    }
+    return hit;
+  }
+
+  /** Rows other plugins pin by ID (`getRowSubstitutes`, e.g. Editing's retained edit row). */
+  #pinnedRows(): unknown[] {
+    return this.grid
+      .query<ReadonlyMap<string, unknown>>('getRowSubstitutes', null)
+      .flatMap((map) => [...(map?.values() ?? [])]);
+  }
+
+  /** Visible collapsed rows for lookups, anchored in `anchors` (see `collapsedViewRoots`). */
+  #visibleCollapsedRoots(anchors: TreeRowIndex, viewOnly = false, pinned = this.#pinnedRows()): TreeRow[] {
+    const view: CollapsedView = {
+      flattenedRows: this.flattenedRows,
+      rows: this.rows,
+      rowKeyMap: this.rowKeyMap,
+      sourceRows: this.sourceRows as TreeRow[],
+      childrenField: this.config.childrenField ?? 'children',
+      loadedRoots: () => this.grid.query<TreeRow[]>('datasource:loaded-roots', undefined)[0],
+      pinnedRows: () => pinned,
+    };
+    return collapsedViewRoots(view, anchors, viewOnly);
+  }
+
+  #resolveSourceRows(
+    ids: readonly string[],
+    childrenField: string,
+    getRowId?: (row: TreeRow) => string,
+  ): Map<string, TreeRow> {
+    const remaining = new Set(ids);
+    const found = new Map<string, TreeRow>();
+    const visited = new WeakSet<object>();
+    const roots = this.#visibleCollapsedRoots(treeRowAnchors([]));
+
+    // Roots included: a visible (even leaf) row is marked visited here, so its current ID
+    // must be resolved now — the source pass below would skip it.
+    collectTreeRows(roots, childrenField, getRowId, remaining, true, found, visited);
+    collectTreeRows(this.sourceRows as TreeRow[], childrenField, getRowId, remaining, true, found, visited);
+    if (remaining.size > 0) {
+      const loadedRoots = this.grid.query<TreeRow[]>('datasource:loaded-roots', undefined)[0];
+      if (loadedRoots) collectTreeRows(loadedRoots, childrenField, getRowId, remaining, true, found, visited);
+    }
+    return found;
   }
 
   /**

@@ -7,6 +7,9 @@ import {
   markPristine,
   revertToBaseline,
 } from './dirty-tracking';
+import { collectTreeRows } from '../../tree/tree-row-lookup';
+import type { TreeRow } from '../../tree/types';
+import { DirtyTrackingManager } from './dirty-tracking-manager';
 
 interface TestRow {
   id: number;
@@ -468,4 +471,43 @@ describe('dirty-tracking pure functions', () => {
   });
 
   // #endregion
+});
+
+describe('DirtyTrackingManager with a hierarchy resolver', () => {
+  const resolveDescendants = (
+    roots: readonly TreeRow[],
+    baselines?: ReadonlyMap<string, TreeRow>,
+    accept?: Map<string, TreeRow>,
+  ) =>
+    collectTreeRows(
+      roots,
+      'children',
+      (row) => String(row.id),
+      undefined,
+      false,
+      undefined,
+      undefined,
+      baselines,
+      accept,
+    );
+
+  it('keeps a moved-out child baseline when the derived index was invalidated before a rewrite', () => {
+    const manager = new DirtyTrackingManager<TreeRow>(resolveDescendants);
+    const child: TreeRow = { id: 'c', name: 'Alpha' };
+    const parent: TreeRow = { id: 'p', name: 'Parent', children: [child] };
+    manager.capture([parent], (row) => String(row.id));
+    expect(manager.hasBaseline('c')).toBe(true);
+
+    manager.rekey('unrelated', 'other'); // drops the derived index
+    parent.children = [];
+    const live = new Map<string, TreeRow>([
+      ['p', parent],
+      ['c', child],
+    ]);
+    manager.markAllPristine((id) => live.get(id));
+
+    expect(manager.hasBaseline('c')).toBe(true);
+    child.name = 'Beta';
+    expect(manager.isRowDirty('c', child)).toBe(true);
+  });
 });

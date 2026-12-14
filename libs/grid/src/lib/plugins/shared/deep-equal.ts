@@ -2,7 +2,12 @@
  * One-to-one structural match of two collections' members (Map entries are
  * `[key, value]` pairs): each member of `b` can match only one member of `a`.
  */
-type SeenPairs = WeakMap<object, WeakSet<object>>;
+/** Object pairs per left-hand object: in-progress (cycle assumption) or known unequal. */
+export type PairMemo = WeakMap<object, WeakSet<object>>;
+interface SeenPairs {
+  seen: PairMemo;
+  unequal?: PairMemo;
+}
 
 function sameMembers(a: unknown[], b: unknown[], seenPairs: SeenPairs): boolean {
   if (a.length !== b.length) return false;
@@ -107,20 +112,28 @@ function sameObjectProperties(a: object, b: object, seenPairs: SeenPairs): boole
 }
 
 function compareObjectContents(a: object, b: object, seenPairs: SeenPairs): boolean {
-  let matches = seenPairs.get(a);
+  const { seen, unequal } = seenPairs;
+  if (unequal?.get(a)?.has(b)) return false;
+  let matches = seen.get(a);
   if (matches?.has(b)) return true;
   if (!matches) {
     matches = new WeakSet<object>();
-    seenPairs.set(a, matches);
+    seen.set(a, matches);
   }
   matches.add(b);
 
+  let equal = false;
   try {
-    const collectionResult = sameCollection(a, b, seenPairs);
-    if (collectionResult !== undefined) return collectionResult;
-    return sameObjectProperties(a, b, seenPairs);
+    equal = sameCollection(a, b, seenPairs) ?? sameObjectProperties(a, b, seenPairs);
+    return equal;
   } finally {
     matches.delete(b);
+    // A false verdict is genuine even under cycle assumptions (they only ever say "equal").
+    if (!equal && unequal) {
+      let known = unequal.get(a);
+      if (!known) unequal.set(a, (known = new WeakSet<object>()));
+      known.add(b);
+    }
   }
 }
 
@@ -136,10 +149,11 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
  * Deep comparison of two values. Handles primitives (`NaN` equals `NaN`), plain
  * objects, arrays, Dates, RegExps, Maps and Sets — the value types `structuredClone`
  * produces on row data (so Map keys and Set members compare structurally), including
- * cyclic graphs, ArrayBuffers and DataViews.
+ * cyclic graphs, ArrayBuffers and DataViews. `unequal`, shared across calls, remembers
+ * unequal object pairs so overlapping comparisons (a tree's nested rows) stay linear.
  */
-export function deepEqual(a: unknown, b: unknown): boolean {
-  return deepEqualInner(a, b, new WeakMap<object, WeakSet<object>>());
+export function deepEqual(a: unknown, b: unknown, unequal?: PairMemo): boolean {
+  return deepEqualInner(a, b, { seen: new WeakMap(), unequal });
 }
 
 function deepEqualInner(a: unknown, b: unknown, seenPairs: SeenPairs): boolean {

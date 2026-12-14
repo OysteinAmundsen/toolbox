@@ -1397,6 +1397,35 @@ describe('ServerSidePlugin', () => {
       plugin.detach();
     });
 
+    it('answers datasource:loaded-roots with one array until the block cache changes', async () => {
+      const plugin = new ServerSidePlugin({ pageSize: 5 });
+      const grid = createServerSideMockGrid({ _virtualization: { enabled: true, start: 0, end: 5 } });
+      plugin.attach(grid as any);
+      let revision = 'old';
+      const ds: ServerSideDataSource = {
+        getRows: vi.fn(async ({ startNode, endNode }) => ({
+          rows: Array.from({ length: endNode - startNode }, (_, i) => ({ id: `${revision}-${startNode + i}` })),
+          totalNodeCount: 10,
+        })),
+      };
+      const loadedRoots = () =>
+        plugin.handleQuery({ type: 'datasource:loaded-roots', context: undefined }) as Array<{ id: string }>;
+
+      await loadInitialBlock(plugin, ds);
+      const first = loadedRoots();
+      expect(loadedRoots()).toBe(first);
+
+      revision = 'new';
+      await plugin.reloadBlocks([0]);
+      const reloaded = loadedRoots();
+      expect(reloaded).not.toBe(first);
+      expect(reloaded[0].id).toBe('new-0');
+
+      plugin.purgeCache();
+      expect(loadedRoots()).toEqual([]);
+      plugin.detach();
+    });
+
     it('retries a rejected block and reports its root block number', async () => {
       const plugin = new ServerSidePlugin({ pageSize: 5 });
       const grid = createServerSideMockGrid({ _virtualization: { enabled: true, start: 0, end: 5 } });
@@ -3049,6 +3078,9 @@ describe('ServerSidePlugin', () => {
 
       plugin.onScroll({} as any);
       expect(ds.getRows).toHaveBeenCalledTimes(2);
+      // Clears the real scroll-stop debounce; left pending it fires after this file's
+      // environment is torn down (CI: "dispatchEvent … parameter 1 is not of type 'Event'").
+      plugin.detach();
     });
 
     it('surfaces a synchronous getRows() throw as datasource:error', async () => {

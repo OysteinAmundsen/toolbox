@@ -381,6 +381,14 @@ console.log(id); // "EMP-123"
 
 #### Reading Rows
 
+`getRow()` returns rows in the current view and embedded Tree descendants whose
+ancestors are collapsed. It remains view-scoped for rows filtered or paged out
+of view. `updateRow()` and `updateRows()` also resolve available source rows
+that are filtered or paged out. Only the target row needs a resolvable ID;
+ancestors may omit IDs. With ServerSide, loaded children embedded beneath a
+collapsed root are addressable even when local filtering hides that root.
+None of these methods retrieves rows that have not been loaded into the grid.
+
 ```typescript
 // Get a single row by its ID
 const employee = grid.getRow('EMP-123');

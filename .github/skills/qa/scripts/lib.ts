@@ -22,8 +22,12 @@ const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 export const stripAnsi = (s: string): string => s.replace(ANSI, '');
 
 /** Run a Bun-resolved command (`bun <args>`) and return combined, ANSI-stripped output. */
-export function runBun(args: string[]): { code: number; output: string } {
-  const res = spawnSync(process.execPath, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+export function runBun(args: string[], env?: Record<string, string>): { code: number; output: string } {
+  const res = spawnSync(process.execPath, args, {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    env: env ? { ...process.env, ...env } : undefined,
+  });
   return { code: res.status ?? 1, output: stripAnsi(`${res.stdout ?? ''}\n${res.stderr ?? ''}`) };
 }
 
@@ -31,14 +35,11 @@ export function runBun(args: string[]): { code: number; output: string } {
 export function runNxTest(project: string, filter: string): { code: number; output: string } {
   // One argv entry per pattern: `"a b"` as a single filter matches no file and passes vacuously.
   // Never replay the Nx cache: a mutant identical to an earlier run would get that run's verdict.
-  return runBun([
-    'nx',
-    'test',
-    project,
-    ...filter.split(/\s+/).filter(Boolean),
-    '--output-style=static',
-    '--skip-nx-cache',
-  ]);
+  // Nx Cloud/daemon can hang the run indefinitely (leaving the mutant applied); neither is needed here.
+  return runBun(
+    ['nx', 'test', project, ...filter.split(/\s+/).filter(Boolean), '--output-style=static', '--skip-nx-cache'],
+    { NX_NO_CLOUD: 'true', NX_DAEMON: 'false' },
+  );
 }
 
 /** Lines worth showing from a Vitest run: failures, assertion messages and the totals. */

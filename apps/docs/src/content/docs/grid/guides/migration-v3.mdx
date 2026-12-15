@@ -218,7 +218,7 @@ Binding → directive → subpath (each subpath also exports the directive):
 | `[groupingRows]`, `(groupToggle)`, `(groupExpand)`, …           | `GridGroupingRowsDirective`        | `features/grouping-rows`         |
 | `[groupingColumns]`                                             | `GridGroupingColumnsDirective`     | `features/grouping-columns`      |
 | `[reorderColumns]`, `(columnMove)`                              | `GridReorderColumnsDirective`      | `features/reorder-columns`       |
-| `[clipboard]`, `(copy)`, `(paste)`                              | `GridClipboardDirective`           | `features/clipboard`             |
+| `[clipboard]`, `(tbwCopy)`, `(tbwPaste)`                        | `GridClipboardDirective`           | `features/clipboard`             |
 | `[export]`, `(exportComplete)`                                  | `GridExportDirective`              | `features/export`                |
 | `[print]`, `(printStart)`, `(printComplete)`                    | `GridPrintDirective`               | `features/print`                 |
 | `[responsive]`, `(responsiveChange)`                            | `GridResponsiveDirective`          | `features/responsive`            |
@@ -226,8 +226,13 @@ Binding → directive → subpath (each subpath also exports the directive):
 | `[serverSide]`                                                  | `GridServerSideDirective`          | `features/server-side`           |
 | `[pivot]`                                                       | `GridPivotDirective`               | `features/pivot`                 |
 | `[tooltip]`                                                     | `GridTooltipDirective`             | `features/tooltip`               |
-| `[undoRedo]`, `(undo)`, `(redo)`                                | `GridUndoRedoDirective`            | `features/undo-redo`             |
+| `[undoRedo]`, `(tbwUndo)`, `(tbwRedo)`                          | `GridUndoRedoDirective`            | `features/undo-redo`             |
 | `[columnVirtualization]`                                        | `GridColumnVirtualizationDirective`| `features/column-virtualization` |
+
+`(copy)`, `(paste)`, `(undo)`, `(redo)` and the core `(render)` output still work but are deprecated:
+Angular also binds an output named like a DOM event as a native listener, so those handlers additionally
+receive the raw `ClipboardEvent` / `CustomEvent`. Use `(tbwCopy)`, `(tbwPaste)`, `(tbwUndo)`,
+`(tbwRedo)` and `(tbwRender)`, which receive only the unwrapped detail.
 
 Prefer configuring a feature in `gridConfig` (`features` / `plugins`) over a
 template binding when you don't need the two-way input — then no directive import

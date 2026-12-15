@@ -709,8 +709,19 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
    *
    * @example
    * ```html
-   * <tbw-grid (render)="onRender($event)">...</tbw-grid>
+   * <tbw-grid (tbwRender)="onRender($event)">...</tbw-grid>
    * ```
+   *
+   * Named `tbwRender` (not `render`) because Angular binds `(render)` as a native DOM listener
+   * too, so that handler additionally receives the grid's `CustomEvent`.
+   *
+   * @since 2.7.1
+   */
+  tbwRender = output<RenderDetail>();
+
+  /**
+   * @deprecated Use `(tbwRender)`. Angular also binds `(render)` as a native DOM listener, so the
+   * handler runs twice per flush: once with the grid's `CustomEvent`, once with the detail.
    */
   render = output<RenderDetail>();
 
@@ -732,6 +743,7 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
     columnResizeReset: 'column-resize-reset',
     columnStateChange: 'column-state-change',
     tbwScroll: 'tbw-scroll',
+    tbwRender: 'render',
     render: 'render',
   } as const satisfies Readonly<Record<string, keyof DataGridEventMap<unknown>>>;
 
@@ -831,8 +843,8 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
         >,
       ] = true;
 
-  // Store event listeners for cleanup
-  private eventListeners: Map<string, (e: Event) => void> = new Map();
+  // Store event listeners for cleanup, keyed by output name (several outputs may share an event).
+  private eventListeners: Map<string, [eventName: string, listener: (e: Event) => void]> = new Map();
 
   ngOnInit(): void {
     // Create a per-grid adapter. Framework registry entries are shared/module-level
@@ -869,7 +881,7 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
         (this as any)[outputName].emit(detail);
       };
       grid.addEventListener(eventName, listener);
-      this.eventListeners.set(eventName, listener);
+      this.eventListeners.set(outputName, [eventName, listener]);
     }
   }
 
@@ -989,7 +1001,7 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
 
     // Cleanup all event listeners
     if (grid) {
-      for (const [eventName, listener] of this.eventListeners) {
+      for (const [eventName, listener] of this.eventListeners.values()) {
         grid.removeEventListener(eventName, listener);
       }
       this.eventListeners.clear();

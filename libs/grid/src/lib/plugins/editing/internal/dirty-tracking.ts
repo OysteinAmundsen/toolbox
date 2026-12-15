@@ -7,7 +7,7 @@
  * @internal
  */
 
-import { readCellField } from '../../../core/internal/value-accessor';
+import { invalidateAccessorCache, readCellField } from '../../../core/internal/value-accessor';
 import { deepEqual } from '../../shared/deep-equal';
 
 // #region Types
@@ -147,16 +147,21 @@ export function getOriginalRow<T>(baselines: Map<string, T>, rowId: string): T |
 /**
  * Revert a row to its baseline values by mutating the current row in-place.
  *
+ * Restores a deep clone of the baseline so the live row never shares nested
+ * objects with it — a later in-place nested edit would otherwise rewrite the
+ * baseline too (#758). Invalidates the row's accessor cache.
+ *
  * Returns `true` if a baseline existed and the row was reverted, `false` otherwise.
  */
 export function revertToBaseline<T>(baselines: Map<string, T>, rowId: string, currentRow: T): boolean {
   const baseline = baselines.get(rowId);
   if (!baseline) return false;
-  const baselineObj = baseline as Record<string, unknown>;
+  const baselineObj = structuredClone(baseline) as Record<string, unknown>;
   const currentObj = currentRow as Record<string, unknown>;
   for (const key of Object.keys(baselineObj)) {
     currentObj[key] = baselineObj[key];
   }
+  invalidateAccessorCache(currentRow as object);
   return true;
 }
 

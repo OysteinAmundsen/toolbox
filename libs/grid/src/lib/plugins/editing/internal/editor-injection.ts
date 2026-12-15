@@ -12,7 +12,7 @@ import { EDITOR_MOUNT_ERROR, warnDiagnostic } from '../../../core/internal/diagn
 import { parkCellLoadingOverlay } from '../../../core/internal/loading';
 import { compileTemplate, scrubEditorMarkup } from '../../../core/internal/sanitize';
 import { getDeepActiveElement } from '../../../core/internal/utils';
-import { readCellField, writeCellField } from '../../../core/internal/value-accessor';
+import { invalidateAccessorCache, readCellField, writeCellField } from '../../../core/internal/value-accessor';
 import type {
   ColumnConfig,
   ColumnEditorContext,
@@ -140,7 +140,9 @@ export function injectEditor<T>(
     editFinalized = true;
     if (isSafePropertyKey(column.field)) {
       grid.__sortEpoch = undefined;
-      writeCellField(resolveCurrentRow().row, column.field, originalValue);
+      const { row } = resolveCurrentRow();
+      writeCellField(row, column.field, originalValue);
+      invalidateAccessorCache(row as object);
     }
   };
 

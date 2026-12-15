@@ -5014,5 +5014,105 @@ describe('EditingPlugin', () => {
   });
   // #endregion
 
+  // #region Revert paths (#758)
+  describe('revert paths (#758)', () => {
+    const totalCell = () => grid.querySelector('.data-grid-row .cell[data-col="3"]')?.textContent?.trim();
+
+    async function setupAccessorGrid(config: Record<string, unknown> = {}) {
+      const plugin = new EditingPlugin({ editOn: 'click', ...config });
+      grid.gridConfig = {
+        columns: [
+          { field: 'id', header: 'ID' },
+          { field: 'qty', header: 'Qty', editable: true },
+          { field: 'price', header: 'Price' },
+          { field: 'total', header: 'Total', valueAccessor: ({ row }: any) => row.qty * row.price },
+        ],
+        getRowId: (row: any) => String(row.id),
+        plugins: [plugin],
+      };
+      grid.rows = [{ id: 1, qty: 2, price: 10 }];
+      await waitUpgrade(grid);
+      return plugin;
+    }
+
+    async function setupNestedGrid(config: Record<string, unknown> = {}) {
+      const plugin = new EditingPlugin({ editOn: 'click', ...config });
+      grid.gridConfig = {
+        columns: [
+          { field: 'id', header: 'ID' },
+          { field: 'address.city', header: 'City', editable: true },
+        ],
+        getRowId: (row: any) => String(row.id),
+        plugins: [plugin],
+      };
+      grid.rows = [{ id: 1, address: { city: 'Oslo', zip: '0150' } }];
+      await waitUpgrade(grid);
+      return plugin;
+    }
+
+    it('revertRow refreshes valueAccessor cells', async () => {
+      const plugin = await setupAccessorGrid({ dirtyTracking: true });
+      grid.updateRow('1', { qty: 5 });
+      await nextFrame();
+      expect(totalCell()).toBe('50');
+
+      plugin.revertRow('1');
+      await nextFrame();
+      expect(grid.getRow('1').qty).toBe(2);
+      expect(totalCell()).toBe('20');
+    });
+
+    it('row cancel refreshes valueAccessor cells rendered during the edit', async () => {
+      const plugin = await setupAccessorGrid();
+      plugin.beginBulkEdit(0);
+      grid.updateRow('1', { qty: 5 });
+      await nextFrame();
+      expect(totalCell()).toBe('50');
+
+      plugin.cancelActiveRowEdit();
+      await vi.waitFor(() => expect(grid._activeEditRows).toBe(-1));
+      await nextFrame();
+      expect(totalCell()).toBe('20');
+    });
+
+    it('row cancel restores nested fields in the original container', async () => {
+      const plugin = await setupNestedGrid();
+      const address = grid.getRow('1').address;
+      plugin.beginBulkEdit(0);
+      grid.updateRow('1', { 'address.city': 'Bergen' });
+      plugin.cancelActiveRowEdit();
+      await vi.waitFor(() => expect(grid._activeEditRows).toBe(-1));
+
+      expect(grid.getRow('1').address).toBe(address);
+      expect(address).toEqual({ city: 'Oslo', zip: '0150' });
+    });
+
+    it('row-commit oldValue does not alias the edited nested object', async () => {
+      const plugin = await setupNestedGrid();
+      let oldValue: any;
+      grid.addEventListener('row-commit', (e: CustomEvent) => (oldValue = e.detail.oldValue));
+      plugin.beginBulkEdit(0);
+      grid.updateRow('1', { 'address.city': 'Bergen' });
+      plugin.commitActiveRowEdit();
+      await vi.waitFor(() => expect(grid._activeEditRows).toBe(-1));
+
+      expect(oldValue.address).toEqual({ city: 'Oslo', zip: '0150' });
+      expect(grid.getRow('1').address.city).toBe('Bergen');
+    });
+
+    it('revertRow does not share nested objects with the baseline', async () => {
+      const plugin = await setupNestedGrid({ dirtyTracking: true });
+      grid.updateRow('1', { 'address.city': 'Bergen' });
+      plugin.revertRow('1');
+      expect(grid.getRow('1').address.city).toBe('Oslo');
+
+      grid.updateRow('1', { 'address.city': 'Tromsø' });
+      expect(plugin.isDirty('1')).toBe(true);
+      const original = plugin.getOriginalRow('1') as { address: { city: string } } | undefined;
+      expect(original?.address.city).toBe('Oslo');
+    });
+  });
+  // #endregion
+
   // #endregion
 });

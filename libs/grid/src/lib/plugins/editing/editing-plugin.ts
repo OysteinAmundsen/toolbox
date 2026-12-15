@@ -48,6 +48,8 @@ import { DirtyTrackingManager } from './internal/dirty-tracking-manager';
 import { type EditorInjectionDeps, injectEditor as injectEditorImpl } from './internal/editor-injection';
 import {
   clearEditingState,
+  createRowSnapshot,
+  detachRowSnapshot,
   FOCUSABLE_EDITOR_SELECTOR,
   getEditorAncestor,
   hasRowChanged,
@@ -56,6 +58,7 @@ import {
   isInsideOpenAriaOverlay,
   isSafePropertyKey,
   noopUpdateRow,
+  restoreRowSnapshot,
   shouldPreventEditClose,
 } from './internal/helpers';
 import type {
@@ -2223,9 +2226,8 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   #revertRowFromSnapshot(rowId: string | undefined, current: T, snapshot: T | undefined, rowIndex?: number): void {
     if (!snapshot) return;
     this.#internalGrid.__sortEpoch = undefined;
-    Object.keys(snapshot as object).forEach((k) => {
-      (current as Record<string, unknown>)[k] = (snapshot as Record<string, unknown>)[k];
-    });
+    restoreRowSnapshot(current, snapshot);
+    invalidateAccessorCache(current as object);
     if (rowId) {
       this.#dirty.changedRowIds.delete(rowId);
       this.#dirty.committedDirtyRowIds.delete(rowId);
@@ -2364,6 +2366,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (rowData) {
       internalGrid.__sortEpoch = undefined;
       writeCellField(rowData, snapshot.field, snapshot.value);
+      invalidateAccessorCache(rowData as object);
       this.emitPluginEvent('cell-edit-reverted', {
         rowId: this.#safeGetRowId(rowData as T),
         rowIndex: snapshot.rowIndex,
@@ -2560,6 +2563,19 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   }
 
   /**
+   * Dotted (nested) column fields — writes to them mutate shared containers in
+   * place, so row snapshots must clone those containers (#758).
+   */
+  #nestedFields(): string[] {
+    const columns = (this.#internalGrid._columns as ColumnConfig<T>[] | undefined) ?? [];
+    const fields: string[] = [];
+    for (const column of columns) {
+      if (column.field && column.field.indexOf('.') !== -1) fields.push(column.field);
+    }
+    return fields;
+  }
+
+  /**
    * Snapshot original row data and mark as editing.
    */
   #startRowEdit(rowIndex: number, rowData: T): void {
@@ -2568,7 +2584,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       if (this.#activeEditRow !== -1) {
         this.#exitRowEdit(this.#activeEditRow, false);
       }
-      this.#rowEditSnapshots.set(rowIndex, { ...rowData });
+      this.#rowEditSnapshots.set(rowIndex, createRowSnapshot(rowData, this.#nestedFields()));
       this.#activeEditRow = rowIndex;
       this.#activeEditRowRef = rowData;
 
@@ -2725,7 +2741,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       rowIndex,
       rowId: rowId ?? '',
       row: current,
-      oldValue: snapshot,
+      oldValue: snapshot && detachRowSnapshot(snapshot),
       newValue: current,
       changed,
       changedRows: this.changedRows,

@@ -78,7 +78,10 @@ True/false toggle filter.
 
 Set `valuesMode: 'cascading'` to derive each set filter panel from rows that match every
 other active column filter. The panel's own filter is excluded, so values unchecked in
-that column remain visible and hidden selections survive later panel changes.
+that column remain visible and hidden selections survive later panel changes. The first apply
+on an unfiltered column stores the checked values (`in`) when other filters narrowed the list,
+so values hidden at that moment stay excluded when those filters widen (multi-value
+`filterValue` columns keep `notIn`).
 
 ```typescript
 new FilteringPlugin({

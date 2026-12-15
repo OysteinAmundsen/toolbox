@@ -177,6 +177,14 @@ in Norwegian rows. The current column's own filter is not included, so its unche
 remain visible. Hidden selections are preserved if another filter is changed and the panel
 is reopened.
 
+The first apply on a column without a value filter stores the checked values as an
+inclusion (`operator: 'in'`) whenever other filters narrowed the list. Values hidden by those
+filters therefore stay excluded when the other filters widen: choosing only `Poland` from a
+cascaded list means "only Poland". When no other filter is active the panel lists every value,
+so unchecked values are stored as an exclusion (`notIn`), exactly as in `'all'` mode. Columns
+whose `filterValue` extractor returns several values for a cell also keep `notIn`, so a row
+carrying any unchecked value stays hidden.
+
 The default is `valuesMode: 'all'`, which keeps the existing full-dataset behaviour.
 
 For server-backed distinct values, `valuesHandler` receives a third `context` argument:

@@ -728,6 +728,9 @@ export interface FilterConfig<TRow = unknown> {
    * - `'cascading'`: rows that pass all active filters on other columns.
    *
    * The column's own filter is excluded so its unchecked values remain available.
+   * When other filters narrowed the list, the first apply on an unfiltered column
+   * stores the checked values (`in`), so values hidden at that moment stay excluded
+   * (multi-value `filterValue` columns keep `notIn`).
    * Server-side and custom filter handlers should receive {@link FilterValuesContext}
    * through `valuesHandler` and cascade there.
    *

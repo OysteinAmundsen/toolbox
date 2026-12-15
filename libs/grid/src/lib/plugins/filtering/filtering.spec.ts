@@ -11,7 +11,7 @@ import {
   toFilterDateTime,
 } from './filter-model';
 import { FilteringPlugin } from './filtering-plugin';
-import type { FilterModel } from './types';
+import type { FilterModel, FilterPanelParams } from './types';
 import type { ColumnConfig } from '../../core/types';
 
 describe('filter-model', () => {
@@ -2405,6 +2405,147 @@ describe('FilteringPlugin class', () => {
     plugin['applySetFilter']('grade', ['B'], undefined, ['A', 'B']);
     expect(plugin.getFilter('grade')).toMatchObject({ operator: 'notIn', value: ['C', 'B'] });
     grid._cleanup();
+  });
+
+  describe('first cascading apply on an unfiltered column (#1030)', () => {
+    const rows = [
+      { grade: 'S', country: 'PL' },
+      { grade: 'S', country: 'DE' },
+      { grade: 'G', country: 'UK' },
+    ];
+    const columns = [{ field: 'grade', filterable: true }, { field: 'country', filterable: true }];
+
+    it('stores in of the checked visible values so values hidden by other filters stay excluded', () => {
+      const plugin = new FilteringPlugin({ valuesMode: 'cascading' });
+      const grid = createGridMock(rows, columns);
+      plugin.attach(grid as any);
+      plugin.setFilter('grade', { type: 'set', operator: 'in', value: ['S'] });
+
+      plugin['applySetFilter']('country', ['DE'], undefined, ['PL', 'DE']);
+      expect(plugin.getFilter('country')).toMatchObject({ type: 'set', operator: 'in', value: ['PL'] });
+
+      plugin.setFilter('grade', { type: 'set', operator: 'in', value: ['S', 'G'] });
+      expect(plugin.processRows(rows)).toEqual([rows[0]]);
+      grid._cleanup();
+    });
+
+    it('leaves the column unfiltered when nothing is unchecked', () => {
+      const plugin = new FilteringPlugin({ valuesMode: 'cascading' });
+      const grid = createGridMock(rows, columns);
+      plugin.attach(grid as any);
+      plugin.setFilter('grade', { type: 'set', operator: 'in', value: ['S'] });
+
+      plugin['applySetFilter']('country', [], undefined, ['PL', 'DE']);
+      expect(plugin.getFilter('country')).toBeUndefined();
+      grid._cleanup();
+    });
+
+    it('keeps notIn when no other filter narrowed the panel values', () => {
+      const plugin = new FilteringPlugin({ valuesMode: 'cascading' });
+      const grid = createGridMock(rows, columns);
+      plugin.attach(grid as any);
+
+      plugin['applySetFilter']('country', ['DE'], undefined, ['PL', 'DE', 'UK']);
+      expect(plugin.getFilter('country')).toMatchObject({ operator: 'notIn', value: ['DE'] });
+      grid._cleanup();
+    });
+
+    it('keeps notIn when a custom filterHandler prevents a local cascade', () => {
+      const plugin = new FilteringPlugin({ valuesMode: 'cascading', filterHandler: (r) => r as any });
+      const grid = createGridMock(rows, columns);
+      plugin.attach(grid as any);
+      plugin.setFilter('grade', { type: 'set', operator: 'in', value: ['S'] });
+
+      plugin['applySetFilter']('country', ['DE'], undefined, ['PL', 'DE', 'UK']);
+      expect(plugin.getFilter('country')).toMatchObject({ operator: 'notIn', value: ['DE'] });
+      grid._cleanup();
+    });
+
+    it('stores in for a scalar filterValue extractor', () => {
+      const scalarColumns = [
+        { field: 'grade', filterable: true },
+        { field: 'country', filterable: true, filterValue: (v: unknown) => v },
+      ];
+      const plugin = new FilteringPlugin({ valuesMode: 'cascading' });
+      const grid = createGridMock(rows, scalarColumns);
+      grid.effectiveConfig = { filterable: true, columns: scalarColumns } as any;
+      plugin.attach(grid as any);
+      plugin.setFilter('grade', { type: 'set', operator: 'in', value: ['S'] });
+
+      plugin['applySetFilter']('country', ['DE'], undefined, ['PL', 'DE']);
+      expect(plugin.getFilter('country')).toMatchObject({ operator: 'in', value: ['PL'] });
+      grid._cleanup();
+    });
+
+    it.each([
+      ['source rows', false],
+      ['ServerSide local mode, multi-value cell hidden by the other filter', true],
+    ])('keeps notIn for multi-value filterValue columns (%s)', (_label, serverSideLocal) => {
+      const tagRows = [
+        { grade: 'S', tags: ['A'] },
+        { grade: 'S', tags: ['X'] },
+        { grade: 'G', tags: ['A', 'X'] },
+      ];
+      const tagColumns = [
+        { field: 'grade', filterable: true },
+        { field: 'tags', filterable: true, filterValue: (v: unknown) => v as unknown[] },
+      ];
+      const plugin = new FilteringPlugin({ valuesMode: 'cascading' });
+      const grid = createGridMock(tagRows, tagColumns);
+      grid.effectiveConfig = { filterable: true, columns: tagColumns } as any;
+      if (serverSideLocal) {
+        // ServerSide owns the data: grid.rows is the filtered view, sourceRows is empty.
+        Object.assign(grid, {
+          sourceRows: [],
+          rows: tagRows.slice(0, 2),
+          query: (type: string) => (type === 'datasource:filter-mode' ? ['local'] : []),
+        });
+      }
+      plugin.attach(grid as any);
+      plugin.setFilter('grade', { type: 'set', operator: 'in', value: ['S'] });
+      plugin.processRows(tagRows);
+
+      plugin['applySetFilter']('tags', ['X'], undefined, ['A', 'X']);
+      expect(plugin.getFilter('tags')).toMatchObject({ operator: 'notIn', value: ['X'] });
+      plugin.setFilter('grade', { type: 'set', operator: 'in', value: ['S', 'G'] });
+      expect(plugin.processRows(tagRows)).toEqual([tagRows[0]]);
+      grid._cleanup();
+    });
+
+    it('uses the cascade status captured with the panel values when another filter clears before Apply', () => {
+      let params: FilterPanelParams | undefined;
+      const plugin = new FilteringPlugin({
+        valuesMode: 'cascading',
+        filterPanelRenderer: (_panel, p) => {
+          params = p;
+        },
+      });
+      const grid = createGridMock(rows, columns);
+      plugin.attach(grid as any);
+      plugin.setFilter('grade', { type: 'set', operator: 'in', value: ['S'] });
+      const button = document.createElement('button');
+      grid._hostElement.appendChild(button);
+
+      plugin['openPanel']('country', columns[1] as any, button);
+      expect(params?.uniqueValues).toEqual(['DE', 'PL']);
+      plugin.clearFieldFilter('grade');
+      params!.applySetFilter(['DE']);
+
+      expect(plugin.getFilter('country')).toMatchObject({ operator: 'in', value: ['PL'] });
+      expect(plugin.processRows(rows)).toEqual([rows[0]]);
+      grid._cleanup();
+    });
+
+    it('keeps notIn in default all mode', () => {
+      const plugin = new FilteringPlugin();
+      const grid = createGridMock(rows, columns);
+      plugin.attach(grid as any);
+      plugin.setFilter('grade', { type: 'set', operator: 'in', value: ['S'] });
+
+      plugin['applySetFilter']('country', ['DE'], undefined, ['PL', 'DE', 'UK']);
+      expect(plugin.getFilter('country')).toMatchObject({ operator: 'notIn', value: ['DE'] });
+      grid._cleanup();
+    });
   });
 
   it('preserves hidden boolean inclusion selections when merging cascading filters', () => {

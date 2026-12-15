@@ -10,7 +10,7 @@
 import { announce, getA11yMessage } from '../../core/internal/aria';
 import { FORMAT_ERROR } from '../../core/internal/diagnostics';
 import { isOwnTarget } from '../../core/internal/utils';
-import { resolveCellValue } from '../../core/internal/value-accessor';
+import { createFieldReader, resolveCellValue } from '../../core/internal/value-accessor';
 import {
   BaseGridPlugin,
   type GridElement,
@@ -252,18 +252,36 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     );
   }
 
+  /** Whether other active filters narrowed the values the panel for `field` lists (mirrors {@link getPanelValueRows}). */
+  private panelValuesAreCascaded(field: string): boolean {
+    if (this.config.valuesMode !== 'cascading' || !this.getOtherActiveFilters(field).length) return false;
+    if (this.config.valuesHandler) return true;
+    if (this.isGeneratedField(field) || this.config.filterHandler) return false;
+    return this.getDataSourceFilterMode() !== 'server';
+  }
+
+  private getDataSourceFilterMode(): 'server' | 'local' | undefined {
+    return this.grid.query?.<'server' | 'local'>('datasource:filter-mode', null)?.[0];
+  }
+
+  /**
+   * Unfiltered loaded rows under ServerSide `filterMode: 'local'`, where `grid.rows` is already
+   * filtered: the last `processRows` input without placeholders. `null` in any other mode.
+   */
+  private getLocalModeInputRows(dataSourceMode = this.getDataSourceFilterMode()): Record<string, unknown>[] | null {
+    if (dataSourceMode !== 'local' || !this.lastInput?.rows.length) return null;
+    return this.lastInput.rows.filter(
+      (row) => row != null && (row as { __loading?: unknown }).__loading !== true,
+    ) as Record<string, unknown>[];
+  }
+
   /**
    * Resolve the source rows for a filter panel. Cascading mode excludes the
    * panel field and applies every other active filter before extracting values.
    */
   private getPanelValueRows(field: string): Record<string, unknown>[] {
-    const dataSourceMode = this.grid.query?.<'server' | 'local'>('datasource:filter-mode', null)?.[0];
-    const preFilterRows =
-      this.config.valuesMode === 'cascading' && dataSourceMode === 'local' && this.lastInput?.rows.length
-        ? ([...this.lastInput.rows].filter(
-            (row) => row != null && (row as { __loading?: unknown }).__loading !== true,
-          ) as Record<string, unknown>[])
-        : null;
+    const dataSourceMode = this.getDataSourceFilterMode();
+    const preFilterRows = this.config.valuesMode === 'cascading' ? this.getLocalModeInputRows(dataSourceMode) : null;
     const rows = preFilterRows ?? this.getDataRows(this.isGeneratedField(field));
     if (this.config.valuesMode !== 'cascading' || this.isGeneratedField(field)) return rows;
 
@@ -1254,6 +1272,8 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       );
     }
 
+    // Cascade status belongs to the value snapshot: Apply must not re-evaluate it after other filters changed.
+    const cascaded = this.panelValuesAreCascaded(field);
     if (this.config.valuesHandler) {
       if (!inFlyout) {
         panel.tabIndex = -1;
@@ -1267,7 +1287,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
           panel.innerHTML = '';
           const { values, labels } = normalizeValuesHandlerResult(entries, !this.getFilterExtractor(column));
           const panelRoot = panel.getRootNode() as Document | ShadowRoot;
-          this.renderPanelContent(field, column, panel, values, { labels }, panelRoot.activeElement === panel);
+          this.renderPanelContent(field, column, panel, values, cascaded, { labels }, panelRoot.activeElement === panel);
         })
         .catch((error: unknown) => {
           if (this.panelElement !== panel) return;
@@ -1289,7 +1309,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       this.getFilterExtractor(column),
       rowsByValue,
     );
-    this.renderPanelContent(field, column, panel, uniqueValues, { rows: rowsByValue });
+    this.renderPanelContent(field, column, panel, uniqueValues, cascaded, { rows: rowsByValue });
     return panel;
   }
 
@@ -1353,6 +1373,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     column: ColumnConfig,
     panel: HTMLElement,
     uniqueValues: unknown[],
+    cascaded: boolean,
     labelSource: Omit<FilterValueLabelSource, 'onFormatError'>,
     moveFocus = true,
   ): void {
@@ -1370,7 +1391,9 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
       searchText: currentSearchText,
       currentFilter: this.filters.get(field),
       applySetFilter: (excluded: unknown[], valueTo?: unknown) => {
-        this.closeAfterFilterChange(field, () => this.applySetFilter(field, excluded, valueTo, uniqueValues));
+        this.closeAfterFilterChange(field, () =>
+          this.applySetFilter(field, excluded, valueTo, uniqueValues, cascaded),
+        );
       },
       applyTextFilter: (operator, value, valueTo) => {
         this.closeAfterFilterChange(field, () => this.applyTextFilter(field, operator, value, valueTo));
@@ -1549,59 +1572,78 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     return null;
   }
 
-  private applySetFilter(field: string, excluded: unknown[], valueTo?: unknown, uniqueValues?: unknown[]): void {
+  /**
+   * First cascading apply (no `in`/`notIn` yet) while other filters narrowed the panel: a `notIn`
+   * complement would let every value hidden by those filters back in once they widen, so store the
+   * checked values instead (#1030). Columns whose `filterValue` yields several values per cell keep
+   * `notIn`: there `in` would keep rows that also carry an unchecked value.
+   */
+  private cascadedFirstInclusion(
+    field: string,
+    currentFilter: FilterModel | undefined,
+    excluded: unknown[],
+    uniqueValues: unknown[],
+    cascaded: boolean,
+  ): FilterModel | null {
+    if (!excluded.length || currentFilter?.operator === 'in' || currentFilter?.operator === 'notIn') return null;
+    if (!cascaded || this.hasMultiValueCells(field)) return null;
+    const excludedSet = new Set(excluded);
+    return { field, type: 'set', operator: 'in', value: uniqueValues.filter((value) => !excludedSet.has(value)) };
+  }
+
+  /** Whether any loaded row's `filterValue` extracts more than one value for `field`. */
+  private hasMultiValueCells(field: string): boolean {
+    const column = this.getColumnByField(field);
+    const extract = column?.filterValue && this.getFilterExtractor(column);
+    if (!extract) return false;
+    const read = createFieldReader(field);
+    return (this.getLocalModeInputRows() ?? this.getDataRows()).some((row) => {
+      const values = extract(read(row), row);
+      return Array.isArray(values) && values.length > 1;
+    });
+  }
+
+  /** `cascaded` = whether other filters narrowed `uniqueValues` when the panel captured them. */
+  private applySetFilter(
+    field: string,
+    excluded: unknown[],
+    valueTo?: unknown,
+    uniqueValues?: unknown[],
+    cascaded = this.panelValuesAreCascaded(field),
+  ): void {
+    const { filter, panelExcluded } = this.resolveSetFilter(field, excluded, uniqueValues, cascaded);
+    // Panel checkbox state
+    this.excludedValues.set(field, new Set(panelExcluded));
+    if (filter) this.filters.set(field, valueTo !== undefined ? { ...filter, valueTo } : filter);
+    else this.filters.delete(field);
+    this.applyFiltersInternal();
+  }
+
+  /** The filter a set-panel apply stores (`null` = no filter) and the panel's resulting excluded values. */
+  private resolveSetFilter(
+    field: string,
+    excluded: unknown[],
+    uniqueValues: unknown[] | undefined,
+    cascaded: boolean,
+  ): { filter: FilterModel | null; panelExcluded: unknown[] } {
     const currentFilter = this.filters.get(field);
     const cascading = uniqueValues ? this.mergeCascadingSetFilter(currentFilter, excluded, uniqueValues) : null;
     if (cascading) {
-      this.excludedValues.set(field, new Set(cascading.excluded));
-      if (cascading.operator === 'notIn' && cascading.value.length === 0) this.filters.delete(field);
-      else
-        this.filters.set(field, {
-          field,
-          type: cascading.type,
-          operator: cascading.operator,
-          value: cascading.value,
-          ...(valueTo !== undefined && { valueTo }),
-        });
-      this.applyFiltersInternal();
-      return;
+      const { excluded: panelExcluded, ...model } = cascading;
+      const cleared = model.operator === 'notIn' && model.value.length === 0;
+      return { filter: cleared ? null : { field, ...model }, panelExcluded };
     }
-
-    const panelExcluded = excluded;
-
-    // Store excluded values for panel checkbox state
-    this.excludedValues.set(field, new Set(panelExcluded));
-
-    if (panelExcluded.length === 0) {
-      // No exclusions = no filter
-      this.filters.delete(field);
-    } else {
-      // Preserve the original operator through the panel round-trip
-      if (currentFilter?.operator === 'in') {
-        // Convert excluded → included to maintain `in` semantics
-        const unique = uniqueValues ?? this.getUniqueValues(field);
-        const excludedSet = new Set(excluded);
-        const included = unique.filter((v) => !excludedSet.has(v));
-        this.filters.set(field, {
-          field,
-          type: 'set',
-          operator: 'in',
-          value: included,
-          ...(valueTo !== undefined && { valueTo }),
-        });
-      } else {
-        // Default: create "notIn" filter
-        this.filters.set(field, {
-          field,
-          type: 'set',
-          operator: 'notIn',
-          value: panelExcluded,
-          ...(valueTo !== undefined && { valueTo }),
-        });
-      }
+    const firstInclusion = uniqueValues && this.cascadedFirstInclusion(field, currentFilter, excluded, uniqueValues, cascaded);
+    if (firstInclusion) return { filter: firstInclusion, panelExcluded: excluded };
+    // No exclusions = no filter
+    if (!excluded.length) return { filter: null, panelExcluded: excluded };
+    // Preserve the original operator through the panel round-trip
+    if (currentFilter?.operator === 'in') {
+      const excludedSet = new Set(excluded);
+      const value = (uniqueValues ?? this.getUniqueValues(field)).filter((v) => !excludedSet.has(v));
+      return { filter: { field, type: 'set', operator: 'in', value }, panelExcluded: excluded };
     }
-
-    this.applyFiltersInternal();
+    return { filter: { field, type: 'set', operator: 'notIn', value: excluded }, panelExcluded: excluded };
   }
 
   /**

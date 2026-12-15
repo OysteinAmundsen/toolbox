@@ -390,6 +390,7 @@ Grid mode supports Excel-style keyboard interaction with two modes:
 - **Enter**: Focuses the current cell's input, switching to edit mode
 - **Click**: Clicking directly on an input naturally focuses it (edit mode)
 - **Arrow Keys**: In navigation mode, use arrow keys to move between cells. In edit mode, arrows work within the input (e.g., moving cursor in text, incrementing numbers)
+- **Space**: In navigation mode, toggles a focused editable boolean cell. In edit mode, Space belongs to the focused editor — it is typed into a text input or toggles a checkbox editor natively, and never flips the row value behind a custom editor.
 
 This mimics Excel/Google Sheets behavior where you can quickly navigate a grid with arrows, then press Enter to edit a cell.
 

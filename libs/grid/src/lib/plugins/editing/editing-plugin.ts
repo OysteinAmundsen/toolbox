@@ -39,6 +39,7 @@ import type {
   TypeDefault,
   UpdateSource,
 } from '../../core/types';
+import { isFormFieldKeyTarget } from '../shared/form-field-target';
 import { isStructuralToggleTarget } from '../shared/structural-toggle';
 import styles from './editing.css?inline';
 import { getInputValue, isSameEditorValue } from './editors';
@@ -1142,8 +1143,11 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   #onSpaceKey(event: KeyboardEvent): boolean {
     // Modified Space is a selection chord (Shift/Ctrl/⌘+Space) — never mutate data on it.
     if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;
-    // If we're in row edit mode, let the event pass through to the editor (e.g., checkbox)
-    if (this.#activeEditRow !== -1) return false;
+    // A grid-mode editor owns its Space (#845); claim the key without preventDefault so it
+    // still reaches the editor but no later plugin (e.g. Tree expand) acts under it.
+    if (this.#isGridMode && this.#gridModeEditorCell(event.target)) return true;
+    // A row edit (`#activeEditRow`) or any form field owns Space (e.g. a checkbox toggles natively).
+    if (this.#activeEditRow !== -1 || isFormFieldKeyTarget(event)) return false;
 
     const internalGrid = this.#internalGrid;
     const focusRow = internalGrid._focusRow;

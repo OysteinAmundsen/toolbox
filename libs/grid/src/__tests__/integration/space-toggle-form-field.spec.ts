@@ -72,6 +72,37 @@ describe('Space toggle defers to form fields (#546)', () => {
       expect(event.defaultPrevented).toBe(true);
       expect(grid._rows.length).toBe(1);
     });
+
+    it('does not toggle the row under a grid-mode custom editor registered before Tree (#845)', async () => {
+      const grid = document.createElement('tbw-grid') as GridElement & Record<string, any>;
+      document.body.appendChild(grid);
+      grid.gridConfig = {
+        columns: [
+          {
+            field: 'active',
+            type: 'boolean',
+            editable: true,
+            editor: () => Object.assign(document.createElement('div'), { tabIndex: 0, className: 'custom-toggle' }),
+          },
+        ],
+        plugins: [
+          new EditingPlugin({ mode: 'grid' }),
+          new TreePlugin({ childrenField: 'children', defaultExpanded: true }),
+        ],
+      };
+      grid.rows = [{ id: 'p1', active: true, children: [{ id: 'c1', active: false }] }];
+      await waitUpgrade(grid);
+      grid.focusCell(0, 'active');
+      const editor = grid.querySelector('.data-grid-row .custom-toggle') as HTMLElement;
+      editor.focus();
+
+      const event = pressSpace(editor);
+      await nextFrame();
+
+      expect(event.defaultPrevented).toBe(false);
+      expect(grid._rows.length).toBe(2);
+      expect(grid.rows[0].active).toBe(true);
+    });
   });
 
   describe('GroupingRowsPlugin', () => {

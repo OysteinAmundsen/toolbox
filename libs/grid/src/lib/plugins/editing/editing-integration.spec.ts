@@ -1473,6 +1473,51 @@ describe('EditingPlugin', () => {
       },
     );
 
+    describe('Space on a boolean column (#845)', () => {
+      async function setupBooleanGridMode(editor: () => HTMLElement) {
+        const element = grid as DataGridElement<{ id: string; active: boolean }>;
+        element.gridConfig = {
+          getRowId: (row) => row.id,
+          columns: [{ field: 'active', type: 'boolean', editable: true, editor }],
+          plugins: [new EditingPlugin({ mode: 'grid' })],
+        };
+        element.rows = [{ id: '1', active: true }];
+        await waitUpgrade(element);
+        element.focusCell(0, 'active');
+        return element;
+      }
+
+      it.each([
+        ['text input', () => document.createElement('input')],
+        ['select', () => document.createElement('select')],
+        [
+          'focusable non-form-field',
+          () => Object.assign(document.createElement('div'), { tabIndex: 0, className: 'custom-toggle' }),
+        ],
+      ])('leaves Space typed inside a %s editor to the editor', async (_name, editor) => {
+        const element = await setupBooleanGridMode(editor);
+        const target = element.querySelector<HTMLElement>('.tbw-editor-host > *')!;
+        target.focus();
+
+        const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+        target.dispatchEvent(space);
+
+        expect(element.rows[0].active).toBe(true);
+        expect(space.defaultPrevented).toBe(false);
+      });
+
+      it('still toggles the value from navigation mode', async () => {
+        const element = await setupBooleanGridMode(() => document.createElement('input'));
+        const cell = element.querySelector<HTMLElement>('.data-grid-row .cell[data-col="0"]')!;
+
+        const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+        cell.dispatchEvent(space);
+
+        expect(element.rows[0].active).toBe(false);
+        expect(space.defaultPrevented).toBe(true);
+      });
+    });
+
     it('still reverts a real editor on Escape (#651)', async () => {
       const element = grid as DataGridElement<{ id: string; name: string }>;
       element.gridConfig = {
@@ -4954,6 +4999,25 @@ describe('EditingPlugin', () => {
 
           expect(grid.rows[0].active).toBe(false);
         });
+      });
+
+      it('leaves Space typed into an input rendered in a boolean cell to the input (#845)', async () => {
+        grid.gridConfig = {
+          columns: [
+            { field: 'active', type: 'boolean', editable: true, renderer: () => document.createElement('input') },
+          ],
+          plugins: [new EditingPlugin({ editOn: 'click' })],
+        };
+        grid.rows = [{ active: true }];
+        await waitUpgrade(grid);
+        grid.focusCell(0, 0);
+        const input = grid.querySelector('.data-grid-row .cell[data-col="0"] input') as HTMLInputElement;
+
+        const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+        input.dispatchEvent(space);
+
+        expect(grid.rows[0].active).toBe(true);
+        expect(space.defaultPrevented).toBe(false);
       });
     });
   });

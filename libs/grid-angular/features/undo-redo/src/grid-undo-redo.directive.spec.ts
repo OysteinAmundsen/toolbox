@@ -56,6 +56,8 @@ describe('GridUndoRedoDirective', () => {
   });
 
   it.each([
+    ['undo', 'tbwUndo', { action: { type: 'cell-edit' }, type: 'undo' }],
+    ['redo', 'tbwRedo', { action: { type: 'cell-edit' }, type: 'redo' }],
     ['undo', 'undo', { action: { type: 'cell-edit' }, type: 'undo' }],
     ['redo', 'redo', { action: { type: 'cell-edit' }, type: 'redo' }],
     ['history-change', 'historyChange', { canUndo: true, canRedo: false }],

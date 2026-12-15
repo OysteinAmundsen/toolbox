@@ -1239,11 +1239,16 @@ readonly gridExport = injectGridExport(this.details);
 | `detailExpand`      | `OutputEmitterRef<DetailExpandDetail>`     | Detail panel toggled         |
 | `detailLoadError`   | `OutputEmitterRef<DetailLoadErrorDetail>`  | Server detail data failed    |
 | `responsiveChange`  | `OutputEmitterRef<ResponsiveChangeDetail>` | Responsive mode changed      |
-| `copy`              | `OutputEmitterRef<CopyDetail>`             | Data copied to clipboard     |
-| `paste`             | `OutputEmitterRef<PasteDetail>`            | Data pasted from clipboard   |
-| `undo`              | `OutputEmitterRef<UndoRedoDetail>`         | Undo performed               |
-| `redo`              | `OutputEmitterRef<UndoRedoDetail>`         | Redo performed               |
+| `tbwCopy`           | `OutputEmitterRef<CopyDetail>`             | Data copied to clipboard     |
+| `tbwPaste`          | `OutputEmitterRef<PasteDetail>`            | Data pasted from clipboard   |
+| `tbwUndo`           | `OutputEmitterRef<UndoRedoDetail>`         | Undo performed               |
+| `tbwRedo`           | `OutputEmitterRef<UndoRedoDetail>`         | Redo performed               |
 | `historyChange`     | `OutputEmitterRef<HistoryChangeDetail>`    | Undo/redo history changed    |
+| `tbwRender`         | `OutputEmitterRef<RenderDetail>`           | Render-scheduler flush ended |
+
+`(copy)`, `(paste)`, `(undo)`, `(redo)` and `(render)` are deprecated aliases. Angular also binds an
+output named like a DOM event as a native listener, so those handlers additionally receive the raw
+`ClipboardEvent` / `CustomEvent`. Use the `tbw*` names, which receive only the unwrapped detail.
 
 ### GridDetailView Inputs
 

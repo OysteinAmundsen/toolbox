@@ -142,3 +142,26 @@ describe('Grid feature directives', () => {
     directive.ngOnDestroy();
   });
 });
+
+describe('Grid render outputs (#815)', () => {
+  it('emits the render detail once to (tbwRender) and the deprecated (render), and detaches both', () => {
+    const grid = document.createElement('div');
+    state.grid = grid;
+    const directive = new Grid();
+    const tbwRender = vi.fn();
+    const render = vi.fn();
+    Object.defineProperty(directive, 'tbwRender', { value: { emit: tbwRender } });
+    Object.defineProperty(directive, 'render', { value: { emit: render } });
+    directive.ngOnInit();
+
+    const detail = { phase: 4 };
+    grid.dispatchEvent(new CustomEvent('render', { detail }));
+    expect(tbwRender.mock.calls).toEqual([[detail]]);
+    expect(render.mock.calls).toEqual([[detail]]);
+
+    directive.ngOnDestroy();
+    grid.dispatchEvent(new CustomEvent('render', { detail }));
+    expect(tbwRender).toHaveBeenCalledTimes(1);
+    expect(render).toHaveBeenCalledTimes(1);
+  });
+});

@@ -95,13 +95,13 @@ grid.on('render', ({ phase, rowCount }) => {
 - **Prefer the plugin for pagination.** [ServerSidePlugin](/grid/plugins/server-side/) already handles block fetching; `tbw-scroll` is the lower-level primitive for cases it doesn't cover.
 - **`ready()` is not the `render` event.** `grid.ready()` resolves once, after the first render; `render` fires on every flush. Attach with `{ once: true }` when you only care about one specific mutation.
 - **Pure visual effects may not need JS at all** — native `animation-timeline: scroll()` covers scroll-driven CSS on a separate scroller.
-- **Adapter event names are disambiguated** to avoid colliding with the native `scroll` event:
+- **Adapter event names are disambiguated** to avoid colliding with native DOM events (Angular binds an output named like a DOM event as a native listener too, so `(render)` is a deprecated alias that also receives the raw `CustomEvent`):
 
 | Adapter | Scroll | Render |
 | --- | --- | --- |
 | React | `<DataGrid onTbwScroll={...} />` | `<DataGrid onRender={...} />` |
 | Vue | `<TbwGrid @tbw-scroll="..." />` | `<TbwGrid @render="..." />` |
-| Angular | `<tbw-grid (tbwScroll)="..." />` | `<tbw-grid (render)="..." />` |
+| Angular | `<tbw-grid (tbwScroll)="..." />` | `<tbw-grid (tbwRender)="..." />` |
 
 ## See also
 

@@ -354,7 +354,8 @@ features: {
 },
 ```
 
-- `ctx.close()` closes the whole menu; `ctx.back()` closes only the flyout and returns focus to the
+- `ctx.close()` closes the whole menu and returns focus to the grid, even when your panel removed
+  its focused control first; `ctx.back()` closes only the flyout and returns focus to the
   item that opened it.
 - The cleanup you return runs once whenever the flyout closes, whether the pointer moved to another
   item, the user pressed <kbd>Esc</kbd>, or the menu closed.
@@ -524,6 +525,10 @@ The popup follows the
   then closes the menu. Inside a `subPanel` every other key belongs to the panel's content.
   Clicking outside or scrolling the page also closes the menu (see
   [Accessibility guide](/grid/guides/accessibility/)).
+- When the menu closes while it holds focus (<kbd>Esc</kbd>, activating an item, scrolling),
+  focus returns to the element that had it when the menu opened (normally the grid, falling
+  back to the grid when that element is gone), so the arrow keys keep navigating cells. An
+  action that moves focus elsewhere itself (for example into a dialog) keeps that focus.
 
 The plugin also respects the keyboard-open path: <kbd>Shift</kbd> +
 <kbd>F10</kbd> and the dedicated <kbd>☰ Menu</kbd> key open the menu at the

@@ -6,7 +6,7 @@
  */
 
 import { CONTEXT_MENU_SLOT_OVERFLOW } from '../../core/internal/diagnostics';
-import { isDevelopment } from '../../core/internal/utils';
+import { getDeepActiveElement, isDevelopment } from '../../core/internal/utils';
 import type { PluginManifest } from '../../core/plugin/base-plugin';
 import { BaseGridPlugin } from '../../core/plugin/base-plugin';
 import contextMenuStyles from './context-menu.css?inline';
@@ -42,6 +42,12 @@ const activeInstances = new Set<ContextMenuPlugin>();
 /** Remove every context menu in the document, running open flyouts' cleanups first. */
 function disposeAllMenuElements(): void {
   document.querySelectorAll<HTMLElement>('.tbw-context-menu').forEach(disposeMenu);
+}
+
+/** Whether focus has fallen back to the document (its owner was removed or blurred). */
+function isFocusLost(): boolean {
+  const active = document.activeElement;
+  return !active || active === document.body;
 }
 
 /**
@@ -223,6 +229,8 @@ export class ContextMenuPlugin extends BaseGridPlugin<ContextMenuConfig> {
   private position = { x: 0, y: 0 };
   private params: ContextMenuParams | null = null;
   private menuElement: HTMLElement | null = null;
+  /** Element focused when the menu opened; focus returns there when the menu closes while holding it (#780). */
+  private returnFocus: HTMLElement | null = null;
   /** Host element the `contextmenu` listener is currently bound to (guards against double-binding). */
   private boundHost: HTMLElement | null = null;
   /** Item-id sets already reported by {@link reportSlotOverflow} (one warning per offender). */
@@ -597,6 +605,9 @@ export class ContextMenuPlugin extends BaseGridPlugin<ContextMenuConfig> {
     this.hideMenu();
     disposeAllMenuElements();
 
+    const focused = getDeepActiveElement();
+    this.returnFocus = focused instanceof HTMLElement && focused !== document.body ? focused : null;
+
     this.menuElement = createMenuElement(
       items,
       params,
@@ -608,7 +619,8 @@ export class ContextMenuPlugin extends BaseGridPlugin<ContextMenuConfig> {
       },
       // The submenu arrow defaults to the expand icon (#938), mirroring the CSS fallback.
       this.grid?.gridConfig?.icons?.submenuArrow ?? this.grid?.gridConfig?.icons?.expand,
-      () => this.hideMenu(),
+      // `ctx.close()` comes from panel content, which may already have removed its focused control.
+      () => this.closeMenu(true),
     );
 
     // Attach keyboard navigation (arrow keys, Enter, Escape)
@@ -822,14 +834,36 @@ export class ContextMenuPlugin extends BaseGridPlugin<ContextMenuConfig> {
   /**
    * Hide the context menu if it is currently open.
    *
+   * When focus is inside the menu, it returns to the element that was focused
+   * when the menu opened (or to the grid when that element is gone).
    * Safe to call even when the menu is already closed.
    */
   hideMenu(): void {
+    this.closeMenu(false);
+  }
+
+  /**
+   * Close the menu and return focus it held (#780).
+   *
+   * @param reclaimLostFocus - The close was requested from inside the menu, so focus on
+   *   `<body>` means a menu control holding it was removed first (e.g. a `subPanel` that
+   *   unmounts its content before calling `ctx.close()`).
+   */
+  private closeMenu(reclaimLostFocus: boolean): void {
     const menu = this.menuElement;
+    const returnFocus = this.returnFocus;
     // Cleared before disposal so a `subPanel` cleanup that calls back in is a no-op.
     this.menuElement = null;
+    this.returnFocus = null;
     this.isOpen = false;
-    if (menu) disposeMenu(menu);
+    if (!menu) return;
+    // Only reclaim focus the menu still holds: an action or outside click may have moved it on purpose.
+    const hadFocus = menu.contains(document.activeElement) || (reclaimLostFocus && isFocusLost());
+    disposeMenu(menu);
+    // A `subPanel` cleanup may itself have moved focus during disposal.
+    if (!hadFocus || !isFocusLost()) return;
+    const target = returnFocus?.isConnected ? returnFocus : this.gridElement;
+    target?.focus({ preventScroll: true });
   }
 
   /**

@@ -120,7 +120,8 @@ synthesised `contextmenu`:
   dedicated ContextMenu key open the menu at the focused cell with focus on the first item, and sync the
   selection exactly as a right-click on that cell does (see [Selection Sync Behavior](#selection-sync-behavior)).
   Arrow keys navigate, `Enter`/`Space` activate, `→` opens a submenu or flyout and `←` closes it, `Escape` closes
-  the innermost flyout and then the menu. Automatic — no configuration.
+  the innermost flyout and then the menu. Closing the menu while it holds focus returns focus to the element
+  focused when it opened (normally the grid). Automatic — no configuration.
 - [WAI-ARIA Menu pattern](https://www.w3.org/WAI/ARIA/apg/patterns/menubar/) — the popup is `role="menu"`; items are
   `role="menuitem"` (`tabindex="-1"`), dividers `role="separator"`, group headers `role="separator"` with
   `aria-label` set to their label, disabled items `aria-disabled="true"` (skipped by

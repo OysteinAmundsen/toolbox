@@ -355,6 +355,8 @@ Fill only applies to a bounded (multi-cell) selection and never grows the grid. 
 | `Ctrl+C` / `Cmd+C` | Copy selected cells       |
 | `Ctrl+V` / `Cmd+V` | Paste into selected cells |
 
+Inside a text field in the grid — an open cell editor, an `<input>` rendered in a cell, a tool-panel search box — `Ctrl+C` / `Cmd+C` copies the field's selected text instead, as the browser normally does.
+
 ## Programmatic API
 
 The ClipboardPlugin exposes methods for programmatic copy operations with fine-grained control over which columns and rows to include. This is ideal for workflows where users select rows in the grid, then choose columns via a dialog before copying.

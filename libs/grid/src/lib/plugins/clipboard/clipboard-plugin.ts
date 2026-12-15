@@ -19,6 +19,7 @@ import {
 import type { ColumnConfig } from '../../core/types';
 import { readCellDisplayText } from '../shared/cell-text';
 import { dataFieldSelector } from '../shared/data-field-selector';
+import { isTextEntryKeyTarget } from '../shared/form-field-target';
 import {
   formatDelimitedValue,
   formatValueAsText,
@@ -205,6 +206,8 @@ export class ClipboardPlugin extends BaseGridPlugin<ClipboardConfig> {
     const isCopy = (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key?.toLowerCase() === 'c';
 
     if (isCopy) {
+      // Copying selected text out of an editor or other text field is the field's job (#774).
+      if (isTextEntryKeyTarget(event)) return false;
       // Prevent the browser's default copy action so it doesn't overwrite
       // our clipboard write with whatever text is selected in the DOM.
       event.preventDefault();

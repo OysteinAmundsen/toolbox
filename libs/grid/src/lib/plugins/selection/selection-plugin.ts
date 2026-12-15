@@ -22,7 +22,7 @@ import {
   type DragAlternativeAction,
   type DragAlternativeMenu,
 } from '../shared/drag-alternative-menu';
-import { isFormFieldKeyTarget } from '../shared/form-field-target';
+import { isFormFieldKeyTarget, isTextEntryKeyTarget } from '../shared/form-field-target';
 import {
   computeKeyboardExtension,
   fieldsBetween,
@@ -1388,11 +1388,11 @@ export class SelectionPlugin extends BaseGridPlugin<SelectionConfig> {
     return true;
   }
 
-  /** Ctrl/⌘+A: select all (skipped while editing, and when single-select). */
+  /** Ctrl/⌘+A: select all (skipped while editing, in a text field, and when single-select). */
   #keySelectAll(event: KeyboardEvent, multiSelect: boolean): boolean {
     if (!multiSelect || event.shiftKey || event.key?.toLowerCase() !== 'a' || !(event.ctrlKey || event.metaKey))
       return false;
-    if (this.grid.query<boolean>('isEditing').some(Boolean)) return false;
+    if (isTextEntryKeyTarget(event) || this.grid.query<boolean>('isEditing').some(Boolean)) return false;
     event.preventDefault();
     event.stopPropagation();
     this.selectAll();

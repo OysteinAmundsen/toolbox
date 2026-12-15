@@ -58,6 +58,7 @@ All DOM-, CSS-, and happy-dom-environment quirks are grouped here. Check this se
 ### Event-dispatch quirks
 
 - **`dispatchEvent` fires extra events**: Spying on `dispatchEvent` may show more calls than expected (e.g., 3 instead of 1) because happy-dom dispatches additional internal events. Use `addEventListener` on the specific event type instead of spying on `dispatchEvent`.
+- **`grid.querySelector('.cell[data-col="N"]')` returns the HEADER cell** — header cells carry `.cell` + `data-col` too and come first in DOM order. Scope body lookups to `.data-grid-row .cell[data-col="N"]`. A key dispatched from the header cell exercises a different path, so a "repro" built on the unscoped selector can fail/pass for the wrong reason — always check a red run's failure message, not just its count (#774).
 
 ### Driving an Editing commit from a spec
 

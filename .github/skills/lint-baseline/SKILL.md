@@ -28,7 +28,7 @@ Multiple projects in one pass:
 bun .github/skills/lint-baseline/lint-warning-diff.ts grid grid-react grid-vue
 ```
 
-The script lints the current tree, stashes your changes (including untracked files), lints the clean baseline, restores the stash, then prints only the difference. Exit code is **1 if any warning was added, or if the current tree has any lint error** (listed under `LINT ERRORS`), 0 otherwise.
+The script lints the current tree, lints `HEAD` in a temporary detached worktree (with `node_modules` linked in), then prints only the difference. Your working tree and the shared stash stack are never touched. Exit code is **1 if any warning was added, or if the current tree has any lint error** (listed under `LINT ERRORS`), 0 otherwise.
 
 ## Interpreting output
 
@@ -47,7 +47,7 @@ NEW (1):
 ## Requirements and caveats
 
 - **The working tree must be dirty** — the script compares your uncommitted changes against `HEAD`. It exits early on a clean tree. To check work that is already committed, compare against the parent commit manually.
-- **It runs `git stash push --include-untracked`.** Restoration is in a `finally` block, and if `git stash pop` ever fails the script prints loud recovery instructions and exits 1 — run `git stash pop` yourself in that case. Do not run it mid-rebase or mid-merge.
+- **The baseline is `HEAD` in a temporary worktree, never `git stash`.** The stash stack is shared by every worktree, so popping or dropping "our" entry races with other sessions (#1031). The worktree lives under the OS temp dir and is removed in a `finally` block; the `node_modules` link is removed first so the cleanup cannot delete the real `node_modules`. If cleanup fails the script prints the exact `git worktree remove --force <path>` command. An interrupted run (Ctrl+C) can leave it behind — check `git worktree list` and remove the `lint-baseline-*` entry.
 - Lint runs with `--skip-nx-cache` on both passes so the baseline is genuinely re-measured.
 
 ## Related

@@ -3,13 +3,20 @@
  *
  * `bun nx lint` exits 0 as long as there are no *errors*, so a refactor can
  * silently add warnings (dead imports, new `any`) and still look green. This
- * stashes the working tree, lints the clean baseline, restores, and reports the
- * delta.
+ * lints the current tree, lints `HEAD` in a temporary detached worktree, and
+ * reports the delta.
+ *
+ * The baseline never uses `git stash`: the stash stack is shared by every
+ * worktree of the repo, so restoring "our" entry races with other sessions
+ * (#1031). The user's working tree is never modified.
  *
  * Usage:
- *   bun tools/lint-warning-diff.ts <project> [<project> ...]
+ *   bun .github/skills/lint-baseline/lint-warning-diff.ts <project> [<project> ...]
  */
 import { execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, mkdtempSync, realpathSync, rmdirSync, symlinkSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 // eslint-disable-next-line no-control-regex -- stripping real ANSI escape codes from Nx output
 const ANSI = /\x1b\[[0-9;]*m/g;
@@ -30,23 +37,15 @@ function git(...args: string[]): string {
   return execFileSync('git', args, { encoding: 'utf8' }).trim();
 }
 
-/** `rev-parse --verify` exits non-zero when the ref is absent. */
-function gitQuiet(...args: string[]): string {
-  try {
-    return git(...args);
-  } catch {
-    return '';
-  }
-}
-
-function lint(projects: string[]): string {
+function lint(projects: string[], cwd: string): string {
   try {
     // `stream` — Nx's default (condensed) style drops the ESLint report of a task
     // that exits 0, so warnings-only runs would parse as zero warnings.
     return execFileSync(
       'bun',
       ['nx', 'run-many', '-t', 'lint', `--projects=${projects.join(',')}`, '--skip-nx-cache', '--output-style=stream'],
-      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+      // No daemon: the baseline worktree is a separate workspace root and would spawn its own.
+      { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, NX_DAEMON: 'false' } },
     );
   } catch (err) {
     // Non-zero exit means lint *errors* exist; the output is still parseable.
@@ -55,16 +54,24 @@ function lint(projects: string[]): string {
   }
 }
 
+/** Forward slashes, and case-folded on Windows, so paths from both trees compare equal. */
+function normalizePath(path: string): string {
+  const slashed = path.replace(/\\/g, '/');
+  return process.platform === 'win32' ? slashed.toLowerCase() : slashed;
+}
+
 /**
- * Key on file + rule + message rather than line:col — line numbers drift as
- * code moves, which would report every shifted warning as a false change.
+ * Key on root-relative file + rule + message rather than line:col — line numbers
+ * drift as code moves, which would report every shifted warning as a false change,
+ * and the two passes run in different worktree roots.
  *
  * Stream output prefixes every line with `<project>: ` and parallel lint tasks
  * interleave, so the "current file" is tracked PER PROJECT — a single cursor
  * would attribute project A's warning to project B's file header that landed
  * in between, and different interleavings would show up as false diffs.
  */
-function parse(output: string): Counts {
+function parse(output: string, root: string): Counts {
+  const rootPrefix = `${normalizePath(root).replace(/\/$/, '')}/`;
   const counts: Counts = new Map();
   const currentFile = new Map<string, string>();
   errors = [];
@@ -74,7 +81,8 @@ function parse(output: string): Counts {
     const project = prefix?.[1] ?? '';
     const line = prefix ? trimmed.slice(prefix[0].length) : trimmed;
     if (FILE_LINE.test(line)) {
-      currentFile.set(project, line.replace(/\\/g, '/'));
+      const file = line.replace(/\\/g, '/');
+      currentFile.set(project, normalizePath(file).startsWith(rootPrefix) ? file.slice(rootPrefix.length) : file);
       continue;
     }
     const file = currentFile.get(project);
@@ -117,7 +125,7 @@ function report(before: Counts, after: Counts): number {
 
 const projects = process.argv.slice(2).filter((a) => !a.startsWith('-'));
 if (projects.length === 0) {
-  console.error('Usage: bun tools/lint-warning-diff.ts <project> [<project> ...]');
+  console.error('Usage: bun .github/skills/lint-baseline/lint-warning-diff.ts <project> [<project> ...]');
   process.exit(2);
 }
 
@@ -126,27 +134,55 @@ if (git('status', '--porcelain').length === 0) {
   process.exit(0);
 }
 
+const root = git('rev-parse', '--show-toplevel');
+
 console.log(`Linting current tree (${projects.join(', ')})…`);
-const after = parse(lint(projects));
+const after = parse(lint(projects, root), root);
 const currentErrors = errors;
 
-const stashBefore = gitQuiet('rev-parse', '--verify', '--quiet', 'refs/stash');
-git('stash', 'push', '--include-untracked', '-m', 'lint-warning-diff');
-if (gitQuiet('rev-parse', '--verify', '--quiet', 'refs/stash') === stashBefore) {
-  console.error('git stash did not create an entry; aborting without measuring a baseline.');
-  process.exit(1);
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
 }
+
+/** Unlink without following: a recursive delete through the link would wipe the real `node_modules`. */
+function removeLink(path: string): void {
+  try {
+    unlinkSync(path);
+  } catch {
+    if (isLink(path)) rmdirSync(path);
+  }
+}
+
+// Canonical path: ESLint reports real paths, and the OS temp dir can be a symlink
+// (macOS `/var` → `/private/var`) or an 8.3 short name on Windows.
+const tempDir = realpathSync.native(mkdtempSync(join(tmpdir(), 'lint-baseline-')));
+const baseline = join(tempDir, 'wt');
+const nodeModules = join(baseline, 'node_modules');
+git('-C', root, 'worktree', 'add', '--detach', '--quiet', baseline, 'HEAD');
 
 let before: Counts;
 try {
-  console.log('Linting baseline (changes stashed)…');
-  before = parse(lint(projects));
+  // 'junction' needs no admin rights on Windows; other platforms ignore the type.
+  symlinkSync(join(root, 'node_modules'), nodeModules, 'junction');
+  console.log('Linting baseline (HEAD, temporary worktree)…');
+  before = parse(lint(projects, baseline), baseline);
 } finally {
-  try {
-    git('stash', 'pop');
-  } catch {
-    console.error('\n!! Could not restore your changes automatically. Run: git stash pop\n');
+  removeLink(nodeModules);
+  if (isLink(nodeModules) || existsSync(nodeModules)) {
+    console.error(
+      `\n!! Could not unlink ${nodeModules}. Remove that link, then run: git worktree remove --force ${baseline}\n`,
+    );
     process.exit(1);
+  }
+  try {
+    git('-C', root, 'worktree', 'remove', '--force', baseline);
+    rmdirSync(tempDir);
+  } catch {
+    console.error(`\n!! Could not remove the baseline worktree. Run: git worktree remove --force ${baseline}\n`);
   }
 }
 

@@ -14,6 +14,8 @@ export interface BudgetEntry {
   warnSize?: number;
   /** Soft gzip size threshold — emits a warning but does not fail the build */
   warnGzip?: number;
+  /** outDir-relative paths the `path` glob matches but that a more specific entry budgets instead. */
+  exclude?: string[];
 }
 
 /**
@@ -67,6 +69,7 @@ export function checkBudgets(options: BundleBudgetOptions): BudgetCheckResult {
 
     for (const filePath of files) {
       const rel = relative(outDir, filePath).replace(/\\/g, '/');
+      if (budget.exclude?.includes(rel)) continue;
       const content = readFileSync(filePath);
       const rawSize = content.length;
       const needsGzip = budget.maxGzip != null || budget.warnGzip != null;

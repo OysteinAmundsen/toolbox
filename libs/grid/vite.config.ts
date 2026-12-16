@@ -596,7 +596,10 @@ export default defineConfig(({ command }) => ({
               // plugins — Editing, Filtering — keep room to grow). This is headroom, not a
               // target: still shrink plugins where possible and push new surface behind
               // separate query types (zero core cost) rather than growing a plugin.
-              { path: 'lib/plugins/*/index.js', maxSize: 60 * 1024 },
+              { path: 'lib/plugins/*/index.js', maxSize: 60 * 1024, exclude: ['lib/plugins/editing/index.js'] },
+              // Editing: 61 kB — it sat ~18 B under 60 kB when #1016 routed UndoRedo's keyboard
+              // gate through Editing's `isEditing` query (editor ownership lives in Editing only).
+              { path: 'lib/plugins/editing/index.js', maxSize: 61 * 1024 },
             ],
             // #259/#370 v3: the shell is opt-in and MUST tree-shake out of core.
             // Assert the shell *controller logic* never leaks into index.js. We key

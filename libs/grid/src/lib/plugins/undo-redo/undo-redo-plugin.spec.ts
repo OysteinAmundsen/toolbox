@@ -1071,64 +1071,19 @@ describe('UndoRedoPlugin', () => {
       expect(spy).not.toHaveBeenCalled(); // browser default may proceed
     });
 
-    it('should NOT run grid undo when browser fires beforeinput historyUndo', async () => {
+    it('never runs grid undo/redo from a text field, even when native history is depleted (#1016)', async () => {
       plugin.recordEdit(0, 'name', 'Alpha', 'Changed');
       rows[0]['name'] = 'Changed';
-      grid.updateRow.mockClear();
-
-      const input = document.createElement('input');
-      document.body.appendChild(input);
-      try {
-        const event = dispatchOn(input, 'z');
-        plugin.onKeyDown(event);
-
-        // Simulate the browser's native undo firing beforeinput
-        const beforeInput = new Event('beforeinput', { bubbles: true });
-        Object.defineProperty(beforeInput, 'inputType', { value: 'historyUndo' });
-        input.dispatchEvent(beforeInput);
-
-        await Promise.resolve(); // flush microtask
-
-        expect(grid.updateRow).not.toHaveBeenCalled();
-      } finally {
-        input.remove();
-      }
-    });
-
-    it('should run grid undo when browser does NOT fire beforeinput (history depleted)', async () => {
-      plugin.recordEdit(0, 'name', 'Alpha', 'Changed');
-      rows[0]['name'] = 'Changed';
-      grid.updateRow.mockClear();
-
-      const input = document.createElement('input');
-      document.body.appendChild(input);
-      try {
-        plugin.onKeyDown(dispatchOn(input, 'z'));
-
-        // No beforeinput dispatched — browser had nothing to undo
-        await Promise.resolve(); // flush microtask
-
-        expect(grid.updateRow).toHaveBeenCalledWith('1', { name: 'Alpha' }, 'history');
-      } finally {
-        input.remove();
-      }
-    });
-
-    it('should run grid redo when browser fires no beforeinput historyRedo', async () => {
-      plugin.recordEdit(0, 'name', 'Alpha', 'Changed');
-      rows[0]['name'] = 'Changed';
+      plugin.recordEdit(0, 'name', 'Changed', 'Again');
       plugin.undo();
       grid.updateRow.mockClear();
 
-      const input = document.createElement('input');
-      document.body.appendChild(input);
-      try {
-        plugin.onKeyDown(dispatchOn(input, 'y'));
-        await Promise.resolve();
-        expect(grid.updateRow).toHaveBeenCalledWith('1', { name: 'Changed' }, 'history');
-      } finally {
-        input.remove();
-      }
+      // No beforeinput dispatched — the browser had nothing to undo/redo.
+      plugin.onKeyDown(dispatchOn(document.createElement('input'), 'z'));
+      plugin.onKeyDown(dispatchOn(document.createElement('textarea'), 'y'));
+      await Promise.resolve();
+
+      expect(grid.updateRow).not.toHaveBeenCalled();
     });
 
     it('should defer for textarea targets', () => {
@@ -1156,6 +1111,30 @@ describe('UndoRedoPlugin', () => {
       const spy = vi.spyOn(event, 'preventDefault');
       plugin.onKeyDown(event);
       expect(spy).toHaveBeenCalled();
+    });
+
+    it('runs grid undo from a checkbox outside an edit (no native history)', () => {
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed');
+      grid.updateRow.mockClear();
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      plugin.onKeyDown(dispatchOn(checkbox, 'z'));
+      expect(grid.updateRow).toHaveBeenCalledWith('1', { name: 'Alpha' }, 'history');
+    });
+
+    it('does not apply grid history when Editing claims the key target (#1016)', () => {
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed');
+      grid.updateRow.mockClear();
+      const select = document.createElement('select');
+      grid.query.mockImplementation((type: string) => (type === 'isEditing' ? [true] : []));
+
+      expect(plugin.onKeyDown(dispatchOn(select, 'z'))).toBe(true);
+      expect(grid.query).toHaveBeenCalledWith('isEditing', select);
+      expect(grid.updateRow).not.toHaveBeenCalled();
+
+      grid.query.mockReturnValue([false]);
+      plugin.onKeyDown(dispatchOn(select, 'z'));
+      expect(grid.updateRow).toHaveBeenCalledWith('1', { name: 'Alpha' }, 'history');
     });
   });
 

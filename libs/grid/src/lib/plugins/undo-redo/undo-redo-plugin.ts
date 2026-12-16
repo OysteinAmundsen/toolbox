@@ -10,6 +10,7 @@ import { NO_TRANSACTION, throwDiagnostic } from '../../core/internal/diagnostics
 import { FOCUSABLE_EDITOR_SELECTOR } from '../../core/internal/rows';
 import { invalidateAccessorCache, readCellField, writeCellField } from '../../core/internal/value-accessor';
 import { deepEqual } from '../shared/deep-equal';
+import { isTextEntryKeyTarget } from '../shared/form-field-target';
 import { BaseGridPlugin, type GridElement, type PluginDependency } from '../../core/plugin/base-plugin';
 import type { GridHost } from '../../core/types';
 import {
@@ -604,14 +605,12 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
    * - Ctrl+Z / Cmd+Z: Undo
    * - Ctrl+Y / Cmd+Y / Ctrl+Shift+Z / Cmd+Shift+Z: Redo
    *
-   * When the keystroke originates from a focusable form control (e.g. an
-   * active cell editor input, a filter text box) we defer to the browser's
-   * native undo/redo first. We watch for a `beforeinput` event with
-   * `inputType === 'historyUndo'` / `'historyRedo'` on the target — if the
-   * browser had something to undo, it consumes the keystroke and we do
-   * nothing; if it didn't (history depleted), we fall back to the grid's
-   * own undo/redo. This lets users undo their typing/paste inside an open
-   * editor, then continue undoing committed cell edits with the same key.
+   * Keystrokes from a text-entry field (text-like input, textarea, contenteditable
+   * — an open cell editor, a filter box) are left to the browser's native undo/redo,
+   * even when that history is empty. While an edit is open (row mode: any
+   * row edit; grid mode: focus owned by an editor — Editing's `isEditing` query, keyed by target)
+   * grid history is not applied either, so the rollback on Escape never races replayed history (#1016).
+   * Commit or cancel the edit — or, in grid mode, press Enter — to undo grid edits.
    * @internal
    */
   override onKeyDown(event: KeyboardEvent): boolean {
@@ -622,20 +621,14 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
 
     if (!isUndo && !isRedo) return false;
 
-    const kind: 'undo' | 'redo' = isUndo ? 'undo' : 'redo';
+    // Claim the keystroke but leave it to the browser: a text field owns its own history,
+    // and an open edit must not rewind committed history under its rollback snapshot (#1016).
+    // Editing owns "does this key belong to an open edit" (owned popups, nested grids).
+    if (isTextEntryKeyTarget(event) || this.queryBoolean('isEditing', event.target)) return true;
 
-    if (this.#isNativeHistoryTarget(event.target)) {
-      // Let the browser try its native undo/redo first. Only run ours if
-      // the browser had nothing left in its own history.
-      this.#deferToNativeHistory(event.target as HTMLElement, kind);
-      return true;
-    }
-
-    // Prevent browser native undo on text inputs — it would conflict with
-    // the grid's undo by mutating the input text independently, triggering
-    // re-commits that cancel the grid undo.
+    // Block the browser's default so it can't mutate a focused control behind the grid's undo.
     event.preventDefault();
-    this.#performHistory(kind);
+    this.#performHistory(isUndo ? 'undo' : 'redo');
     return true;
   }
 
@@ -678,38 +671,6 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
   /** Notify listeners that the undo/redo stacks changed. */
   #emitHistoryChange(): void {
     this.emit<HistoryChangeDetail>('history-change', { canUndo: this.canUndo(), canRedo: this.canRedo() });
-  }
-
-  /**
-   * True when the keystroke target is a form control with its own native
-   * undo history (text inputs, textareas, contenteditable). `<select>` is
-   * intentionally excluded — it has no undo history.
-   */
-  #isNativeHistoryTarget(target: EventTarget | null): boolean {
-    if (!(target instanceof Element)) return false;
-    return !!target.closest('input, textarea, [contenteditable=""], [contenteditable="true"]');
-  }
-
-  /**
-   * Watch for the browser's native undo/redo on `target`. The browser fires
-   * `beforeinput` with `inputType: 'historyUndo' | 'historyRedo'` when it
-   * actually has something to undo/redo. If we don't observe that within a
-   * microtask of the keydown returning, the native history is depleted and
-   * we run the grid's own undo/redo to extend the chain.
-   */
-  #deferToNativeHistory(target: HTMLElement, kind: 'undo' | 'redo'): void {
-    const wantedInputType = kind === 'undo' ? 'historyUndo' : 'historyRedo';
-    let nativeHandled = false;
-
-    const onBeforeInput = (e: Event) => {
-      if ((e as InputEvent).inputType === wantedInputType) nativeHandled = true;
-    };
-    target.addEventListener('beforeinput', onBeforeInput, { capture: true });
-
-    queueMicrotask(() => {
-      target.removeEventListener('beforeinput', onBeforeInput, { capture: true } as EventListenerOptions);
-      if (!nativeHandled) this.#performHistory(kind);
-    });
   }
 
   // #region Public API Methods

@@ -21,7 +21,7 @@ import type {
   DataSourceErrorDetail,
   FetchChildrenQuery,
 } from '../server-side/datasource-types';
-import { isFormFieldKeyTarget } from '../shared/form-field-target';
+import { isEditorKeyTarget } from '../shared/form-field-target';
 import {
   isMasterDetailToggleTarget,
   isStructuralToggleTarget,
@@ -678,7 +678,7 @@ export class MasterDetailPlugin extends BaseGridPlugin<MasterDetailConfig> {
     // SPACE toggles expansion when focus is on the expander column
     if (event.key !== ' ') return;
     // Inputs in an editor or the detail panel own Space (#546).
-    if (isFormFieldKeyTarget(event)) return;
+    if (isEditorKeyTarget(event, this.grid)) return;
 
     const focusCol = this.grid._focusCol;
     const focusRow = this.grid._focusRow;

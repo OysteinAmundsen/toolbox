@@ -485,6 +485,42 @@ describe('isEscapeForOpenOverlay (#558)', () => {
     expect(escapeFrom(option, scope).claimed).toBe(true);
   });
 
+  it('claims Escape from an option inside an owned popup web component shadow root', () => {
+    const { scope } = setup({ 'aria-expanded': 'true', 'aria-controls': 'panel' });
+    const option = document
+      .getElementById('panel')!
+      .attachShadow({ mode: 'open' })
+      .appendChild(document.createElement('div'));
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true });
+    let claimed = false;
+    document.addEventListener('keydown', () => (claimed = isEscapeForOpenOverlay(event, scope)), { once: true });
+    option.dispatchEvent(event);
+    expect(claimed).toBe(true);
+  });
+
+  it('claims Escape from an owned panel option when the grid is mounted in an open shadow root', () => {
+    const root = document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'open' });
+    const scope = root.appendChild(document.createElement('div'));
+    const trigger = scope.appendChild(document.createElement('input'));
+    trigger.setAttribute('aria-expanded', 'true');
+    trigger.setAttribute('aria-controls', 'shadow-panel');
+    const panel = Object.assign(root.appendChild(document.createElement('div')), { id: 'shadow-panel' });
+    const option = panel.appendChild(document.createElement('div'));
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true });
+    let claimed = false;
+    document.addEventListener(
+      'keydown',
+      () => {
+        // Browsers retarget `event.target` to the shadow host outside the root; happy-dom does not.
+        Object.defineProperty(event, 'target', { value: root.host, configurable: true });
+        claimed = isEscapeForOpenOverlay(event, scope);
+      },
+      { once: true },
+    );
+    option.dispatchEvent(event);
+    expect(claimed).toBe(true);
+  });
+
   it('claims Escape from inside an owned panel rendered inline beside its trigger', () => {
     const { scope, wrapper, option } = setup({ 'aria-expanded': 'true', 'aria-controls': 'panel' });
     wrapper.appendChild(option.parentElement as HTMLElement);

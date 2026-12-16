@@ -18,7 +18,7 @@ import {
   type PluginQuery,
 } from '../../core/plugin/base-plugin';
 import type { ColumnConfig, ColumnInternal, GridConfig } from '../../core/types';
-import { isFormFieldKeyTarget } from '../shared/form-field-target';
+import { isEditorKeyTarget } from '../shared/form-field-target';
 import { tryFormat } from '../shared/format-value';
 import { gridIconHTML } from '../shared/grid-icon';
 import {
@@ -693,7 +693,7 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
     if (event.key !== ' ') return;
     if (!this.isActive) return;
     // Inputs (e.g. the pivot tool panel or a custom renderer) own Space (#546).
-    if (isFormFieldKeyTarget(event)) return;
+    if (isEditorKeyTarget(event, this.grid)) return;
 
     const focusRow = this.grid._focusRow;
     const row = this.rows[focusRow] as Record<string, unknown> | undefined;

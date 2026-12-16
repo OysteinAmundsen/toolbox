@@ -116,6 +116,15 @@ describe('UndoRedoPlugin', () => {
       handler(detail);
     };
 
+    it('reconciles missing rows when the host has no query API', () => {
+      plugin.recordEdit(0, 'name', 'Alpha', 'Changed', 'missing');
+      grid.sourceRows = [];
+      grid._getRowEntry.mockReturnValue(undefined);
+      grid.query = undefined;
+
+      expect(() => emitBus('cell-edit-reverted', { scope: 'all' })).not.toThrow();
+    });
+
     it('keeps edits to fields a baseline revert did not restore', () => {
       plugin.recordEdit(0, 'name', 'Alpha', 'Changed', '1'); // restored: rows[0].name is back at 'Alpha'
       plugin.recordEdit(0, 'extra', undefined, 'x', '1');
@@ -209,6 +218,29 @@ describe('UndoRedoPlugin', () => {
       emitBus('cell-edit-reverted', { scope: 'all' }); // rows[0].name is back at 'Alpha'
 
       expect(plugin.getUndoStack()).toEqual([]);
+    });
+
+    it('does not rescan flat source rows for each deleted history ID during revertAll', () => {
+      const count = 1000;
+      rows.length = 0;
+      for (let i = 0; i < count; i++) rows.push({ id: `live-${i}`, name: 'Alpha' });
+      plugin.beginTransaction();
+      for (let i = 0; i < count; i++) {
+        plugin.recordEdit(i, 'name', 'Alpha', 'Beta', `deleted-${i}`);
+      }
+      plugin.endTransaction();
+
+      grid._getRowEntry.mockReturnValue(undefined);
+      grid._getSourceRowEntry.mockImplementation((id: string) => {
+        for (let index = 0; index < rows.length; index++) {
+          if (grid.getRowId(rows[index]) === id) return { row: rows[index], index };
+        }
+        return undefined;
+      });
+      grid.getRowId.mockClear();
+      emitBus('cell-edit-reverted', { scope: 'all' });
+
+      expect(grid.getRowId).toHaveBeenCalledTimes(count);
     });
 
     it('re-reconciles revertAll after the render rebuilds rows the revert replaced (Tree children)', () => {

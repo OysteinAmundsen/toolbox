@@ -34,6 +34,8 @@ interface RevertDetail {
   field?: string;
   /** `session`/`grid-cell`: cancel of the open boundary; `row`: baseline `revertRow()`; `all`: `revertAll()`. */
   scope?: 'session' | 'grid-cell' | 'row' | 'all';
+  /** `all`: the exact row objects `revertAll()` restored (incl. replaced nested rows), by ID. */
+  rows?: ReadonlyMap<string, unknown>;
 }
 
 interface RollbackSession {
@@ -430,16 +432,38 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
       };
       this.#reconcile((edit) => (this.#editMatches(edit, detail) ? target : undefined));
     } else {
-      this.#reconcileAll();
+      this.#reconcileAll(detail.rows);
       // revertAll can replace nested rows (a Tree parent's restored `children`) that the
       // processed view only picks up on the next render — re-check against it then.
       this.#reconcileAllAfterRender = true;
     }
   }
 
-  /** `revertAll()` reconciliation: every row with history. */
-  #reconcileAll(): void {
+  /**
+   * `revertAll()` reconciliation: every row with history. `restored` (the rows revertAll
+   * actually restored) wins over the processed view, which can still hold replaced
+   * nested objects until the next render.
+   */
+  #reconcileAll(restored?: ReadonlyMap<string, unknown>): void {
     let sourceById: Map<string, unknown> | undefined;
+    const host: GridHost = this.grid;
+    // Processed view before the source: ServerSide's loaded rows live only there.
+    const resolve = (rowId: string) =>
+      restored?.get(rowId) ?? host._getRowEntry(rowId)?.row ?? (sourceById ??= this.#indexSourceRows()).get(rowId);
+    const historyEdits = [
+      ...flatten(this.undoStack),
+      ...(this.#transactionBuffer ?? []),
+      ...flattenRedo([...(this.#session?.clearedRedo ?? []), ...this.redoStack]),
+    ];
+    const unresolvedIds = new Set<string>();
+    for (const edit of historyEdits) {
+      if (edit.rowId !== undefined && resolve(edit.rowId) === undefined) unresolvedIds.add(edit.rowId);
+    }
+    // Hierarchy misses (collapsed Tree descendants) resolve together in one batch.
+    const hierarchyById =
+      unresolvedIds.size > 0
+        ? host.query?.<Map<string, unknown>>('rows:resolve-source-rows', { ids: [...unresolvedIds] })?.[0]
+        : undefined;
     const byId = new Map<string, ReconcileTarget>();
     const byIndex = new Map<number, ReconcileTarget>();
     this.#reconcile((edit) => {
@@ -450,14 +474,7 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
       }
       let target = byId.get(edit.rowId);
       if (!target) {
-        // Processed view first (ServerSide's loaded rows live only there), then the source.
-        const host: GridHost = this.grid;
-        let row = host._getRowEntry(edit.rowId)?.row;
-        if (row === undefined) {
-          sourceById ??= this.#indexSourceRows();
-          row = sourceById.get(edit.rowId);
-        }
-        byId.set(edit.rowId, (target = { row }));
+        byId.set(edit.rowId, (target = { row: resolve(edit.rowId) ?? hierarchyById?.get(edit.rowId) }));
       }
       return target;
     });

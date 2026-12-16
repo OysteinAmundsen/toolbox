@@ -168,6 +168,13 @@ You can instead import `GridTreeDirective` and bind `[tree]` directly on `<tbw-g
   </TabItem>
 </Tabs>
 
+When the target row has a resolvable ID (an `id` or `_id` field, or one supplied by
+`getRowId`), `grid.getRow(id)` and `grid.updateRow(id, changes)` can address embedded
+descendants while their ancestors are collapsed; ancestors themselves do not need IDs.
+With ServerSide, this also covers children embedded beneath a loaded root, but does not
+fetch unloaded rows. `updateRow()` continues to use the Editing plugin's commit pipeline
+when Editing is enabled.
+
 ## Demos
 
 Toggle the controls to explore animation, indentation, and expand behavior.

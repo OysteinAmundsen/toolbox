@@ -94,3 +94,22 @@ describe('deepEqual', () => {
     expect(deepEqual(/Oslo/, {})).toBe(false);
   });
 });
+
+describe('deepEqual with a shared unequal memo', () => {
+  it('reuses unequal verdicts without turning later equal comparisons false', () => {
+    const cyclic = (name: string) => {
+      const node: Record<string, unknown> = { name, child: { name: `${name}-child` } };
+      (node.child as Record<string, unknown>).parent = node;
+      return node;
+    };
+    const left = cyclic('a');
+    const same = cyclic('a');
+    const other = cyclic('b');
+    const memo = new WeakMap<object, WeakSet<object>>();
+
+    expect(deepEqual(left, other, memo)).toBe(false);
+    expect(deepEqual(left, same, memo)).toBe(true);
+    expect(deepEqual(left.child, same.child, memo)).toBe(true);
+    expect(deepEqual(left, other, memo)).toBe(false);
+  });
+});

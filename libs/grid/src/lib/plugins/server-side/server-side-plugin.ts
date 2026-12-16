@@ -152,6 +152,10 @@ export class ServerSidePlugin extends BaseGridPlugin<ServerSideConfig> {
         type: 'datasource:sort-mode',
         description: "Who sorts rows while a data source is active: 'server' (data source) or 'local' (grid)",
       },
+      {
+        type: 'datasource:loaded-roots',
+        description: 'Get loaded root rows for full-source hierarchy lookup (same array until the block cache changes)',
+      },
     ],
   };
 
@@ -231,6 +235,11 @@ export class ServerSidePlugin extends BaseGridPlugin<ServerSideConfig> {
    * structural consumers (GroupingRows) can tell an appended block from a new dataset.
    */
   #generation = 0;
+  /**
+   * Memoized `datasource:loaded-roots` answer, dropped on every `loadedBlocks` change so its
+   * identity is a cache key (Tree's same-task lookup index re-validates against it).
+   */
+  #loadedRoots: unknown[] | undefined;
   // #endregion
 
   // #region Lifecycle
@@ -307,6 +316,7 @@ export class ServerSidePlugin extends BaseGridPlugin<ServerSideConfig> {
     this.pendingModelChange = false;
     this.abortAllBlocks();
     this.loadedBlocks.clear();
+    this.#loadedRoots = undefined;
     this.failedBlocks.clear();
     this.stopRetryBlocks.clear();
     this.#generation++;
@@ -694,6 +704,7 @@ export class ServerSidePlugin extends BaseGridPlugin<ServerSideConfig> {
         if (activeReplacement) this.assertReloadResult(result, blockNum, blockSize, activeReplacement.wasCached);
         this.releaseBlock(blockNum, controller);
         this.loadedBlocks.set(blockNum, result.rows);
+        this.#loadedRoots = undefined;
         this.failedBlocks.delete(blockNum);
         this.stopRetryBlocks.delete(blockNum);
         // Capture pre-update length so we can detect whether processRows must
@@ -968,6 +979,17 @@ export class ServerSidePlugin extends BaseGridPlugin<ServerSideConfig> {
 
       case 'datasource:sort-mode':
         return this.dataSource ? this.sortMode : undefined;
+
+      case 'datasource:loaded-roots': {
+        if (!this.dataSource) return undefined;
+        if (!this.#loadedRoots) {
+          const roots: unknown[] = (this.#loadedRoots = []);
+          for (const rows of this.loadedBlocks.values()) {
+            for (const row of rows) roots.push(row);
+          }
+        }
+        return this.#loadedRoots;
+      }
 
       case 'datasource:fetch-children': {
         const { context, signal } = query.context as FetchChildrenQuery;

@@ -8,7 +8,9 @@
  */
 
 import { invalidateAccessorCache, readCellField } from '../../../core/internal/value-accessor';
-import { deepEqual } from '../../shared/deep-equal';
+import { assignOwn } from '../../shared/assign-own';
+import { deepEqual, type PairMemo } from '../../shared/deep-equal';
+import { relinkReferences } from '../../shared/relink-references';
 
 // #region Types
 
@@ -75,6 +77,7 @@ export function captureBaselines<T>(
   baselines: Map<string, T>,
   rows: readonly T[],
   getRowId: (row: T) => string | undefined,
+  onCaptured?: (rowId: string, baseline: T) => void,
 ): void {
   for (const row of rows) {
     // Loading placeholders (ServerSide blocks in flight) have a stable internal id but
@@ -83,7 +86,9 @@ export function captureBaselines<T>(
     try {
       const id = getRowId(row);
       if (id != null && !baselines.has(id)) {
-        baselines.set(id, structuredClone(row));
+        const baseline = structuredClone(row);
+        baselines.set(id, baseline);
+        onCaptured?.(id, baseline);
       }
     } catch {
       // Row has no resolvable ID — skip
@@ -101,10 +106,10 @@ export function captureBaselines<T>(
  * Uses deep property comparison so that `structuredClone`'d baselines
  * with nested objects/arrays/Dates compare correctly.
  */
-export function isRowDirty<T>(baselines: Map<string, T>, rowId: string, currentRow: T): boolean {
+export function isRowDirty<T>(baselines: Map<string, T>, rowId: string, currentRow: T, unequal?: PairMemo): boolean {
   const baseline = baselines.get(rowId);
   if (!baseline) return false; // No baseline → row is "new" or untracked
-  return !deepEqual(baseline, currentRow);
+  return !deepEqual(baseline, currentRow, unequal);
 }
 
 /**
@@ -145,22 +150,34 @@ export function getOriginalRow<T>(baselines: Map<string, T>, rowId: string): T |
 }
 
 /**
+ * Replace `target`'s own fields with a deep clone of `source` (deletes keys
+ * absent from `source`). Mutates `target` in place so references stay valid;
+ * references back to the source root (cyclic rows, `row.self = row`) point at `target`.
+ */
+export function assignClone<T>(target: T, source: T): void {
+  const sourceObj = structuredClone(source) as Record<string, unknown>;
+  const targetObj = target as Record<string, unknown>;
+  relinkReferences(sourceObj, new Map([[sourceObj, targetObj]]));
+  for (const key of Object.keys(targetObj)) {
+    if (!Object.prototype.hasOwnProperty.call(sourceObj, key)) delete targetObj[key];
+  }
+  assignOwn(targetObj, sourceObj);
+}
+
+/**
  * Revert a row to its baseline values by mutating the current row in-place.
  *
  * Restores a deep clone of the baseline so the live row never shares nested
  * objects with it — a later in-place nested edit would otherwise rewrite the
- * baseline too (#758). Invalidates the row's accessor cache.
+ * baseline too (#758). Keys absent from the baseline are deleted. Invalidates the
+ * row's accessor cache.
  *
  * Returns `true` if a baseline existed and the row was reverted, `false` otherwise.
  */
 export function revertToBaseline<T>(baselines: Map<string, T>, rowId: string, currentRow: T): boolean {
   const baseline = baselines.get(rowId);
   if (!baseline) return false;
-  const baselineObj = structuredClone(baseline) as Record<string, unknown>;
-  const currentObj = currentRow as Record<string, unknown>;
-  for (const key of Object.keys(baselineObj)) {
-    currentObj[key] = baselineObj[key];
-  }
+  assignClone(currentRow, baseline);
   invalidateAccessorCache(currentRow as object);
   return true;
 }

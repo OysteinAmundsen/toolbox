@@ -1,5 +1,7 @@
 import { bench, describe } from 'vitest';
+import type { GridElement } from '../../core/plugin/base-plugin';
 import { expandAll, flattenTree } from './tree-data';
+import { TreePlugin } from './tree-plugin';
 import type { TreeConfig, TreeRow } from './types';
 
 // #region Data Generators
@@ -131,6 +133,40 @@ describe('flattenTree — wide tree', () => {
 
   bench('50K nodes (5K roots × 10 children)', () => {
     flattenTree(wide50K, config, expanded50K);
+  });
+});
+
+// #endregion
+
+// #region source-row lookup
+
+describe('Tree source-row lookup', () => {
+  const rootCount = 1_000;
+  const roots = Array.from({ length: rootCount }, (_, index) => ({
+    id: `root-${index}`,
+    name: `Root ${index}`,
+    children: [],
+  }));
+  const missingIds = Array.from({ length: rootCount }, (_, index) => `missing-${index}`);
+  const grid = Object.assign(new EventTarget(), {
+    rows: roots,
+    sourceRows: roots,
+    effectiveConfig: { getRowId: (row: { id: string }) => row.id },
+    query: () => [],
+    requestRender: () => undefined,
+  }) as GridElement;
+  const tree = new TreePlugin();
+  tree.attach(grid);
+  const batchQuery = { type: 'rows:resolve-source-rows', context: { ids: missingIds } } as const;
+
+  bench('1K roots × 1K misses — batched', () => {
+    tree.handleQuery(batchQuery);
+  });
+
+  bench('1K roots × 1K misses — one query per ID', () => {
+    for (const id of missingIds) {
+      tree.handleQuery({ type: 'rows:resolve-source-row', context: { id } });
+    }
   });
 });
 

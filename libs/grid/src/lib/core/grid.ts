@@ -2918,7 +2918,8 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
 
   /**
    * Get a row by its ID.
-   * O(1) lookup via internal Map.
+   * Current-view rows are resolved in O(1); Tree descendants under collapsed
+   * ancestors are searched when they are not in the processed view.
    *
    * @group Data Management
    * @param id - Row identifier (from getRowId)
@@ -2969,6 +2970,10 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
         return { row: rows[index], index: -1 };
       }
     }
+
+    const hierarchyRow = this.query<T>('rows:resolve-source-row', { id })[0];
+    if (hierarchyRow) return { row: hierarchyRow, index: -1 };
+
     return undefined;
   }
 

@@ -599,7 +599,10 @@ export default defineConfig(({ command }) => ({
               { path: 'lib/plugins/*/index.js', maxSize: 60 * 1024, exclude: ['lib/plugins/editing/index.js'] },
               // Editing: 61 kB — it sat ~18 B under 60 kB when #1016 routed UndoRedo's keyboard
               // gate through Editing's `isEditing` query (editor ownership lives in Editing only).
-              { path: 'lib/plugins/editing/index.js', maxSize: 61 * 1024 },
+              // 64 kB since PR #1024: hierarchy-aware dirty tracking for #1018 adds ~3 kB even
+              // with all Tree logic kept behind queries in the Tree plugin; 65 kB after #1039
+              // (+~0.9 kB) left it 425 B over. Biggest reclaimable cost: core's inlined sanitize.ts.
+              { path: 'lib/plugins/editing/index.js', maxSize: 65 * 1024 },
             ],
             // #259/#370 v3: the shell is opt-in and MUST tree-shake out of core.
             // Assert the shell *controller logic* never leaks into index.js. We key

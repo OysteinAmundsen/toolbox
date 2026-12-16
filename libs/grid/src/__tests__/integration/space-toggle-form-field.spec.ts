@@ -17,6 +17,23 @@ import { MasterDetailPlugin } from '../../lib/plugins/master-detail';
 import { TreePlugin } from '../../lib/plugins/tree';
 import type { GridElement } from '../../public';
 
+/**
+ * Space owners: a native field, and a non-form-field control that handles Space itself (#1038).
+ * The last entry is whether the owner cancels the key; the plugin itself must never cancel it.
+ */
+const SPACE_OWNERS = [
+  ['an input', () => document.createElement('input'), false],
+  [
+    'a control that cancels Space',
+    () => {
+      const el = Object.assign(document.createElement('div'), { tabIndex: 0 });
+      el.addEventListener('keydown', (e) => e.preventDefault());
+      return el;
+    },
+    true,
+  ],
+] as const;
+
 function pressSpace(target: EventTarget): KeyboardEvent {
   const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true, composed: true });
   target.dispatchEvent(event);
@@ -73,6 +90,17 @@ describe('Space toggle defers to form fields (#546)', () => {
       expect(grid._rows.length).toBe(1);
     });
 
+    it('still toggles the row when an unrelated listener canceled Space on a body cell (#1038)', async () => {
+      const grid = await createTreeGrid();
+      const cell = grid.querySelector('.data-grid-row > .cell[data-col]') as HTMLElement;
+      cell.addEventListener('keydown', (e) => e.preventDefault());
+
+      pressSpace(cell);
+      await nextFrame();
+
+      expect(grid._rows.length).toBe(1);
+    });
+
     it('does not toggle the row under a grid-mode custom editor registered before Tree (#845)', async () => {
       const grid = document.createElement('tbw-grid') as GridElement & Record<string, any>;
       document.body.appendChild(grid);
@@ -103,75 +131,143 @@ describe('Space toggle defers to form fields (#546)', () => {
       expect(grid._rows.length).toBe(2);
       expect(grid.rows[0].active).toBe(true);
     });
+
+    describe('non-form-field custom editor with Tree registered before Editing (#1038)', () => {
+      /** Tree before Editing, one parent + child, the custom `div[tabindex]` editor open on the parent. */
+      async function openCustomEditor(mode: 'grid' | 'row') {
+        const grid = document.createElement('tbw-grid') as GridElement & Record<string, any>;
+        document.body.appendChild(grid);
+        grid.gridConfig = {
+          columns: [
+            {
+              field: 'name',
+              editable: true,
+              editor: () => Object.assign(document.createElement('div'), { tabIndex: 0, className: 'custom-combo' }),
+            },
+          ],
+          plugins: [new TreePlugin({ childrenField: 'children', defaultExpanded: true }), new EditingPlugin({ mode })],
+        };
+        grid.rows = [{ id: 'p1', name: 'Parent', children: [{ id: 'c1', name: 'Child' }] }];
+        await waitUpgrade(grid);
+        grid._focusRow = 0;
+        grid._focusCol = 0;
+        if (mode === 'row') {
+          grid.getPluginByName('editing')?.beginBulkEdit(0);
+          await nextFrame();
+        } else {
+          grid.focusCell(0, 'name');
+        }
+        const editor = grid.querySelector('.data-grid-row .custom-combo') as HTMLElement;
+        expect(editor).not.toBeNull();
+        return { grid, editor };
+      }
+
+      /** Presses Space on `target` and asserts the key was left alone and the parent stayed expanded. */
+      async function expectSpaceLeftToEditor(grid: Record<string, any>, target: HTMLElement) {
+        target.focus();
+        const event = pressSpace(target);
+        await nextFrame();
+        expect(event.defaultPrevented).toBe(false);
+        expect(grid._rows.length).toBe(2);
+      }
+
+      it.each(['grid', 'row'] as const)('%s mode: Space in the editor does not toggle the row', async (mode) => {
+        const { grid, editor } = await openCustomEditor(mode);
+        await expectSpaceLeftToEditor(grid, editor);
+      });
+
+      it('Space inside an editor shadow root does not toggle the row', async () => {
+        const { grid, editor } = await openCustomEditor('row');
+        const inner = Object.assign(document.createElement('div'), { tabIndex: 0 });
+        editor.attachShadow({ mode: 'open' }).appendChild(inner);
+        await expectSpaceLeftToEditor(grid, inner);
+      });
+
+      it.each(['grid', 'row'] as const)(
+        '%s mode: Space on an option in the editor ARIA popup inside the cell does not toggle the row',
+        async (mode) => {
+          const { grid, editor } = await openCustomEditor(mode);
+          const popup = Object.assign(document.createElement('div'), { id: `tbw-1038-popup-${mode}` });
+          // Cell-shaped on purpose: only the grid's own row cells are navigation targets.
+          const option = Object.assign(popup.appendChild(document.createElement('button')), { className: 'cell' });
+          option.dataset.col = '0';
+          editor.closest('.cell')!.appendChild(popup);
+          editor.setAttribute('aria-expanded', 'true');
+          editor.setAttribute('aria-controls', popup.id);
+          await expectSpaceLeftToEditor(grid, option);
+        },
+      );
+    });
   });
 
   describe('GroupingRowsPlugin', () => {
-    it('does not toggle a group row when Space comes from an input inside it', async () => {
-      const grid = document.createElement('tbw-grid') as GridElement & Record<string, any>;
-      document.body.appendChild(grid);
-      grid.gridConfig = {
-        columns: [{ field: 'name', header: 'Name' }],
-        plugins: [new GroupingRowsPlugin({ groupOn: (row: any) => row.category, defaultExpanded: true })],
-      };
-      grid.rows = [
-        { id: 1, category: 'A', name: 'a1' },
-        { id: 2, category: 'A', name: 'a2' },
-      ];
-      await waitUpgrade(grid);
-      grid._focusRow = 0;
-      grid._focusCol = 0;
-      expect(grid._rows.length).toBe(3);
+    it.each(SPACE_OWNERS)(
+      'does not toggle a group row when Space comes from %s inside it',
+      async (_name, make, canceled) => {
+        const grid = document.createElement('tbw-grid') as GridElement & Record<string, any>;
+        document.body.appendChild(grid);
+        grid.gridConfig = {
+          columns: [{ field: 'name', header: 'Name' }],
+          plugins: [new GroupingRowsPlugin({ groupOn: (row: any) => row.category, defaultExpanded: true })],
+        };
+        grid.rows = [
+          { id: 1, category: 'A', name: 'a1' },
+          { id: 2, category: 'A', name: 'a2' },
+        ];
+        await waitUpgrade(grid);
+        grid._focusRow = 0;
+        grid._focusCol = 0;
+        expect(grid._rows.length).toBe(3);
 
-      const input = document.createElement('input');
-      grid.querySelector('.data-grid-row')!.appendChild(input);
+        const control = grid.querySelector('.data-grid-row')!.appendChild(make());
 
-      const event = pressSpace(input);
-      await nextFrame();
+        const event = pressSpace(control);
+        await nextFrame();
 
-      expect(event.defaultPrevented).toBe(false);
-      expect(grid._rows.length).toBe(3);
+        expect(event.defaultPrevented).toBe(canceled);
+        expect(grid._rows.length).toBe(3);
 
-      // Control: the same key from the host still collapses the group.
-      expect(pressSpace(grid).defaultPrevented).toBe(true);
-    });
+        // Control: the same key from the host still collapses the group.
+        expect(pressSpace(grid).defaultPrevented).toBe(true);
+      },
+    );
   });
 
   describe('MasterDetailPlugin', () => {
-    it('does not collapse the detail when Space comes from an input in the detail panel', async () => {
-      const grid = document.createElement('tbw-grid') as GridElement & Record<string, any>;
-      document.body.appendChild(grid);
-      const plugin = new MasterDetailPlugin({
-        detailRenderer: () => {
-          const input = document.createElement('input');
-          input.className = 'detail-input';
-          return input;
-        },
-      });
-      grid.gridConfig = {
-        columns: [{ field: 'name', header: 'Name' }],
-        plugins: [plugin],
-      };
-      grid.rows = [{ id: 1, name: 'Alice' }];
-      await waitUpgrade(grid);
+    it.each(SPACE_OWNERS)(
+      'does not collapse the detail when Space comes from %s in the detail panel',
+      async (_name, make, canceled) => {
+        const grid = document.createElement('tbw-grid') as GridElement & Record<string, any>;
+        document.body.appendChild(grid);
+        const plugin = new MasterDetailPlugin({
+          detailRenderer: () => Object.assign(make(), { className: 'detail-control' }),
+        });
+        grid.gridConfig = {
+          columns: [{ field: 'name', header: 'Name' }],
+          plugins: [plugin],
+        };
+        grid.rows = [{ id: 1, name: 'Alice' }];
+        await waitUpgrade(grid);
 
-      plugin.expand(0);
-      await nextFrame();
-      await nextFrame();
-      grid._focusRow = 0;
-      grid._focusCol = grid._visibleColumns.findIndex((c: any) => isExpanderColumn(c));
-      expect(grid._focusCol).toBeGreaterThanOrEqual(0);
+        plugin.expand(0);
+        await nextFrame();
+        await nextFrame();
+        grid._focusRow = 0;
+        grid._focusCol = grid._visibleColumns.findIndex((c: any) => isExpanderColumn(c));
+        expect(grid._focusCol).toBeGreaterThanOrEqual(0);
 
-      const input = grid.querySelector('.detail-input') as HTMLInputElement;
-      expect(input).not.toBeNull();
+        const control = grid.querySelector('.detail-control') as HTMLElement;
+        expect(control).not.toBeNull();
 
-      const event = pressSpace(input);
+        const event = pressSpace(control);
+        expect(event.defaultPrevented).toBe(canceled);
 
-      expect(event.defaultPrevented).toBe(false);
-      expect(plugin.isExpanded(0)).toBe(true);
+        expect(plugin.isExpanded(0)).toBe(true);
 
-      // Control: the same key from the host still toggles the expander.
-      expect(pressSpace(grid).defaultPrevented).toBe(true);
-      expect(plugin.isExpanded(0)).toBe(false);
-    });
+        // Control: the same key from the host still toggles the expander.
+        expect(pressSpace(grid).defaultPrevented).toBe(true);
+        expect(plugin.isExpanded(0)).toBe(false);
+      },
+    );
   });
 });

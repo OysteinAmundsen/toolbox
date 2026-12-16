@@ -39,7 +39,7 @@ import type {
   TypeDefault,
   UpdateSource,
 } from '../../core/types';
-import { isFormFieldKeyTarget } from '../shared/form-field-target';
+import { isEditorKeyTarget, isInsideOpenAriaOverlay } from '../shared/form-field-target';
 import { isStructuralToggleTarget } from '../shared/structural-toggle';
 import styles from './editing.css?inline';
 import { getInputValue, isSameEditorValue } from './editors';
@@ -56,7 +56,6 @@ import {
   hasRowChanged,
   isEnterOwnedByEditor,
   isEscapeForOpenOverlay,
-  isInsideOpenAriaOverlay,
   isSafePropertyKey,
   noopUpdateRow,
   restoreRowSnapshot,
@@ -1152,8 +1151,9 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     // A grid-mode editor owns its Space (#845); claim the key without preventDefault so it
     // still reaches the editor but no later plugin (e.g. Tree expand) acts under it.
     if (this.#isGridMode && this.#gridModeEditorCell(event.target)) return true;
-    // A row edit (`#activeEditRow`) or any form field owns Space (e.g. a checkbox toggles natively).
-    if (this.#activeEditRow !== -1 || isFormFieldKeyTarget(event)) return false;
+    // A row edit (`#activeEditRow`), any form field (e.g. a checkbox toggles natively) or a
+    // control that already canceled Space (e.g. an inline popup option that closed itself) owns it.
+    if (this.#activeEditRow !== -1 || isEditorKeyTarget(event, this.grid)) return false;
 
     const internalGrid = this.#internalGrid;
     const focusRow = internalGrid._focusRow;

@@ -955,6 +955,12 @@ describe('PivotPlugin lifecycle and API', () => {
       // Control: the same key from a non-editable target still toggles.
       expect(pressSpaceFrom(document.createElement('div'))).toBe(true);
       expect(plugin.isExpanded('Electronics')).toBe(true);
+
+      // A non-form-field control inside an editor host owns Space too (#1038).
+      const editorHost = Object.assign(document.createElement('div'), { className: 'tbw-editor-host' });
+      const control = editorHost.appendChild(Object.assign(document.createElement('div'), { tabIndex: 0 }));
+      expect(pressSpaceFrom(control)).toBeFalsy();
+      expect(plugin.isExpanded('Electronics')).toBe(true);
     });
   });
 

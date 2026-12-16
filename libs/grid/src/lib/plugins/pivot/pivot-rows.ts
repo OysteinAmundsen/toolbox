@@ -11,6 +11,7 @@
  */
 
 import type { ColumnConfig, GridIcons, Translate } from '../../core/types';
+import { PIVOT_TOGGLE_CLASS } from '../shared/structural-toggle';
 
 /**
  * Field of the row-label column. The label cell is found by field, not position: `columns` is the
@@ -90,7 +91,7 @@ export function renderPivotGroupRow(row: PivotRowData, rowEl: HTMLElement, ctx: 
       const rowKey = String(row.__pivotRowKey);
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'pivot-toggle';
+      btn.className = PIVOT_TOGGLE_CLASS;
       btn.setAttribute('aria-label', row.__pivotExpanded ? 'Collapse group' : 'Expand group');
       ctx.setIcon(btn, row.__pivotExpanded ? 'collapse' : 'expand');
       btn.addEventListener('click', (e) => {

@@ -1506,6 +1506,28 @@ describe('EditingPlugin', () => {
         expect(space.defaultPrevented).toBe(false);
       });
 
+      it('does not toggle the value when an inline popup option canceled Space and closed itself (#1038)', async () => {
+        const element = await setupBooleanGridMode(() =>
+          Object.assign(document.createElement('div'), { tabIndex: 0, className: 'custom-toggle' }),
+        );
+        const cell = element.querySelector('.tbw-editor-host')!.parentElement!;
+        const editor = cell.querySelector<HTMLElement>('.custom-toggle')!;
+        const popup = Object.assign(cell.appendChild(document.createElement('div')), { id: 'tbw-1038-bool-popup' });
+        const option = popup.appendChild(document.createElement('button'));
+        editor.setAttribute('aria-expanded', 'true');
+        editor.setAttribute('aria-controls', popup.id);
+        // The option handles Space and closes its popup before the event bubbles to the grid.
+        option.addEventListener('keydown', (e) => {
+          e.preventDefault();
+          editor.setAttribute('aria-expanded', 'false');
+        });
+
+        const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+        option.dispatchEvent(space);
+
+        expect(element.rows[0].active).toBe(true);
+      });
+
       it('still toggles the value from navigation mode', async () => {
         const element = await setupBooleanGridMode(() => document.createElement('input'));
         const cell = element.querySelector<HTMLElement>('.data-grid-row .cell[data-col="0"]')!;

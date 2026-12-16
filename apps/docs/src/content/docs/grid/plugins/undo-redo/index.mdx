@@ -173,6 +173,8 @@ See [`UndoRedoConfig`](./interfaces/undoredoconfig/) for the full list of option
 | `Ctrl+Z` / `Cmd+Z`                    | Undo   |
 | `Ctrl+Y` / `Cmd+Y` / `Cmd+Shift+Z`   | Redo   |
 
+The shortcuts apply grid history only when focus is on the grid. Inside a text field — an open cell editor or a filter box — they stay the browser's native undo/redo for that field, even once it has nothing left to undo. While an edit is open (any row edit, or focus in a grid-mode editor) they never rewind committed edits; commit or cancel the row, or press Enter in grid mode, to undo grid edits. Programmatic `undo()` / `redo()` still work at any time.
+
 ## Programmatic API
 
 ```ts

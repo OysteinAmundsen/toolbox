@@ -852,8 +852,11 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    */
   override handleQuery(query: PluginQuery): unknown {
     if (query.type === 'isEditing') {
-      // In grid mode, we're always editing
-      return this.#isGridMode || this.#activeEditRow !== -1;
+      // Grid mode is always editing — unless a key target is given as context (UndoRedo, #1016):
+      // then only a key owned by one of our editors belongs to the open edit.
+      return this.#isGridMode
+        ? query.context == null || !!this.#gridModeEditorCell(query.context as EventTarget)
+        : this.#activeEditRow !== -1;
     }
     if (query.type === 'getCellEditableResolver') {
       // Return a predicate that applies the plugin's full per-cell editability

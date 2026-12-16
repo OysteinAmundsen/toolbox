@@ -320,6 +320,48 @@ describe('a cancelled row edit leaves no history behind (#756)', () => {
     expect(undoRedo.getUndoStack()).toHaveLength(0);
   });
 
+  it('Ctrl+Z / Ctrl+Y inside an open row edit never rewind grid history (#1016)', async () => {
+    const grid = document.createElement('tbw-grid') as any;
+    grid.gridConfig = {
+      columns: [
+        { field: 'id', header: 'Id' },
+        { field: 'name', header: 'Name', editable: true },
+        { field: 'active', header: 'Active', type: 'boolean', editable: true },
+      ],
+      getRowId: (row: { id: number }) => String(row.id),
+      features: { editing: true, undoRedo: true },
+    };
+    grid.rows = [{ id: 1, name: 'A', active: false }];
+    document.body.appendChild(grid);
+    await grid.ready();
+    const editing = grid.getPluginByName('editing');
+    const undoRedo = grid.getPluginByName('undoRedo');
+    grid.updateRow('1', { name: 'B' });
+    grid.updateRow('1', { name: 'C' });
+
+    editing.beginBulkEdit(0);
+    const editorIn = (col: number) =>
+      grid.querySelector(`.cell.editing[data-col="${col}"]`)?.querySelector('input, select, button') as HTMLElement;
+    await vi.waitFor(() => expect(editorIn(1)).toBeTruthy());
+    const press = (target: Element, key: 'z' | 'y') =>
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true }));
+    // No native `beforeinput` fires: the freshly opened editor has no history of its own.
+    press(editorIn(1), 'z'); // text editor
+    press(editorIn(2) ?? grid.querySelector('.cell.editing[data-col="2"]'), 'z'); // non-text editor
+    press(editorIn(1), 'y');
+    await Promise.resolve();
+
+    expect(grid.getRow('1').name).toBe('C');
+    expect(undoRedo.getUndoStack()).toHaveLength(2);
+
+    editing.cancelActiveRowEdit();
+    await vi.waitFor(() => expect(grid._activeEditRows).toBe(-1));
+    expect(undoRedo.getUndoStack()).toHaveLength(2); // nothing dropped
+
+    press(grid, 'z'); // focus back on the grid → grid history applies
+    expect(grid.getRow('1').name).toBe('B');
+  });
+
   it('refreshes valueAccessor values when undoing a row without identity (#758)', async () => {
     const grid = document.createElement('tbw-grid') as any;
     grid.gridConfig = {
@@ -342,5 +384,81 @@ describe('a cancelled row edit leaves no history behind (#756)', () => {
 
     expect(row.qty).toBe(2);
     expect(resolveCellValue(row, total)).toBe(20);
+  });
+});
+
+describe('keyboard undo/redo stays out of grid-mode editors (#1016)', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  const press = (target: EventTarget, key: 'z' | 'y') =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true }));
+
+  /** Grid-mode grid whose `name` editor is built by `editor`; history holds one committed edit A → B. */
+  async function setup(editor: () => HTMLElement) {
+    const grid = document.createElement('tbw-grid') as any;
+    grid.gridConfig = {
+      columns: [
+        { field: 'id', header: 'Id' },
+        { field: 'name', header: 'Name', editable: true, editor },
+      ],
+      getRowId: (row: { id: number }) => String(row.id),
+      features: { editing: { mode: 'grid' }, undoRedo: true },
+    };
+    grid.rows = [{ id: 1, name: 'A' }];
+    document.body.appendChild(grid);
+    await grid.ready();
+    grid.updateRow('1', { name: 'B' });
+    return grid;
+  }
+
+  it('ignores keys from a custom editor (own `.cell` wrapper) and from its ARIA-owned popup', async () => {
+    const grid = await setup(() => {
+      const wrap = document.createElement('div');
+      wrap.className = 'cell'; // a consumer class inside our editor cell
+      const trigger = wrap.appendChild(document.createElement('button'));
+      trigger.className = 'trigger-1016';
+      trigger.setAttribute('aria-expanded', 'true');
+      trigger.setAttribute('aria-controls', 'popup-1016');
+      return wrap;
+    });
+    await vi.waitFor(() => expect(grid.querySelector('.trigger-1016')).toBeTruthy());
+    const trigger = grid.querySelector('.trigger-1016') as HTMLElement;
+    trigger.focus();
+    press(trigger, 'z');
+    expect(grid.getRow('1').name).toBe('B');
+
+    const popup = grid.appendChild(document.createElement('div')); // inside the grid, outside the cell
+    popup.id = 'popup-1016';
+    const option = popup.appendChild(document.createElement('button'));
+    option.focus();
+    press(option, 'z');
+    expect(grid.getRow('1').name).toBe('B');
+
+    press(grid, 'z'); // focus back on the grid → grid history applies
+    expect(grid.getRow('1').name).toBe('A');
+  });
+
+  it("a grid-mode child grid inside the editor keeps its own keyboard undo; the parent's history is untouched", async () => {
+    let child: any;
+    const parent = await setup(() => {
+      child = document.createElement('tbw-grid');
+      child.gridConfig = {
+        columns: [{ field: 'v', header: 'V', editable: true }],
+        getRowId: (row: { id: number }) => String(row.id),
+        features: { editing: { mode: 'grid' }, undoRedo: true },
+      };
+      child.rows = [{ id: 1, v: 'x' }];
+      return child;
+    });
+    await vi.waitFor(() => expect(child?.isConnected).toBe(true));
+    await child.ready();
+    child.updateRow('1', { v: 'y' });
+
+    press(child, 'z');
+
+    expect(child.getRow('1').v).toBe('x');
+    expect(parent.getRow('1').name).toBe('B');
   });
 });

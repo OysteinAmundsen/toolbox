@@ -39,6 +39,8 @@ grid.gridConfig = {
 | `Ctrl+Z`                   | Undo last action        |
 | `Ctrl+Y` or `Ctrl+Shift+Z` | Redo last undone action |
 
+Shortcuts apply grid history only when focus is on the grid. Inside a text field (an open editor, a filter box) they remain the browser's native undo/redo, and while an edit is open they never rewind committed edits. Commit or cancel the edit first. Programmatic `undo()` / `redo()` are unaffected.
+
 ## API Methods
 
 Access via `grid.getPluginByName('undoRedo')`:

@@ -14,6 +14,7 @@ import type {
   InternalGrid,
   RowElementInternal,
 } from '../../../core/types';
+import { parseFieldPath } from '../../../core/internal/value-accessor';
 import { getInputValue, isSameEditorValue } from '../editors';
 import type { EditingConfig } from '../types';
 
@@ -148,9 +149,8 @@ export function readNativeEditorValue<T>(
   originalValue: unknown,
   currentValue: unknown,
 ): unknown {
-  const value = input instanceof HTMLInputElement && input.type === 'date' && currentValue == null
-    ? originalValue
-    : currentValue;
+  const value =
+    input instanceof HTMLInputElement && input.type === 'date' && currentValue == null ? originalValue : currentValue;
   return getInputValue(input, column, value);
 }
 
@@ -331,11 +331,271 @@ export function isEscapeForOpenOverlay(event: KeyboardEvent, scopeEl: HTMLElemen
 
 // #endregion
 
+// #region Row Snapshots
+
+/** One hop of a dotted path at snapshot time: `parent[key]` held `value` (or was absent). */
+interface PathLink {
+  parent: Record<string, unknown>;
+  key: string;
+  value: unknown;
+  /** Whether `key` existed on `parent` (own or inherited). */
+  had: boolean;
+  /** Whether `key` was an own property of `parent`. */
+  own: boolean;
+  /** Whether this hop is the field itself (the path fully resolved). */
+  leaf: boolean;
+}
+
+interface NestedSnapshot {
+  /** Links per dotted field, root first; fields ancestors-first, `*.length` last. */
+  fields: Map<string, PathLink[]>;
+  /** Snapshot-time slots of every array a path passes through (length edits and writes past the end). */
+  arrays: Map<unknown[], unknown[]>;
+}
+
+/** Dotted (nested) field captures, keyed by the snapshot they belong to. */
+const nestedSnapshots = new WeakMap<object, NestedSnapshot>();
+
+const isUnsafeSegment = (seg: string) => seg === '__proto__' || seg === 'constructor' || seg === 'prototype';
+const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
+// Ancestors before descendants (a detached ancestor value is then copied, not
+// aliased, when a descendant is materialized), and an array `length` after the
+// indices it bounds (restoring an index past the original end re-grows the array).
+const fieldOrder = (field: string) => (field.endsWith('.length') ? 1000 : 0) + (parseFieldPath(field)?.length ?? 0);
+
+function captureLinks(row: object, path: readonly string[], arrays: Map<unknown[], unknown[]>): PathLink[] {
+  const links: PathLink[] = [];
+  let cur: unknown = row;
+  for (let i = 0; i < path.length; i++) {
+    const key = path[i];
+    if (cur === null || typeof cur !== 'object' || isUnsafeSegment(key)) break;
+    if (i > 0 && Array.isArray(cur) && !arrays.has(cur)) arrays.set(cur, cur.slice());
+    const parent = cur as Record<string, unknown>;
+    cur = parent[key];
+    links.push({ parent, key, value: cur, had: key in parent, own: hasOwn(parent, key), leaf: i === path.length - 1 });
+  }
+  return links;
+}
+
+/**
+ * Whether a link no longer holds its snapshot-time state (value, or own-property
+ * presence). A throwing getter (a derived field whose source is mid-edit) counts
+ * as changed, so callers carry on instead of aborting a rollback.
+ */
+function linkChanged(l: PathLink): boolean {
+  try {
+    return hasOwn(l.parent, l.key) !== l.own || (l.had && !Object.is(l.parent[l.key], l.value));
+  } catch {
+    return true;
+  }
+}
+/** Whether slot `i` differs in presence (hole vs element) or value (`Object.is`, NaN-safe). */
+const slotChanged = (arr: unknown[], slots: unknown[], i: number) =>
+  i in arr !== i in slots || !Object.is(arr[i], slots[i]);
+function arrayChanged(arr: unknown[], slots: unknown[]): boolean {
+  try {
+    if (arr.length !== slots.length) return true;
+    for (let i = 0; i < slots.length; i++) if (slotChanged(arr, slots, i)) return true;
+    return false;
+  } catch {
+    return true; // a throwing index getter — see linkChanged
+  }
+}
+
+/** Put an array back to its snapshot-time slots, holes included. */
+function restoreArray(arr: unknown[], slots: unknown[]): void {
+  if (!arrayChanged(arr, slots)) return;
+  try {
+    arr.length = slots.length;
+    for (let i = 0; i < slots.length; i++) {
+      if (!slotChanged(arr, slots, i)) continue;
+      if (i in slots) arr[i] = slots[i];
+      else delete arr[i];
+    }
+  } catch {
+    /* frozen / non-writable array — an edit could not have changed it */
+  }
+}
+
+/** Whether any captured array or hop changed — container identity included (detach). */
+function nestedChanged(nested: NestedSnapshot): boolean {
+  for (const [arr, slots] of nested.arrays) if (arrayChanged(arr, slots)) return true;
+  for (const links of nested.fields.values()) if (links.some(linkChanged)) return true;
+  return false;
+}
+
+/**
+ * Whether a captured field's value (or presence) differs when read along `row`'s
+ * current path. Compares values only, so a getter returning a fresh container
+ * object each read does not count as a change.
+ */
+function fieldValueChanged(row: unknown, links: PathLink[]): boolean {
+  let cur = row;
+  try {
+    for (let i = 0; i < links.length; i++) {
+      const l = links[i];
+      if (cur === null || typeof cur !== 'object') return true;
+      const present = l.key in cur;
+      const value = (cur as Record<string, unknown>)[l.key];
+      if (i === links.length - 1) return present !== l.had || !Object.is(value, l.value);
+      cur = value;
+    }
+  } catch {
+    return true; // a throwing getter — see linkChanged
+  }
+  return false;
+}
+
+/**
+ * Snapshot a row before an edit session: a shallow copy, plus every hop along each
+ * dotted `field` (parent, key, value, presence). Writes to nested fields
+ * (`writeCellField`) mutate the shared containers in place, so the shallow copy
+ * alone cannot restore them (#758). Plain fields pay nothing beyond the shallow copy.
+ */
+export function createRowSnapshot<T>(row: T, fields: readonly string[]): T {
+  const snapshot = { ...row };
+  const captured = new Map<string, PathLink[]>();
+  const arrays = new Map<unknown[], unknown[]>();
+  for (const field of [...fields].sort((a, b) => fieldOrder(a) - fieldOrder(b))) {
+    const path = parseFieldPath(field);
+    // A literal own key containing a dot wins over traversal (readCellField) — already copied.
+    if (!path || hasOwn(row as object, field)) continue;
+    try {
+      captured.set(field, captureLinks(row as object, path, arrays));
+    } catch {
+      // A throwing getter on the path (often a display-only field rendered via
+      // `valueAccessor`) — skip it rather than block the edit from opening.
+    }
+  }
+  if (captured.size) nestedSnapshots.set(snapshot as object, { fields: captured, arrays });
+  return snapshot;
+}
+
+/**
+ * Put a changed hop back in its original parent: drop an own property the edit
+ * added (including one shadowing an inherited value), then reassign if needed —
+ * through an inherited setter when there is one.
+ */
+function restoreLink(l: PathLink): void {
+  if (!linkChanged(l)) return;
+  // A derived getter-only field (e.g. `name.full`) throws on assignment; it is
+  // not editable, and matches again once its source fields are restored.
+  try {
+    if (!l.own && hasOwn(l.parent, l.key)) delete l.parent[l.key];
+    if (l.had && ((l.own && !hasOwn(l.parent, l.key)) || !Object.is(l.parent[l.key], l.value))) {
+      l.parent[l.key] = l.value;
+    }
+  } catch {
+    /* not writable — nothing an edit could have changed */
+  }
+}
+
+/**
+ * Restore `current` in place from a {@link createRowSnapshot} snapshot. Each
+ * changed hop is written back (or a newly added key deleted) inside the objects
+ * that held it at snapshot time — never along the current path, which may now
+ * lead into a replacement object. Unchanged (frozen, shared) objects are never
+ * written. The caller must invalidate the row's accessor cache.
+ */
+export function restoreRowSnapshot<T>(current: T, snapshot: T): void {
+  const target = current as Record<string, unknown>;
+  const source = snapshot as Record<string, unknown>;
+  for (const key of Object.keys(source)) target[key] = source[key];
+  const nested = nestedSnapshots.get(source);
+  if (!nested) return;
+  // Root hops (index 0) are covered by the shallow restore above (into `current`).
+  for (const links of nested.fields.values()) links.slice(1).forEach(restoreLink);
+  for (const [arr, slots] of nested.arrays) restoreArray(arr, slots);
+}
+
+function defineData(target: object, key: string, value: unknown): void {
+  const own = Object.getOwnPropertyDescriptor(target, key);
+  // A non-configurable own data property (an array copy's `length`) cannot be
+  // redefined; `target` is always one of our copies, so plain assignment is safe.
+  if (own && !own.configurable) {
+    if (own.writable) (target as Record<string, unknown>)[key] = value;
+    return;
+  }
+  Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
+}
+
+/** The payload copy of snapshot-time container `value`, created once per container. */
+/**
+ * The payload copy of snapshot-time container `value`, created once per container.
+ * Copies own data properties only — accessors are not evaluated (they may throw
+ * mid-edit); captured fields are materialized from their links afterwards.
+ */
+function copyOf(value: object, copies: Map<unknown, object>): Record<string, unknown> {
+  let copy = copies.get(value);
+  if (!copy) {
+    if (Array.isArray(value)) copy = value.slice();
+    else {
+      const data: Record<string, unknown> = {};
+      for (const key of Object.keys(value)) {
+        const desc = Object.getOwnPropertyDescriptor(value, key);
+        // defineData, not assignment: an own `__proto__` key (JSON data) must stay data.
+        if (desc && 'value' in desc) defineData(data, key, desc.value);
+      }
+      copy = data;
+    }
+    copies.set(value, copy);
+  }
+  return copy as Record<string, unknown>;
+}
+
+/** Rebuild one captured path inside the payload `root`, from its snapshot-time hops. */
+function rebuildPath(root: Record<string, unknown>, links: PathLink[], copies: Map<unknown, object>) {
+  let container = root;
+  for (const l of links) {
+    const descend = !l.leaf && l.value !== null && typeof l.value === 'object';
+    // An object-valued leaf reuses the payload copy another path made of it.
+    const value = descend ? copyOf(l.value as object, copies) : (copies.get(l.value) ?? l.value);
+    if (l.had) defineData(container, l.key, value);
+    else if (hasOwn(container, l.key)) delete container[l.key];
+    if (!descend) return;
+    container = value as Record<string, unknown>;
+  }
+}
+
+/**
+ * The snapshot as a pre-edit row for event payloads. When any captured hop
+ * changed, returns a copy in which every captured path is rebuilt from plain
+ * copies of its snapshot-time containers, holding the snapshot-time values as own
+ * data properties (absent keys stay absent). The payload neither aliases the
+ * edited objects nor writes to the live row (no setter runs).
+ */
+export function detachRowSnapshot<T>(snapshot: T): T {
+  const nested = nestedSnapshots.get(snapshot as object);
+  if (!nested || !nestedChanged(nested)) return snapshot;
+  const root: Record<string, unknown> = { ...(snapshot as Record<string, unknown>) };
+  // Original container → its copy in the payload.
+  const copies = new Map<unknown, object>();
+  // Traversed arrays are copied from their snapshot-time slots (a later length
+  // edit may have dropped elements no column captures).
+  for (const [arr, slots] of nested.arrays) copies.set(arr, slots.slice());
+  // Allocate every container copy first, so an object-valued leaf on one path
+  // reuses the copy a later path descends into (order-independent aliasing).
+  for (const links of nested.fields.values()) {
+    for (const l of links) {
+      if (!l.leaf && l.value !== null && typeof l.value === 'object') copyOf(l.value, copies);
+    }
+  }
+  for (const links of nested.fields.values()) rebuildPath(root, links, copies);
+  for (const [arr, slots] of nested.arrays) {
+    const copy = copies.get(arr);
+    if (copy) (copy as unknown[]).length = slots.length;
+  }
+  return root as T;
+}
+
+// #endregion
+
 // #region Row Comparison
 
 /**
  * Shallow-compare a snapshot against the current row to detect changes.
- * Returns `true` if any own-property value differs between the two objects.
+ * Returns `true` if any own-property value differs between the two objects,
+ * or — for a {@link createRowSnapshot} snapshot — any nested field value changed.
  */
 export function hasRowChanged<T>(snapshot: T | undefined, current: T): boolean {
   if (!snapshot) return false;
@@ -345,6 +605,10 @@ export function hasRowChanged<T>(snapshot: T | undefined, current: T): boolean {
   for (const key of allKeys) {
     if (snapshotObj[key] !== currentObj[key]) return true;
   }
+  const nested = nestedSnapshots.get(snapshotObj);
+  if (!nested) return false;
+  for (const [arr, slots] of nested.arrays) if (arrayChanged(arr, slots)) return true;
+  for (const links of nested.fields.values()) if (fieldValueChanged(currentObj, links)) return true;
   return false;
 }
 

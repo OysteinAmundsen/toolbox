@@ -131,7 +131,11 @@ export interface RowCommitDetail<TRow = unknown> {
   rowId: string;
   /** Row object reference (current state after edits). */
   row: TRow;
-  /** Snapshot of the row before edits (for comparison). */
+  /**
+   * Snapshot of the row before edits (for comparison). A shallow copy, except that
+   * nested values of dotted column fields (e.g. `address.city`) still show the
+   * pre-edit state when they were edited in place.
+   */
   oldValue: TRow | undefined;
   /** Current row value after edits (same as `row`). */
   newValue: TRow;

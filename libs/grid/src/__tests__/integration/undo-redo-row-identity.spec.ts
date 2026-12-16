@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import '../../index';
+import { resolveCellValue } from '../../lib/core/internal/value-accessor';
 import '../../lib/features/editing';
 import '../../lib/features/filtering';
 import '../../lib/features/multi-sort';
@@ -294,7 +295,7 @@ describe('a cancelled row edit leaves no history behind (#756)', () => {
     expect(undoRedo.getUndoStack()).toHaveLength(1);
   });
 
-  it('removes a cancelled nested-field edit from history only if the rollback restored it', async () => {
+  it('removes a cancelled nested-field edit from history once the rollback restores it (#758)', async () => {
     const grid = document.createElement('tbw-grid') as any;
     grid.gridConfig = {
       columns: [
@@ -315,9 +316,31 @@ describe('a cancelled row edit leaves no history behind (#756)', () => {
     editing.cancelActiveRowEdit();
     await vi.waitFor(() => expect(grid._activeEditRows).toBe(-1));
 
-    // The shallow row snapshot shares `address` (#758), so the cancel may not restore it:
-    // history must then keep the edit, the only remaining way back to 'Oslo'.
-    const restored = grid.getRow('1').address.city === 'Oslo';
-    expect(undoRedo.getUndoStack()).toHaveLength(restored ? 0 : 1);
+    expect(grid.getRow('1').address.city).toBe('Oslo');
+    expect(undoRedo.getUndoStack()).toHaveLength(0);
+  });
+
+  it('refreshes valueAccessor values when undoing a row without identity (#758)', async () => {
+    const grid = document.createElement('tbw-grid') as any;
+    grid.gridConfig = {
+      columns: [
+        { field: 'qty', header: 'Qty', editable: true },
+        { field: 'total', header: 'Total', valueAccessor: ({ row }: any) => row.qty * 10 },
+      ],
+      features: { editing: true, undoRedo: true },
+    };
+    grid.rows = [{ qty: 5 }];
+    document.body.appendChild(grid);
+    await grid.ready();
+    const row = grid._rows[0];
+    const total = grid._columns.find((c: any) => c.field === 'total');
+    expect(resolveCellValue(row, total)).toBe(50);
+
+    const undoRedo = grid.getPluginByName('undoRedo');
+    undoRedo.recordEdit(0, 'qty', 2, 5);
+    undoRedo.undo();
+
+    expect(row.qty).toBe(2);
+    expect(resolveCellValue(row, total)).toBe(20);
   });
 });

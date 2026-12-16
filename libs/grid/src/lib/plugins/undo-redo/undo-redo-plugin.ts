@@ -8,7 +8,7 @@
 import { GridClasses } from '../../core/constants';
 import { NO_TRANSACTION, throwDiagnostic } from '../../core/internal/diagnostics';
 import { FOCUSABLE_EDITOR_SELECTOR } from '../../core/internal/rows';
-import { readCellField, writeCellField } from '../../core/internal/value-accessor';
+import { invalidateAccessorCache, readCellField, writeCellField } from '../../core/internal/value-accessor';
 import { deepEqual } from '../shared/deep-equal';
 import { BaseGridPlugin, type GridElement, type PluginDependency } from '../../core/plugin/base-plugin';
 import type { GridHost } from '../../core/types';
@@ -253,6 +253,7 @@ export class UndoRedoPlugin extends BaseGridPlugin<UndoRedoConfig> {
     if (!row) return;
     this.grid.__sortEpoch = undefined;
     writeCellField(row, action.field, value);
+    invalidateAccessorCache(row);
   }
 
   /**

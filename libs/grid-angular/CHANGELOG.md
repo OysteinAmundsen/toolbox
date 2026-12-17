@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.7.1](https://github.com/OysteinAmundsen/toolbox/compare/grid-angular-2.7.0...grid-angular-2.7.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **grid-angular:** add tbw-prefixed copy/paste/undo/redo/render outputs ([#815](https://github.com/OysteinAmundsen/toolbox/issues/815)) ([#1036](https://github.com/OysteinAmundsen/toolbox/issues/1036)) ([0dec432](https://github.com/OysteinAmundsen/toolbox/commit/0dec432c5824a94ae65364ad8f48e64ebd546416))
+* **grid-angular:** preserve feature plugins on unrelated updates ([#816](https://github.com/OysteinAmundsen/toolbox/issues/816)) ([#1026](https://github.com/OysteinAmundsen/toolbox/issues/1026)) ([38fa309](https://github.com/OysteinAmundsen/toolbox/commit/38fa309401a2b1e698fdf44036dd8cb6447cfc26))
+
 ## [2.7.0](https://github.com/OysteinAmundsen/toolbox/compare/grid-angular-2.6.5...grid-angular-2.7.0) (2026-12-04)
 
 

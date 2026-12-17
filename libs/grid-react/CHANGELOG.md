@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.6.10](https://github.com/OysteinAmundsen/toolbox/compare/grid-react-2.6.9...grid-react-2.6.10) (2026-12-16)
+
+
+### Bug Fixes
+
+* **grid-react:** preserve feature plugin state on unrelated config updates ([#1027](https://github.com/OysteinAmundsen/toolbox/issues/1027)) ([#1028](https://github.com/OysteinAmundsen/toolbox/issues/1028)) ([91cf04a](https://github.com/OysteinAmundsen/toolbox/commit/91cf04a5b2d5a45ce9c9bdbf5bdb97e0a94abd49))
+
 ## [2.6.9](https://github.com/OysteinAmundsen/toolbox/compare/grid-react-2.6.8...grid-react-2.6.9) (2026-12-04)
 
 

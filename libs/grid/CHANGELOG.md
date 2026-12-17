@@ -6,6 +6,28 @@
 
 * **grid:** keep equal single-column sort values in source order instead of inheriting the previous sort order ([#711](https://github.com/OysteinAmundsen/toolbox/issues/711)).
 
+## [3.14.1](https://github.com/OysteinAmundsen/toolbox/compare/grid-3.14.0...grid-3.14.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **clipboard/selection:** leave Ctrl+C and Ctrl+A to text fields inside the grid ([#774](https://github.com/OysteinAmundsen/toolbox/issues/774)) ([#1032](https://github.com/OysteinAmundsen/toolbox/issues/1032)) ([268e4fc](https://github.com/OysteinAmundsen/toolbox/commit/268e4fc3a4246b263b358353060c7c10e080ac9e))
+* **clipboard:** correct text paste quote and newline parsing ([#779](https://github.com/OysteinAmundsen/toolbox/issues/779)) ([#1017](https://github.com/OysteinAmundsen/toolbox/issues/1017)) ([9ae80f2](https://github.com/OysteinAmundsen/toolbox/commit/9ae80f24df87885c9818b4a2f99fecbdf969c160))
+* **context-menu:** restore focus when the menu closes ([#780](https://github.com/OysteinAmundsen/toolbox/issues/780)) ([#1035](https://github.com/OysteinAmundsen/toolbox/issues/1035)) ([f3357e9](https://github.com/OysteinAmundsen/toolbox/commit/f3357e93966bdf2690ada2d0210d1c82c15c821c))
+* **editing/undo-redo:** compare cyclic and binary values ([#1019](https://github.com/OysteinAmundsen/toolbox/issues/1019)) ([#1021](https://github.com/OysteinAmundsen/toolbox/issues/1021)) ([39b146c](https://github.com/OysteinAmundsen/toolbox/commit/39b146ca9c23069dfe7d5baa6bbb0be0eb94cf15))
+* **editing/undo-redo:** restore nested fields and refresh accessor cache on revert ([#758](https://github.com/OysteinAmundsen/toolbox/issues/758)) ([#1034](https://github.com/OysteinAmundsen/toolbox/issues/1034)) ([f60d813](https://github.com/OysteinAmundsen/toolbox/commit/f60d8133894e93bddd99aa5fa6a8472d9df16544))
+* **editing:** include filtered rows in change tracking ([#1014](https://github.com/OysteinAmundsen/toolbox/issues/1014)) ([#1025](https://github.com/OysteinAmundsen/toolbox/issues/1025)) ([523b125](https://github.com/OysteinAmundsen/toolbox/commit/523b1254280fa918601164592b9868df8f90caa7))
+* **editing:** leave Space typed in a grid-mode editor to the editor ([#845](https://github.com/OysteinAmundsen/toolbox/issues/845)) ([#1037](https://github.com/OysteinAmundsen/toolbox/issues/1037)) ([25e1c4f](https://github.com/OysteinAmundsen/toolbox/commit/25e1c4fcded476a22fedb8f392d628187281b72b))
+* **editing:** resolve dirty rows hidden by filtering ([#1014](https://github.com/OysteinAmundsen/toolbox/issues/1014)) ([#1023](https://github.com/OysteinAmundsen/toolbox/issues/1023)) ([96dc50d](https://github.com/OysteinAmundsen/toolbox/commit/96dc50d5ed5eac8bd2e5013a8c41e82b37983c5c))
+* **filtering:** store checked values on first cascading set-filter apply ([#1030](https://github.com/OysteinAmundsen/toolbox/issues/1030)) ([#1033](https://github.com/OysteinAmundsen/toolbox/issues/1033)) ([ad80cc0](https://github.com/OysteinAmundsen/toolbox/commit/ad80cc037d06962298f30543f76f613f729911eb))
+* **grid/tree:** resolve rows under collapsed ancestors ([#1018](https://github.com/OysteinAmundsen/toolbox/issues/1018)) ([#1024](https://github.com/OysteinAmundsen/toolbox/issues/1024)) ([b382031](https://github.com/OysteinAmundsen/toolbox/commit/b3820316dfec582717ab219b23e4269d2c7b8db1))
+* **grid:** commit async sortHandler sorts only on success ([#743](https://github.com/OysteinAmundsen/toolbox/issues/743), [#917](https://github.com/OysteinAmundsen/toolbox/issues/917)) ([#1015](https://github.com/OysteinAmundsen/toolbox/issues/1015)) ([b039d28](https://github.com/OysteinAmundsen/toolbox/commit/b039d28553606b68b2cd715e75fe340c31140c98))
+* **grid:** make touch momentum refresh-rate independent ([#708](https://github.com/OysteinAmundsen/toolbox/issues/708)) ([#1011](https://github.com/OysteinAmundsen/toolbox/issues/1011)) ([3a65574](https://github.com/OysteinAmundsen/toolbox/commit/3a65574da61329cf78b3041a122b633732e0a89f))
+* **grouping-rows/master-detail/pivot/tree:** defer Space to non-form-field custom editors ([#1038](https://github.com/OysteinAmundsen/toolbox/issues/1038)) ([#1039](https://github.com/OysteinAmundsen/toolbox/issues/1039)) ([bbc2d4d](https://github.com/OysteinAmundsen/toolbox/commit/bbc2d4df91c1974766ff6e9703bddfa113c2ab17))
+* **row-drag-drop:** clean up drags when the source detaches ([#795](https://github.com/OysteinAmundsen/toolbox/issues/795)) ([#1020](https://github.com/OysteinAmundsen/toolbox/issues/1020)) ([dee5821](https://github.com/OysteinAmundsen/toolbox/commit/dee5821fe210cb86fcabb54cf0fb735fddd60da4))
+* **undo-redo:** don't apply grid history from text fields or open edits ([#1016](https://github.com/OysteinAmundsen/toolbox/issues/1016)) ([#1041](https://github.com/OysteinAmundsen/toolbox/issues/1041)) ([8b7f4f6](https://github.com/OysteinAmundsen/toolbox/commit/8b7f4f65bb7ac2fce8526a8856228ba0a91ead74))
+* **undo-redo:** remove reverted edits from history ([#756](https://github.com/OysteinAmundsen/toolbox/issues/756)) ([#1010](https://github.com/OysteinAmundsen/toolbox/issues/1010)) ([64bb9b2](https://github.com/OysteinAmundsen/toolbox/commit/64bb9b211e7d9588fa6a5cd35722360742bb46b4))
+
 ## [3.14.0](https://github.com/OysteinAmundsen/toolbox/compare/grid-3.13.1...grid-3.14.0) (2026-12-10)
 
 

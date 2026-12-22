@@ -8,15 +8,17 @@
  *
  * Two videos come out of the same footage:
  *
- *  - `promo-full.mp4` — every scene recording end to end, stream-copied.
+ *  - `promo-full.mp4` — every scene recording end to end.
  *  - `promo-reel.mp4` — the cut you control, assembled from `promo-cut.json`.
  *
  * **`promo-cut.json` is the edit.** It is a plain list of
- * `{scene, in, out}` entries: take that scene's recording from `in` to `out`
- * seconds, and play the entries in array order. Reorder it, retime it, drop
- * entries, or point two entries at different moments of the same recording —
+ * `{scene, clip, in, out}` entries: find that scene's `clip`-th `clip()` window,
+ * take it from `in` to `out` seconds, and play the entries in array order. The
+ * times are relative to the window, so the edit survives a re-record. Reorder
+ * it, retime it, drop entries, or point two entries at the same window —
  * the file is the whole editorial decision, and nothing in it is derived at
- * stitch time.
+ * stitch time. Captions, camera push-ins, playback speed and transitions are
+ * applied here too ({@link EditEntry}), so none of them needs a re-record.
  *
  * It is generated on first run (or with `--init`) from the `clip()` marks the
  * scenes recorded, so the starting point is already a sane assembly: cards
@@ -39,6 +41,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromium } from '@playwright/test';
+import { FPS, FRAME, RAIL, SCALE, TITLE_BAND } from '../apps/docs-e2e/tests/promo/stage.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outputDir = join(root, 'apps/docs-e2e/promo-output');
@@ -69,38 +73,16 @@ const INIT = flag('init');
  *
  * The overlap eats `(n-1) * XFADE` seconds off the total, so a reel runs
  * slightly shorter than the sum of its `in`/`out` spans. Only the reel
- * dissolves — `--full` stays a stream copy, which is the whole reason it can
- * concatenate five minutes of footage in seconds.
+ * dissolves — `--full` is joined with hard cuts.
  */
 const XFADE = FULL ? 0 : Math.max(0, option('xfade', 0.3));
-/** Opening fade up from black and closing fade down to it. */
+/** Closing fade to black. The reel opens cold: a muted autoplay cannot afford a black first frame. */
 const BOOKEND = FULL ? 0 : 0.4;
-/** Output frame size. Matches `video.size` in `playwright.promo.config.ts`. */
-const [WIDTH, HEIGHT] = [1920, 1080];
-/**
- * Width of the control-rail overhang the promo viewport records but never
- * delivers. Must match `RAIL` in `playwright.promo.config.ts`: the rail has to
- * stay on-page and clickable for the scenes, so it is cropped off here instead.
- */
-const RAIL_PX = 312;
-const FPS = 30;
-/**
- * Seconds of recording that follow the last timestamp a test takes, while the
- * fixture attaches the timeline and Playwright closes and flushes the context.
- *
- * Anchoring off the end rather than the start is deliberate. The recording's
- * first frame is not written at page creation but at first paint, so the head
- * offset swings by a second or more between a trivial demo and one that loads
- * 200 rows. The teardown tail does not depend on the page at all, so
- * `duration - spanMs - TAIL_S` recovers the head for each video individually.
- *
- * Measured across scenes at ~1.85s. Only `--init` depends on it: once the edit
- * list holds real timestamps, they are used as written. If a *freshly
- * generated* list lands on the caption after the one it should show, this is
- * the number to re-measure.
- */
-const TAIL_S = 1.85;
-
+const { width: WIDTH, height: HEIGHT } = FRAME;
+/** Device pixels of control rail to crop off the right of every recording. */
+const RAIL_PX = RAIL * SCALE;
+/** Seconds into a shot before its caption starts to rise, so it clears the dissolve. */
+const CAPTION_IN = 0.2;
 const target = join(outputDir, FULL ? 'promo-full.mp4' : 'promo-reel.mp4');
 
 // #endregion
@@ -136,7 +118,7 @@ interface ClipMark {
 }
 interface Timeline {
   title: string;
-  spanMs: number;
+  readyMs: number;
   marks: ClipMark[];
 }
 
@@ -144,14 +126,38 @@ interface Timeline {
 
 // #region The edit list
 
+interface Zoom {
+  /** Final magnification. Past ~1.35 the upscale starts to show. */
+  scale: number;
+  /** What to hold in place, as a fraction of the stage: `0,0` top left, `1,1` bottom right. */
+  x: number;
+  y: number;
+  /** Seconds of played time before the push starts, and how long it takes. */
+  at?: number;
+  over?: number;
+}
+
 /** One shot: a span of one scene's recording. Array order is playback order. */
 interface EditEntry {
   /** Test title, without the `@promo` tag. Matched against `report.json`. */
   scene: string;
-  /** Mark-in, in seconds into that scene's `video.webm`. */
+  /** Which of the scene's `clip()` windows, in recording order. Defaults to the first. */
+  clip?: number;
+  /** Mark-in, in seconds from the start of that window. */
   in: number;
-  /** Mark-out, in seconds into that scene's `video.webm`. */
+  /** Mark-out, in seconds from the start of that window. */
   out: number;
+  /**
+   * Text composited over the shot. A trailing `— usually …` is set apart as a
+   * struck-out tag followed by "free".
+   */
+  caption?: string;
+  /** Playback rate. `1.4` tightens a shot whose pauses drag; the default is 1. */
+  speed?: number;
+  /** Camera push-in. */
+  zoom?: Zoom;
+  /** How this shot arrives: any ffmpeg `xfade` transition. Defaults to `fade`. */
+  transition?: string;
   /** Free text for whoever edits the file. Printed while cutting; never rendered. */
   note?: string;
   /** Park an entry without deleting it, so its timings survive for later. */
@@ -165,11 +171,15 @@ interface EditList {
 
 /** A resolved span of a source video, ready to cut. */
 interface Segment {
-  scene: string;
   note: string;
   video: string;
   from: number;
   to: number;
+  speed: number;
+  zoom?: Zoom;
+  transition: string;
+  /** Caption windows, in seconds of played time. */
+  captions: { text: string; from: number; to: number }[];
 }
 
 /** Everything the report knows about one recorded scene. */
@@ -239,15 +249,14 @@ function deriveEditList(scenes: Scene[]): EditList {
 
   for (const scene of scenes) {
     if (!scene.timeline?.marks?.length) continue;
-    const window = windowMapper(scene);
-    for (const mark of scene.timeline.marks) {
-      const { from, to } = window(mark);
+    for (const [clip, mark] of scene.timeline.marks.entries()) {
       entries.push({
         rank: rank[mark.role],
         scene: scene.title,
-        in: round(from),
-        out: round(to),
-        note: mark.label || `[${mark.role} card]`,
+        ...(clip ? { clip } : {}),
+        in: 0,
+        out: round((mark.endMs - mark.startMs) / 1000),
+        ...(mark.label ? { caption: mark.label } : { note: `[${mark.role} card]` }),
         ...(mark.reel === false ? { skip: true } : {}),
       });
     }
@@ -256,25 +265,11 @@ function deriveEditList(scenes: Scene[]): EditList {
   entries.sort((a, b) => a.rank - b.rank);
   return {
     $comment:
-      'The promo edit. Array order is playback order; in/out are seconds into that scene’s video.webm. ' +
+      'The promo edit. Array order is playback order; in/out are seconds into that scene’s clip() window, ' +
+      'so the edit survives a re-record. Optional per shot: caption, speed, zoom, transition, skip. ' +
       'Edit freely — `bun run promo:stitch` reads this file as written. ' +
       '`--init` regenerates it from the recorded clip() marks and discards manual changes.',
     sequence: entries.map(({ rank: _rank, ...entry }) => entry),
-  };
-}
-
-/**
- * Map a scene's recorded milliseconds onto its video's seconds.
- *
- * Both ends of the file extend past what the test measured, and only the tail
- * is predictable — see {@link TAIL_S}.
- */
-function windowMapper(scene: Scene) {
-  const duration = durationOf(ffmpeg, scene.video);
-  const lead = scene.timeline ? duration - scene.timeline.spanMs / 1000 - TAIL_S : 0;
-  return (mark: ClipMark) => {
-    const from = Math.max(0, Math.min(duration, lead + mark.startMs / 1000));
-    return { from, to: Math.max(from + 0.2, Math.min(duration, lead + mark.endMs / 1000)) };
   };
 }
 
@@ -339,14 +334,19 @@ if (FULL) {
    * later, which reads as a stutter.
    */
   for (const scene of scenes) {
-    const duration = durationOf(ffmpeg, scene.video);
-    const intro = scene.timeline?.marks.find((m) => m.role === 'intro');
+    const marks = scene.timeline?.marks ?? [];
+    const intro = marks.find((m) => m.role === 'intro');
+    const from = (intro?.startMs ?? scene.timeline?.readyMs ?? 0) / 1000;
     segments.push({
-      scene: scene.title,
       note: scene.title,
       video: scene.video,
-      from: intro ? windowMapper(scene)(intro).from : 0,
-      to: duration,
+      from,
+      to: durationOf(ffmpeg, scene.video),
+      speed: 1,
+      transition: 'fade',
+      captions: marks
+        .filter((m) => m.label)
+        .map((m) => ({ text: m.label, from: m.startMs / 1000 - from, to: m.endMs / 1000 - from })),
     });
   }
 } else {
@@ -381,20 +381,35 @@ if (FULL) {
     }
     // A zero or inverted span is an editing slip, not something to render.
     if (!(entry.out > entry.in)) {
-      console.warn(`! skipping "${entry.note ?? entry.scene}": out (${entry.out}) is not after in (${entry.in}).`);
+      console.warn(
+        `! skipping "${entry.caption ?? entry.note ?? entry.scene}": out (${entry.out}) is not after in (${entry.in}).`,
+      );
       continue;
     }
+    const mark = scene.timeline?.marks[entry.clip ?? 0];
+    if (!mark) {
+      unknown.add(`${entry.scene} (clip ${entry.clip ?? 0})`);
+      continue;
+    }
+    const speed = entry.speed ?? 1;
     segments.push({
-      scene: entry.scene,
-      note: entry.note ?? '',
+      note: entry.caption ?? entry.note ?? '',
       video: scene.video,
-      from: entry.in,
-      to: entry.out,
+      from: mark.startMs / 1000 + entry.in,
+      to: mark.startMs / 1000 + entry.out,
+      speed,
+      zoom: entry.zoom,
+      transition: entry.transition ?? 'fade',
+      captions: entry.caption
+        ? [{ text: entry.caption, from: CAPTION_IN, to: (entry.out - entry.in) / speed + 1 }]
+        : [],
     });
   }
 
   if (unknown.size) {
-    console.warn(`! ${unknown.size} entr${unknown.size === 1 ? 'y' : 'ies'} name a scene that is not in the report:`);
+    console.warn(
+      `! ${unknown.size} entr${unknown.size === 1 ? 'y' : 'ies'} name a scene or clip that is not in the report:`,
+    );
     for (const title of unknown) console.warn(`    ${title}`);
     console.warn('  Renamed a test? Fix the "scene" field, or re-derive with --init.');
   }
@@ -409,7 +424,8 @@ if (!segments.length) {
 
 // #region Cut
 
-const durations = segments.map((s) => s.to - s.from);
+/** Played seconds per shot, after speed. */
+const durations = segments.map((s) => (s.to - s.from) / s.speed);
 
 rmSync(workDir, { recursive: true, force: true });
 mkdirSync(workDir, { recursive: true });
@@ -421,19 +437,17 @@ console.log(
 );
 const parts: string[] = [];
 
+const captionImages = await renderCaptions([...new Set(segments.flatMap((s) => s.captions.map((c) => c.text)))]);
+
 for (const [i, segment] of segments.entries()) {
   const length = durations[i];
   const from = segment.from;
 
-  // Two-stage seek: a fast keyframe seek on the input, then an exact one on the
-  // output. Input-only seeking snaps to the nearest keyframe, which in a
+  // Two-stage seek: a fast keyframe seek on the input, then an exact one in the
+  // filter graph. Input-only seeking snaps to the nearest keyframe, which in a
   // screencast can be seconds away.
   const coarse = Math.max(0, from - 3);
   const part = join(workDir, `seg-${String(i).padStart(2, '0')}.mp4`);
-  // Drop the control-rail overhang the promo viewport carries — see RAIL_PX.
-  const crop = `crop=in_w-${RAIL_PX}:in_h:0:0`;
-  const scale = `scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease`;
-  const pad = `pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=#06080c`;
   const cut = spawnSync(
     ffmpeg,
     [
@@ -444,20 +458,21 @@ for (const [i, segment] of segments.entries()) {
       coarse.toFixed(3),
       '-i',
       segment.video,
-      '-ss',
-      (from - coarse).toFixed(3),
+      ...segment.captions.flatMap((c) => [
+        '-loop',
+        '1',
+        '-framerate',
+        String(FPS),
+        '-i',
+        captionImages.get(c.text) as string,
+      ]),
+      '-filter_complex',
+      shotFilter(segment, from - coarse),
+      '-map',
+      '[out]',
       '-t',
       length.toFixed(3),
-      // Normalise everything so the concat demuxer can stream-copy the parts.
-      '-vf',
-      `${crop},${scale},${pad},fps=${FPS},format=yuv420p`,
-      '-c:v',
-      'libx264',
-      '-preset',
-      'veryfast',
-      '-crf',
-      '19',
-      '-an',
+      ...encode(14, 'veryfast'),
       part,
     ],
     { stdio: 'inherit' },
@@ -470,6 +485,102 @@ for (const [i, segment] of segments.entries()) {
   );
 }
 
+/** Encoder settings shared by the parts and the final render. */
+function encode(crf: number, preset: string): string[] {
+  const bt709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'];
+  return ['-c:v', 'libx264', '-preset', preset, '-crf', String(crf), '-pix_fmt', 'yuv420p', ...bt709, '-an'];
+}
+
+/**
+ * The filter graph for one shot: trim, crop the rail, retime, push in, caption.
+ *
+ * The caption goes on last, so a push-in never moves or crops it. `skipS` is
+ * what the coarse input seek left to discard.
+ */
+function shotFilter(segment: Segment, skipS: number): string {
+  const { speed, zoom, captions } = segment;
+  const spanS = segment.to - segment.from;
+  const steps = [
+    `trim=start=${skipS.toFixed(3)}:duration=${spanS.toFixed(3)}`,
+    `setpts=(PTS-STARTPTS)/${speed}`,
+    `fps=${FPS}`,
+    // Drop the control-rail overhang the promo viewport carries — see RAIL_PX.
+    `crop=in_w-${RAIL_PX}:in_h:0:0`,
+  ];
+  // The recorder writes untagged BT.601; players assume BT.709 at this size.
+  steps.push(`scale=${WIDTH}:${HEIGHT}:in_color_matrix=bt601:out_color_matrix=bt709`, 'format=yuv444p');
+
+  const graph: string[] = [];
+  if (zoom) {
+    const { scale, x, y, at = 0.35, over = 0.9 } = zoom;
+    // Feature shots carry the title band, which stays put; cards fill the frame.
+    const band = captions.length ? TITLE_BAND * SCALE : 0;
+    const height = HEIGHT - band;
+    const ease = `st(0,clip((on/${FPS}-${at})/${over},0,1));1+${(scale - 1).toFixed(4)}*ld(0)*ld(0)*(3-2*ld(0))`;
+    // zoompan crops on whole input pixels, so it is fed twice the output size to
+    // keep a slow push from visibly stepping.
+    const push =
+      `crop=${WIDTH}:${height}:0:${band},scale=${WIDTH * 2}:${height * 2},` +
+      `zoompan=z='${ease}':x='(iw-iw/zoom)*${x}':y='(ih-ih/zoom)*${y}':d=1:s=${WIDTH}x${height}:fps=${FPS}`;
+    graph.push(
+      band
+        ? `[0:v]${steps.join(',')},split[top][stage];[top]crop=${WIDTH}:${band}:0:0[top];` +
+            `[stage]${push}[stage];[top][stage]vstack[v0]`
+        : `[0:v]${steps.join(',')},${push}[v0]`,
+    );
+  } else {
+    graph.push(`[0:v]${steps.join(',')}[v0]`);
+  }
+  captions.forEach((c, i) => {
+    const [start, end] = [c.from.toFixed(3), c.to.toFixed(3)];
+    graph.push(
+      `[${i + 1}:v]scale=out_color_matrix=bt709,format=yuva444p,` +
+        `fade=t=in:st=${start}:d=0.25:alpha=1,fade=t=out:st=${end}:d=0.2:alpha=1[c${i}]`,
+      `[v${i}][c${i}]overlay=x=0:y='26*pow(1-clip((t-${start})/0.4,0,1),3)':format=yuv444:shortest=1[v${i + 1}]`,
+    );
+  });
+  graph.push(`[v${captions.length}]setsar=1,format=yuv420p[out]`);
+  return graph.join(';');
+}
+
+/**
+ * Render each caption to a full-frame transparent PNG.
+ *
+ * Done in the browser rather than with ffmpeg's `drawtext`, which has no
+ * strikethrough or rounded boxes and needs a font file spelled out per platform.
+ */
+async function renderCaptions(texts: string[]): Promise<Map<string, string>> {
+  const images = new Map<string, string>();
+  if (!texts.length) return images;
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } });
+  await page.setContent(`<style>
+    body { margin: 0; height: 100vh; display: flex; align-items: flex-end; justify-content: center;
+      font: 700 46px/1.2 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: -0.02em; }
+    p { margin: 0 0 38px; display: flex; align-items: center; gap: 24px; padding: 15px 34px 17px; border-radius: 22px;
+      color: #fff; background: rgba(9, 12, 18, 0.94); border: 1.5px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 16px 44px rgba(0, 0, 0, 0.55); white-space: nowrap; }
+    s { font-size: 32px; font-weight: 550; letter-spacing: -0.01em; color: rgba(255, 255, 255, 0.55);
+      text-decoration: line-through 3px rgba(255, 119, 67, 0.95); }
+    mark { font-size: 32px; padding: 3px 16px 5px; border-radius: 12px; background: #ff7743; color: #14100d; }
+    [hidden] { display: none; }
+  </style><p><b></b><s></s><mark>free</mark></p>`);
+  for (const [i, text] of texts.entries()) {
+    const file = join(workDir, `caption-${String(i).padStart(2, '0')}.png`);
+    await page.evaluate((caption) => {
+      const [, main, tag] = /^(.*?)\s+—\s+(usually .*)$/.exec(caption) ?? [null, caption, ''];
+      const strike = document.querySelector('s') as HTMLElement;
+      (document.querySelector('b') as HTMLElement).textContent = main;
+      strike.textContent = tag;
+      strike.hidden = !tag;
+      (document.querySelector('mark') as HTMLElement).hidden = !tag;
+    }, text);
+    await page.screenshot({ path: file, omitBackground: true });
+    images.set(text, file);
+  }
+  await browser.close();
+  return images;
+}
 /** Hard cuts, stream-copied. Fast enough to be the only option for `--full`. */
 function joinByCut(): number {
   const listPath = join(workDir, 'concat.txt');
@@ -499,7 +610,7 @@ function joinByCut(): number {
 }
 
 /**
- * Dissolve between clips, and open and close on black.
+ * Dissolve between clips, and close on black.
  *
  * `xfade` overlaps a pair at a time, so the chain has to carry a running offset
  * measured on the *composite* — each transition starts one dissolve before the
@@ -514,11 +625,13 @@ function joinByDissolve(): number {
   let offset = 0;
   for (let i = 1; i < parts.length; i++) {
     offset += lengths[i - 1] - XFADE;
-    chain.push(`[${stream}][${i}:v]xfade=transition=fade:duration=${XFADE}:offset=${offset.toFixed(3)}[x${i}]`);
+    chain.push(
+      `[${stream}][${i}:v]xfade=transition=${segments[i].transition}:duration=${XFADE}:offset=${offset.toFixed(3)}[x${i}]`,
+    );
     stream = `x${i}`;
   }
   const total = offset + lengths[lengths.length - 1];
-  chain.push(`[${stream}]fade=t=in:st=0:d=${BOOKEND},fade=t=out:st=${(total - BOOKEND).toFixed(3)}:d=${BOOKEND}[v]`);
+  chain.push(`[${stream}]fade=t=out:st=${(total - BOOKEND).toFixed(3)}:d=${BOOKEND}[v]`);
 
   const render = spawnSync(
     ffmpeg,
@@ -531,15 +644,7 @@ function joinByDissolve(): number {
       chain.join(';'),
       '-map',
       '[v]',
-      '-c:v',
-      'libx264',
-      '-preset',
-      'veryfast',
-      '-crf',
-      '19',
-      '-pix_fmt',
-      'yuv420p',
-      '-an',
+      ...encode(17, 'medium'),
       '-movflags',
       '+faststart',
       target,

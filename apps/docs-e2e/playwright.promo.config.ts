@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 import { dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
+import { SCALE, VIEWPORT } from './tests/promo/stage';
 
 const _dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = 4450;
@@ -21,41 +22,11 @@ const ASTRO_CLI = resolve(_dirname, '../../node_modules/astro/bin/astro.mjs');
 process.env.PW_PROMO_OVERLAY = '1';
 
 /**
- * The recording resolution, and the CSS viewport that produces it.
- *
- * The demos are authored for a docs page — a 350px-tall grid inside a 1080px
- * frame reads as a screenshot of a spec, not as a product. So the viewport is
- * deliberately *small*: at 1280x720 every element occupies 1.5× more of the
- * frame than it would at 1920x1080, and `tools/stitch-promo.ts` upscales the
- * clips to 1080p on the way into the reel.
- *
- * `video.size` MUST match the viewport. Playwright does not scale the screencast
- * up to a larger `video.size` — it pastes the 1280x720 capture into the top-left
- * of the bigger canvas and leaves the rest grey. `deviceScaleFactor` does not
- * change that; it only sharpens the raster that gets captured.
- *
- * Both have to be declared on the *project* as well as the top-level `use`,
- * because `devices['Desktop Chrome']` pins a project-level 1280x720 viewport at
- * `deviceScaleFactor: 1`, and project-level `use` always wins.
- *
- * The width is 1280 plus the 312px control rail. Scenes have to be able to
- * click the demo controls, so the rail cannot be hidden or moved off-screen —
- * it is parked in the overhang instead, and `tools/stitch-promo.ts` crops the
- * same 312px away. The delivered frame is a clean 1280x720 of grid only.
+ * Headless by default: the capture is only exactly 1920x1080 (plus rail) when
+ * the window has no browser chrome eating into it. `PROMO_HEADED=1` shows the
+ * browser for debugging a scene; do not cut a reel from that run.
  */
-const RAIL = 312;
-const VIEWPORT = { width: 1280 + RAIL, height: 720 };
-const SCALE = 1.5;
-const VIDEO = { ...VIEWPORT };
-
-/**
- * Watch the run by default — seeing the browser drive itself is half the point
- * of the promo suite. Set `PROMO_HEADLESS=1` (or run on CI) when you want the
- * frame guaranteed at exactly 1920x1080: a headed window is clamped to the host
- * display, so on a smaller screen the page renders smaller and the clip is
- * upscaled to `video.size`.
- */
-const HEADLESS = process.env.PROMO_HEADLESS === '1' || !!process.env.CI;
+const HEADLESS = process.env.PROMO_HEADED !== '1' || !!process.env.CI;
 
 export default defineConfig({
   testDir: resolve(_dirname, 'tests'),
@@ -75,8 +46,9 @@ export default defineConfig({
       use: {
         ...devices['Desktop Chrome'],
         ...(process.env.CI ? { channel: 'chrome' as const } : {}),
-        viewport: VIEWPORT,
-        deviceScaleFactor: SCALE,
+        // The frame is set by the browser flags below; see SCALE in tests/promo/stage.ts.
+        viewport: null,
+        deviceScaleFactor: undefined,
       },
     },
   ],
@@ -84,18 +56,22 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${PORT}`,
     headless: HEADLESS,
-    viewport: VIEWPORT,
-    deviceScaleFactor: SCALE,
-    // Per-protocol-call delay. Kept modest because it is also the frame time for
-    // `glidePointer()` — crank it up and every cursor glide becomes glacial.
-    // Scene pacing belongs in `beat()` / `clip()`.
+    colorScheme: 'dark',
     launchOptions: {
-      slowMo: 60,
-      // Put the window somewhere predictable and size it to the device-pixel
-      // frame so the browser chrome does not eat into the recorded area.
-      args: HEADLESS ? [] : ['--window-position=0,0', `--window-size=${VIDEO.width},${VIDEO.height}`],
+      // Per-protocol-call delay, and therefore the frame time of
+      // `glidePointer()`. One video frame: any slower and the cursor visibly hops.
+      // Scene pacing belongs in `beat()` / `clip()`.
+      slowMo: 16,
+      args: [
+        `--force-device-scale-factor=${SCALE}`,
+        `--window-size=${VIEWPORT.width},${VIEWPORT.height}`,
+        '--window-position=0,0',
+      ],
+      // Headless hides scrollbars; the grid's own is what shows how far a fling travelled.
+      ignoreDefaultArgs: ['--hide-scrollbars'],
     },
-    video: { mode: 'on', size: VIDEO },
+    // Recorded by the promo fixture instead — see tests/promo/fixture.ts.
+    video: 'off',
     screenshot: 'off',
     trace: 'off',
   },

@@ -118,7 +118,7 @@ import '@toolbox-web/grid/features/selection';
         { field: 'volume', header: 'Volume', type: 'number' as const, width: 90, sortable: true,
           format: (v: number) => (v / 1_000_000).toFixed(1) + 'M' },
         { field: 'marketCap', header: 'Mkt Cap', type: 'number' as const, width: 85, sortable: true,
-          format: (v: number) => v >= 1_000 ? `$${(v / 1_000).toFixed(1)}T` : `$${v}B` },
+          format: (v: number) => v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(2)}T` : `$${Math.round(v / 1_000)}B` },
         { field: 'pe', header: 'P/E', type: 'number' as const, width: 60, sortable: true,
           format: (v: number) => v.toFixed(1) },
         { field: '_52wRange', header: '52w Range', width: 180, sortable: false,

@@ -10,14 +10,14 @@ import { writeFile } from 'fs/promises';
  * helpers here — so the same specs run at full speed in CI and slowly on camera.
  *
  * Two artefacts come out of a promo run:
- *  - the **video**, recorded by Playwright, covering the whole test; and
+ *  - the **video**, recorded by `./fixture`, covering the whole test; and
  *  - the **timeline** ({@link clip}) — the `{label, startMs, endMs}` windows
  *    marking the money shots inside that video.
  *
- * `tools/stitch-promo.ts` reads the timeline to cut a ~45 s reel (or a ~110 s
- * social cut) out of several minutes of footage. A scene without a `clip()`
- * contributes nothing to either of those; `--full` needs no timeline and
- * concatenates every recording regardless.
+ * `tools/stitch-promo.ts` reads the timeline to cut a reel out of several
+ * minutes of footage, and composites each clip's label over it as a caption. A
+ * scene without a `clip()` contributes nothing to the reel; `--full` includes
+ * every recording regardless.
  */
 export const PROMO = process.env.PW_PROMO_OVERLAY === '1';
 
@@ -52,25 +52,26 @@ export interface ClipMark extends Required<Omit<ClipOptions, 'holdMs' | 'leadMs'
 
 interface Timeline {
   startedAt: number;
-  /** Wall-clock span of the whole test — the stitcher uses it to align marks to the video. */
-  spanMs: number;
+  /** When the demo was first on screen. `--full` starts here to skip the page load. */
+  readyMs: number;
   marks: ClipMark[];
 }
 
 const timelines = new WeakMap<Page, Timeline>();
 
 /**
- * Anchor the timeline to (approximately) the first recorded video frame.
- *
- * Playwright starts the screencast when the page is created and exposes no
- * timestamp for it, so the promo fixture calls this as early as it can. The
- * residual lead-in is recovered in the stitcher from the real video duration:
- * `lead = duration - spanMs - tail`.
+ * Zero the timeline. Called by the promo fixture the moment the screencast
+ * starts, so every mark is an offset into the video file itself.
  */
 export function markPageStart(page: Page) {
-  if (PROMO) timelines.set(page, { startedAt: Date.now(), spanMs: 0, marks: [] });
+  if (PROMO) timelines.set(page, { startedAt: Date.now(), readyMs: 0, marks: [] });
 }
 
+/** Note that the demo is on screen. Called by `openDemo`. */
+export function markPageReady(page: Page) {
+  const timeline = timelines.get(page);
+  if (timeline) timeline.readyMs = Date.now() - timeline.startedAt;
+}
 /**
  * Attach the recorded windows to the test result so the stitcher can find them.
  * Called by the promo fixture; specs never call this directly.
@@ -78,7 +79,6 @@ export function markPageStart(page: Page) {
 export async function attachPromoTimeline(page: Page, testInfo: TestInfo) {
   const timeline = timelines.get(page);
   if (!PROMO || !timeline) return;
-  timeline.spanMs = Date.now() - timeline.startedAt;
   // Attach by `path`, not `body`: the JSON reporter inlines a body attachment as
   // base64 and omits `path` entirely, and the stitcher resolves everything —
   // video included — through `path`.
@@ -88,7 +88,7 @@ export async function attachPromoTimeline(page: Page, testInfo: TestInfo) {
 }
 
 /**
- * Mark the *money shot* of a scene and narrate it.
+ * Mark the *money shot* of a scene.
  *
  * Wrap the single interaction whose visible result sells the feature — the sort
  * flipping the column, rows collapsing under a filter, the table morphing into
@@ -114,10 +114,15 @@ export async function clip<T>(page: Page, label: string | ClipOptions, body: () 
   const opts: ClipOptions = typeof label === 'string' ? { label } : label;
   const timeline = timelines.get(page);
 
+  // The label is composited by the stitcher, not drawn here: burned in, it could
+  // not survive a camera push-in and rewording it would mean re-recording. So
+  // the frame has to be clear of `say()` narration before the window opens.
+  await setCaption(page, null);
+  await beat(page, 200);
+
   // The lead-in is inside the window on purpose: the caption needs to be
   // readable before the action starts, and a window barely longer than the
   // gesture leaves the editor nothing to trim into.
-  if (opts.label) await setCaption(page, opts.label);
   const startMs = Date.now();
   await beat(page, opts.leadMs ?? 600);
 
@@ -201,7 +206,8 @@ export async function installOverlay(page: Page) {
         body {
           margin: 0; padding: 0; min-height: 100vh;
           display: flex; flex-direction: column;
-          background: radial-gradient(130% 120% at 50% -10%, #1d2635 0%, #0a0d14 55%, #06080c 100%);
+          /* Demo stylesheets set their own page background. */
+          background: radial-gradient(130% 120% at 50% -10%, #1d2635 0%, #0a0d14 55%, #06080c 100%) !important;
           font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
         }
         /*
@@ -228,7 +234,8 @@ export async function installOverlay(page: Page) {
            * horizontal overflow the virtualization and pinned-column scenes
            * depend on. Scenes that narrow the demo centre it themselves.
            */
-          margin: 0; padding: 18px 22px 22px;
+          /* The bottom band is where the stitcher puts the caption. Keep the grid out of it. */
+          margin: 0; padding: 14px 22px 92px;
           /*
            * The inspector rail lives in the 312px overhang that the stitcher
            * crops away, so it never reaches the delivered frame. It cannot
@@ -248,10 +255,19 @@ export async function installOverlay(page: Page) {
          * below — rather than edge-to-edge table.
          */
         body > :not(.tbw-promo-root):not(.tbw-promo-title):not([popover]):not(dialog):not([class^='tbw-']) tbw-grid {
-          flex: 0 1 auto; height: 100%; min-height: 0; max-height: 560px;
+          flex: 0 1 auto; height: 100%; min-height: 0; max-height: 562px;
           border-radius: 10px; overflow: hidden;
           box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
         }
+        /* Page chrome of the docs site, not of the grid. No scene clicks it. */
+        .demo-toolbar, .responsive-status { display: none !important; }
+        /*
+         * Idle header icons cost more width than the labels they sit beside, and
+         * at this size a header has to be readable first. They come back on hover,
+         * and stay while a column is sorted or filtered.
+         */
+        tbw-grid [role="columnheader"]:not(:hover) .tbw-filter-btn:not(.active),
+        tbw-grid [role="columnheader"][aria-sort="none"]:not(:hover) [part~="sort-indicator"] { display: none; }
         /*
          * The rail itself. Fixed to the right edge of the viewport, which is
          * exactly the overhang the stitcher discards.
@@ -303,18 +319,13 @@ export async function installOverlay(page: Page) {
         .tbw-promo-root::backdrop { background: transparent; }
         .tbw-promo-layer { position: absolute; pointer-events: none; z-index: 2147483640; }
         .tbw-promo-cursor {
-          width: 20px; height: 28px;
-          background: linear-gradient(150deg, #161616 0%, #070707 52%, #000 100%);
-          clip-path: polygon(0 0, 0 85%, 27% 64%, 43% 100%, 57% 92%, 42% 57%, 100% 57%);
-          box-shadow: 0 0 0 2px rgba(255,255,255,0.95), 0 8px 18px rgba(0,0,0,0.34);
+          width: 26px; height: 34px;
+          /* White on a dark outline: a black arrow disappears on the dark stage. */
+          background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 34'%3E%3Cpath d='M2 2v25l6.2-5.6 4.1 9.6 4.6-2-4.1-9.4H21z' fill='%23fff' stroke='%23090b10' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat 0 0 / contain;
+          filter: drop-shadow(0 4px 8px rgba(0,0,0,0.5));
           transform: translate(-2px, -2px); transform-origin: 0 0;
           z-index: 2147483646;
-          /*
-           * left/top are set from a mousemove listener, and slowMo spaces those
-           * ~70ms apart — two video frames of nothing, then a jump. Interpolating
-           * between the hops is what makes the pointer read as a glide.
-           */
-          transition: transform 85ms ease, left 90ms linear, top 90ms linear;
+          transition: transform 85ms ease;
         }
         .tbw-promo-cursor.down { transform: translate(-2px, -2px) scale(0.86); }
         .tbw-promo-click {
@@ -336,9 +347,10 @@ export async function installOverlay(page: Page) {
         .tbw-promo-spot {
           border-radius: 10px;
           border: 2px solid rgba(255,119,67,0.95);
-          box-shadow: 0 0 0 9999px rgba(6, 8, 12, 0.42);
+          box-shadow: 0 0 0 9999px rgba(6, 8, 12, 0.34);
           opacity: 0;
-          transition: opacity 220ms ease, top 260ms ease, left 260ms ease, width 260ms ease, height 260ms ease;
+          /* Opacity only: the ring is cleared between targets, so animating its box would fly it in from the last one. */
+          transition: opacity 180ms ease;
         }
         .tbw-promo-spot.show { opacity: 1; }
         /*
@@ -349,6 +361,7 @@ export async function installOverlay(page: Page) {
         .tbw-promo-title {
           display: none;
           align-items: baseline; gap: 14px;
+          box-sizing: border-box; height: 52px;
           padding: 13px 26px;
           background: linear-gradient(90deg, rgba(255,119,67,0.16) 0%, rgba(10,12,16,0) 62%), rgba(9, 11, 16, 0.97);
           border-bottom: 1px solid rgba(255, 255, 255, 0.08);
@@ -425,10 +438,12 @@ export async function installOverlay(page: Page) {
           letter-spacing: -0.035em;
           background: linear-gradient(96deg, #ffffff 10%, #ff7743 105%);
           -webkit-background-clip: text; background-clip: text; color: transparent;
+          /* The gradient only paints inside the box, so descenders need room in it. */
+          padding-bottom: 0.14em;
         }
         .tbw-promo-card span {
           font: 500 28px/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-          color: rgba(255,255,255,0.7); max-width: 46ch;
+          color: rgba(255,255,255,0.7); max-width: 46ch; text-wrap: balance;
         }
         .tbw-promo-card em {
           font-style: normal;
@@ -485,8 +500,9 @@ export async function installOverlay(page: Page) {
       };
 
       const cursor = make('tbw-promo-cursor');
-      cursor.style.left = '16px';
-      cursor.style.top = '16px';
+      // Parked out of sight until a scene first moves it; it would sit on the title.
+      cursor.style.left = '-40px';
+      cursor.style.top = '-40px';
       const spotWrap = make('tbw-promo-spot-wrap');
       const spot = make('tbw-promo-spot');
       spotWrap.appendChild(spot);
@@ -504,10 +520,10 @@ export async function installOverlay(page: Page) {
       document.body.insertBefore(titleEl, document.body.firstChild);
 
       // ── Cursor tracking (eased follow so motion reads as human) ──
-      let curX = 16;
-      let curY = 16;
-      let tgtX = 16;
-      let tgtY = 16;
+      let curX = -40;
+      let curY = -40;
+      let tgtX = -40;
+      let tgtY = -40;
       let raf = 0;
       const paint = () => {
         const dx = tgtX - curX;
@@ -539,6 +555,10 @@ export async function installOverlay(page: Page) {
         if (!ev.clientX && !ev.clientY) return;
         tgtX = ev.clientX;
         tgtY = ev.clientY;
+        if (curX < 0) {
+          snap(tgtX, tgtY);
+          return;
+        }
         if (!raf) raf = requestAnimationFrame(paint);
       };
 
@@ -659,7 +679,7 @@ export async function installOverlay(page: Page) {
           if (content.code) {
             // Tags orange, attribute names white, string values blue — enough
             // colour to read as code without pulling in a highlighter.
-            const token = /(<\/?[a-zA-Z-]+|\/?>|[a-zA-Z-]+(?==)|"[^"]*")/g;
+            const token = /(<\/?[a-zA-Z-]+|\/?>|[a-zA-Z-]+(?==)|"[^"]*"|'[^']*')/g;
             const pre = document.createElement('pre');
             for (const raw of content.code.split('\n')) {
               const line = document.createElement('div');
@@ -668,7 +688,7 @@ export async function installOverlay(page: Page) {
                 const at = match.index ?? 0;
                 if (at > last) line.appendChild(document.createTextNode(raw.slice(last, at)));
                 const piece = document.createElement('span');
-                piece.className = match[0].startsWith('"') ? 'str' : /[<>]/.test(match[0]) ? 'tag' : 'attr';
+                piece.className = /^['"]/.test(match[0]) ? 'str' : /[<>]/.test(match[0]) ? 'tag' : 'attr';
                 piece.textContent = match[0];
                 line.appendChild(piece);
                 last = at + match[0].length;
@@ -768,14 +788,11 @@ export async function titleCard(page: Page, main: string, sub?: string) {
  * that is only features is a spec sheet; the punch card is what a viewer
  * repeats to a colleague.
  *
- * The card stays up for roughly a second either side of the recorded window.
- * Clip windows are mapped onto the video by arithmetic, not by a frame-accurate
- * timestamp, so without that padding a few hundred milliseconds of drift puts
- * the demo page — rather than the card — at the head of the reel.
+ * The card stays up a little either side of the recorded window, so the reel's
+ * dissolve always overlaps the card and never the demo page behind it.
  *
- * `readMs` is the guaranteed screen time. A headline is legible in 2 s; a code
- * block or a three-line claim is not, and the allocator will happily starve it
- * down to `MIN_CLIP` unless told otherwise.
+ * `readMs` is the recorded screen time. A headline is legible in 2 s; a code
+ * block or a three-line claim is not.
  *
  * Set `chain` when another card follows immediately. The card then fades its
  * *content* out and holds the black frame, so the pair reads card → black →
@@ -796,12 +813,9 @@ export async function card(
 ) {
   if (!PROMO) return;
   await page.evaluate((c) => window.__tbwPromo?.card(c), content);
-  await beat(page, 950);
-  const hold = Math.max(1500, readMs - 900);
-  await clip(page, { label: '', role, leadMs: 0, holdMs: 900 }, async () => {
-    await beat(page, hold);
-  });
-  await beat(page, 950);
+  await beat(page, 500);
+  await clip(page, { label: '', role, leadMs: 0, holdMs: 0 }, () => beat(page, readMs));
+  await beat(page, 500);
   if (chain) {
     await page.evaluate(() => window.__tbwPromo?.cardToBlack());
     // Long enough that the black frame reads as a deliberate beat rather than a
@@ -824,12 +838,14 @@ const pointer = new WeakMap<Page, { x: number; y: number }>();
  * look like teleports on camera. Issuing separate `move` calls lets `slowMo`
  * space them out into visible motion.
  *
- * Frame count is deliberately low. Travel is *connective tissue*, not content:
- * it only has to read as deliberate. The time budget belongs to `clip()`, where
- * the viewer is actually being shown something.
+ * The default frame count follows the distance, so short hops stay snappy and
+ * only a trip across the frame takes the full time. Travel is *connective
+ * tissue*, not content: the time budget belongs to `clip()`, where the viewer is
+ * actually being shown something.
  */
-export async function glidePointer(page: Page, toX: number, toY: number, frames = 11) {
+export async function glidePointer(page: Page, toX: number, toY: number, frameCount?: number) {
   const from = pointer.get(page) ?? { x: toX, y: toY };
+  const frames = frameCount ?? Math.round(Math.min(26, Math.max(8, Math.hypot(toX - from.x, toY - from.y) / 24)));
   for (let i = 1; i <= frames; i++) {
     const t = i / frames;
     // ease-in-out: accelerate away, settle onto the target
@@ -847,7 +863,7 @@ export async function glidePointer(page: Page, toX: number, toY: number, frames 
  * `glideClick()` — whenever the *approach* is part of what is being shown.
  * No-op outside promo mode.
  */
-export async function moveTo(page: Page, target: Locator, frames = 11) {
+export async function moveTo(page: Page, target: Locator, frames?: number) {
   if (!PROMO) return;
   const box = await target.boundingBox();
   if (!box) return;
@@ -861,7 +877,7 @@ export async function moveTo(page: Page, target: Locator, frames = 11) {
  */
 export async function glideClick(page: Page, target: Locator, options?: Parameters<Locator['click']>[0]) {
   await aim(page, target, () => target.click(options));
-  await beat(page, 600);
+  await beat(page, 420);
 }
 
 /**
@@ -881,7 +897,7 @@ export async function glideClick(page: Page, target: Locator, options?: Paramete
 export async function aim<T>(page: Page, target: Locator, body: () => Promise<T>): Promise<T> {
   if (!PROMO) return body();
   await spotlight(page, target);
-  await beat(page, 260);
+  await beat(page, 180);
   try {
     return await body();
   } finally {

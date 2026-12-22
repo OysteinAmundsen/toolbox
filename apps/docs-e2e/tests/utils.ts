@@ -1,5 +1,14 @@
 import { type Locator, type Page, expect } from '@playwright/test';
-import { type CardContent, PROMO, aim, beat, glidePointer, installOverlay, titleCard } from './promo/overlay';
+import {
+  type CardContent,
+  PROMO,
+  aim,
+  beat,
+  glidePointer,
+  installOverlay,
+  markPageReady,
+  titleCard,
+} from './promo/overlay';
 
 export * from './promo/overlay';
 
@@ -30,6 +39,7 @@ export async function openDemo(page: Page, demoSlug: string, title?: string, sub
   if (PROMO && intro) await page.evaluate((c) => window.__tbwPromo?.card(c), intro);
   if (PROMO) await titleCard(page, title ?? titleFromSlug(demoSlug), subtitle);
   await waitForGrid(page);
+  markPageReady(page);
 }
 
 /** Wait for tbw-grid to render rows. */
@@ -184,11 +194,11 @@ export async function clickCell(
 export async function typeAndCommit(page: Page, value: string) {
   await page.keyboard.press('Control+a');
   if (PROMO) {
+    await beat(page, 150);
+    await page.keyboard.type(value, { delay: 30 });
     await beat(page, 300);
-    await page.keyboard.type(value, { delay: 85 });
-    await beat(page, 700);
     await page.keyboard.press('Enter');
-    await beat(page, 800);
+    await beat(page, 400);
     return;
   }
   await page.keyboard.type(value);
@@ -295,11 +305,11 @@ export async function dragBetween(page: Page, from: Locator, to: Locator, steps 
 
   if (PROMO) {
     await glidePointer(page, ax, ay);
-    await beat(page, 350);
+    await beat(page, 180);
     await page.mouse.down();
+    await beat(page, 140);
+    await glidePointer(page, bx, by, 45);
     await beat(page, 250);
-    await glidePointer(page, bx, by, 20);
-    await beat(page, 450);
     await page.mouse.up();
     return;
   }
@@ -318,11 +328,10 @@ export async function dragBetween(page: Page, from: Locator, to: Locator, steps 
  * selector is wrong, it scrolls nothing while the test still passes.
  *
  * In promo mode the wheel is driven from inside the page instead. `slowMo`
- * delays every `page.mouse.wheel` round-trip, capping real input at ~16 events
- * a second, so a long scroll lands as a 70px jump every third video frame. A
- * rAF loop dispatching the same `wheel` events pays the round-trip once and
- * moves a few pixels per frame — the grid's own handler (`touch-scroll.ts`)
- * runs either way, it just finally gets asked to scroll at frame rate.
+ * delays every `page.mouse.wheel` round-trip, so a long scroll would land as a
+ * series of jumps. A rAF loop dispatching the same `wheel` events pays the
+ * round-trip once and moves every frame — the grid's own handler
+ * (`touch-scroll.ts`) runs either way, it just gets asked to scroll at frame rate.
  */
 export async function wheelScroll(page: Page, target: Locator, deltaX: number, deltaY: number, steps = 20) {
   await target.hover();

@@ -10,7 +10,6 @@ import {
   glideClick,
   grid,
   headerCell,
-  hush,
   numericColumn,
   openDemo,
   rowCount,
@@ -32,10 +31,10 @@ import { expect, test } from './fixture';
  * It is a real CI test: `beat()` / `say()` / `clip()` are no-ops outside promo
  * mode, and every step asserts the consequence of its own interaction.
  *
- * Reel budget: this scene owns the **bookends** (intro/outro cards) plus the two
- * shots no single-feature scene can produce — the dataset at scale, and two
- * plugins composing. Per-feature money shots belong in `scenes.spec.ts`;
- * duplicating one here would spend the reel budget twice on the same idea.
+ * It is also the reel's main source of footage, and the one scene that records
+ * several clips. Staying on one realistic dataset is what lets the reel cut
+ * quickly: the viewer learns the screen once, and every shot after that only has
+ * to show what changed.
  */
 test.describe('Promo — hero scenario', () => {
   test('Analyst workflow: sort, filter, select, drill in, edit, undo, group @promo', async ({ page }) => {
@@ -43,7 +42,7 @@ test.describe('Promo — hero scenario', () => {
 
     const INTRO = {
       main: 'One grid. No license fee.',
-      sub: 'Every feature. Every framework. MIT, under 50 kB gzipped.',
+      sub: 'Every plugin included. Any framework, or none. MIT.',
     };
     await openDemo(
       page,
@@ -55,64 +54,64 @@ test.describe('Promo — hero scenario', () => {
 
     const rows = page.locator('tbw-grid .data-grid-row');
     await expect(rows.first()).toBeVisible();
-    const totalRows = await rowCount(page);
-    expect(totalRows).toBeGreaterThan(10);
+    expect(await rowCount(page)).toBeGreaterThan(10);
 
     // Chained: the integration card follows immediately, so this one fades to
     // black rather than dropping the frame and flashing the grid between titles.
     await card(page, 'intro', INTRO, 2200, { chain: true });
 
-    // The integration shot. "One component" is a claim until the viewer sees
-    // how little markup it takes; this is the frame people screenshot.
+    // The integration shot, and the frame people screenshot — so it has to run
+    // exactly as shown. `/all` registers every plugin, `rows` and `grid-config`
+    // are real attributes, and the height is there because the grid needs one.
     await card(
       page,
       'intro',
       {
-        kicker: 'the whole integration',
+        kicker: 'a complete, working grid',
         code: [
-          '<script type="module" src="@toolbox-web/grid"></script>',
+          '<script type="module"',
+          '  src="https://unpkg.com/@toolbox-web/grid/all.js"></script>',
           '',
-          '<tbw-grid features="sort,filter,group,pivot"></tbw-grid>',
+          '<tbw-grid style="height: 300px"',
+          `  rows='[{ "name": "Ada", "role": "Engineer" }]'`,
+          `  grid-config='{ "features": { "filtering": true } }'>`,
+          '</tbw-grid>',
         ].join('\n'),
-        sub: 'No wrapper package. No license key. No build step.',
+        sub: 'No framework. No build step. No license key.',
       },
-      2800,
+      4200,
     );
-
     // ── Establishing shot: the dataset at scale ─────────────────────────────
-    // Row virtualization is the one thing a still frame cannot show, so the
-    // opening beat is motion: 200 records streaming past a fixed DOM budget.
-    await clip(page, { label: 'Sort, filter, group — nothing to wire up', holdMs: 500 }, async () => {
-      const firstBefore = ((await dataRows(page).first().textContent()) ?? '').trim();
-      const domRowsBefore = await rowCount(page);
-      await wheelScroll(page, grid(page), 0, 2600, 34);
-      await expect.poll(async () => ((await dataRows(page).first().textContent()) ?? '').trim()).not.toBe(firstBefore);
-      // Scrolling recycles rows; it must never grow the DOM.
-      expect(await rowCount(page)).toBeLessThanOrEqual(domRowsBefore + 2);
-      await wheelScroll(page, grid(page), 0, -2600, 20);
-    });
+    const firstBefore = ((await dataRows(page).first().textContent()) ?? '').trim();
+    const domRowsBefore = await rowCount(page);
+    await wheelScroll(page, grid(page), 0, 2600, 34);
+    await expect.poll(async () => ((await dataRows(page).first().textContent()) ?? '').trim()).not.toBe(firstBefore);
+    // Scrolling recycles rows; it must never grow the DOM.
+    expect(await rowCount(page)).toBeLessThanOrEqual(domRowsBefore + 2);
+    await wheelScroll(page, grid(page), 0, -2600, 20);
 
-    // ── Sort ────────────────────────────────────────────────────────────────
+    // ── Sort, then stack a second key ───────────────────────────────────────
     const salary = headerCell(page, 'Salary');
-    await say(page, 'Click a header to sort.');
-    await aim(page, salary, async () => {
-      await salary.click();
-      await expect(salary).toHaveAttribute('aria-sort', 'ascending');
-      await salary.click();
-      await expect(salary).toHaveAttribute('aria-sort', 'descending');
-    });
-
-    const sorted = await numericColumn(page, 'salary');
-    expect(sorted).toEqual([...sorted].sort((a, b) => b - a));
-
-    // ── Multi-sort ──────────────────────────────────────────────────────────
     const dept = headerCell(page, 'Dept');
-    await say(page, 'Shift+click stacks a second sort key.');
-    await aim(page, dept, async () => {
-      await dept.click({ modifiers: ['Shift'] });
-      await expect(page.locator('tbw-grid .sort-index')).toHaveCount(2);
+    await say(page, 'Click a header to sort. Shift+click stacks a second key.');
+    await clip(page, { label: 'Sort by anything. Then stack it.', leadMs: 350, holdMs: 1700 }, async () => {
+      await aim(page, salary, async () => {
+        await salary.click();
+        await expect(salary).toHaveAttribute('aria-sort', 'ascending');
+        await beat(page, 350);
+        await salary.click();
+        await expect(salary).toHaveAttribute('aria-sort', 'descending');
+      });
+      await beat(page, 500);
+
+      const sorted = await numericColumn(page, 'salary');
+      expect(sorted).toEqual([...sorted].sort((a, b) => b - a));
+
+      await aim(page, dept, async () => {
+        await dept.click({ modifiers: ['Shift'] });
+        await expect(page.locator('tbw-grid .sort-index')).toHaveCount(2);
+      });
     });
-    await hush(page);
 
     // ── Filter, on top of the sort that is already applied ─────────────────
     // The composition shot: filtering and sorting are separate plugins that
@@ -122,23 +121,23 @@ test.describe('Promo — hero scenario', () => {
     expect(targetDept).not.toBe('');
 
     await dept.hover();
-    await glideClick(page, dept.locator('.tbw-filter-btn'));
 
     const panel = page.locator('.tbw-filter-panel');
-    await expect(panel).toBeVisible();
+    await clip(page, { label: 'Excel-style filters on every column', leadMs: 350, holdMs: 1900 }, async () => {
+      await glideClick(page, dept.locator('.tbw-filter-btn'));
+      await expect(panel).toBeVisible();
 
-    // First checkbox is "select all" — clearing it, then picking one value.
-    // Toggling "select all" re-creates every value checkbox (the list is
-    // virtualized and re-rendered wholesale), so the next click must wait for
-    // the rebuild — otherwise it lands on a detached node, nothing is excluded
-    // and Apply silently filters nothing.
-    const targetValue = panel.locator(`.tbw-filter-checkbox[data-value="${targetDept}"]`);
-    await glideClick(page, panel.locator('.tbw-filter-checkbox').first());
-    await expect(targetValue).not.toBeChecked();
-    await glideClick(page, targetValue);
-    await expect(targetValue).toBeChecked();
+      // First checkbox is "select all" — clearing it, then picking one value.
+      // Toggling "select all" re-creates every value checkbox (the list is
+      // virtualized and re-rendered wholesale), so the next click must wait for
+      // the rebuild — otherwise it lands on a detached node, nothing is excluded
+      // and Apply silently filters nothing.
+      const targetValue = panel.locator(`.tbw-filter-checkbox[data-value="${targetDept}"]`);
+      await glideClick(page, panel.locator('.tbw-filter-checkbox').first());
+      await expect(targetValue).not.toBeChecked();
+      await glideClick(page, targetValue);
+      await expect(targetValue).toBeChecked();
 
-    await clip(page, { label: 'Filter and sort compose. Always.' }, async () => {
       await glideClick(page, panel.locator('button', { hasText: /apply/i }));
       await expect(panel).toBeHidden();
 
@@ -150,7 +149,10 @@ test.describe('Promo — hero scenario', () => {
           message: 'only the chosen department survives the filter',
         })
         .toEqual([targetDept]);
-      expect(await rowCount(page)).toBeLessThan(totalRows);
+      // The grid's own count: the DOM holds one viewport of rows either way.
+      const status = (name: string) => page.locator(`tbw-grid .tbw-status-panel-${name}-count`);
+      const count = async (name: string) => Number((await status(name).textContent())?.match(/\d+/)?.[0]);
+      expect(await count('filtered')).toBeLessThan(await count('row'));
       // Sort survives the filter: the rows left are still salary-descending.
       const remaining = await numericColumn(page, 'salary');
       expect(remaining).toEqual([...remaining].sort((a, b) => b - a));
@@ -159,52 +161,45 @@ test.describe('Promo — hero scenario', () => {
 
     // ── Range selection ─────────────────────────────────────────────────────
     const selection = await captureGridEvent<{ ranges: unknown[] }>(page, 'selection-change');
-    await say(page, 'Shift+click to extend a range.');
-    await glideClick(page, dataRows(page).nth(0).locator('[role="gridcell"]').nth(1));
-    await glideClick(
-      page,
-      dataRows(page).nth(4).locator('[role="gridcell"]').nth(3),
-      { modifiers: ['Shift'] },
-    );
-
-    await expect
-      .poll(async () => (await selection.last())?.ranges?.at(-1), { message: 'Shift-click extended the range' })
-      .toMatchObject({
-        from: { row: 0 },
-        to: { row: 4 },
-      });
+    await clip(page, { label: 'Range selection — usually a paid add-on', leadMs: 350, holdMs: 1100 }, async () => {
+      await dragBetween(page, cellByField(page, 1, 'email'), cellByField(page, 7, 'title'));
+      await expect
+        .poll(async () => (await selection.last())?.ranges?.at(-1), { message: 'dragging painted a range' })
+        .toMatchObject({ from: { row: 1 }, to: { row: 7 } });
+    });
 
     // ── Master-detail ───────────────────────────────────────────────────────
-    await say(page, 'Expand a row to drill into the full record.');
     const expander = page.locator('tbw-grid .master-detail-toggle[role="button"]').first();
     const detail = page.locator('tbw-grid .master-detail-row').first();
-    await aim(page, expander, async () => {
-      await expander.click();
-      await expect(detail).toBeVisible();
+    await clip(page, { label: 'Master-detail — usually a paid add-on', leadMs: 350, holdMs: 2000 }, async () => {
+      await aim(page, expander, async () => {
+        await expander.click();
+        await expect(detail).toBeVisible();
+      });
+      expect(((await detail.textContent()) ?? '').trim().length).toBeGreaterThan(0);
     });
-    expect(((await detail.textContent()) ?? '').trim().length).toBeGreaterThan(0);
 
     // ── Edit + undo ─────────────────────────────────────────────────────────
     const titleCell = cellByField(page, 0, 'title');
     const originalTitle = ((await titleCell.textContent()) ?? '').trim();
     expect(originalTitle).not.toBe('');
 
-    await say(page, 'Double-click to edit in place.');
-    await aim(page, titleCell, async () => {
-      await titleCell.dblclick();
-      await expect(page.locator('tbw-grid .cell.editing, tbw-grid input, tbw-grid select').first()).toBeVisible();
-      await typeAndCommit(page, 'Principal Engineer');
-      await expect(titleCell).toHaveText(/Principal Engineer/);
-    });
+    // One window over the whole story. The edit is the setup for the undo: cut
+    // it out and the reel shows a value changing back to something the viewer
+    // never saw it leave.
+    await clip(page, { label: 'Edit in place. Ctrl+Z just works.', leadMs: 350, holdMs: 2000 }, async () => {
+      await aim(page, titleCell, async () => {
+        await titleCell.dblclick();
+        await expect(page.locator('tbw-grid .cell.editing, tbw-grid input, tbw-grid select').first()).toBeVisible();
+      });
+      await typeAndCommit(page, 'Chief Grid Officer');
+      await expect(titleCell).toHaveText(/Chief Grid Officer/);
+      await beat(page, 500);
 
-    await say(page, 'Ctrl+Z — full undo history, out of the box.');
-    await aim(page, titleCell, async () => {
       await titleCell.click();
       await page.keyboard.press('Control+z');
       await expect(titleCell).toHaveText(originalTitle);
     });
-    await hush(page);
-
     // ── Row grouping (rebuilds the grid with the same data) ─────────────────
     await say(page, 'Row grouping — aggregation per department.');
     await toggleControl(page, 'enableRowGrouping', true);
@@ -214,21 +209,20 @@ test.describe('Promo — hero scenario', () => {
     const groupCountBefore = await groupRows.count();
     expect(groupCountBefore).toBeGreaterThan(1);
 
-    const firstGroupToggle = page.locator('tbw-grid .group-toggle').first();
+    // The second group: opening it leaves a collapsed one above and pushes the
+    // rest down, which is what makes it read as grouping and not as a list.
+    const groupToggle = page.locator('tbw-grid .group-toggle').nth(1);
     const rowsBeforeExpand = await rowCount(page);
-    await aim(page, firstGroupToggle, async () => {
-      await firstGroupToggle.click();
-      await expect.poll(() => rowCount(page)).toBeGreaterThan(rowsBeforeExpand);
-      // The expanded members are the whole point of the gesture; collapsing on
-      // the next line leaves nothing on screen long enough to read.
-      await beat(page, 1100);
-      await firstGroupToggle.click();
+    await clip(page, { label: 'Grouping with live totals — usually a paid add-on', holdMs: 1500 }, async () => {
+      await aim(page, groupToggle, async () => {
+        await groupToggle.click();
+        await expect.poll(() => rowCount(page)).toBeGreaterThan(rowsBeforeExpand);
+      });
+    });
+    await aim(page, groupToggle, async () => {
+      await groupToggle.click();
       await expect.poll(() => rowCount(page)).toBe(rowsBeforeExpand);
     });
-
-    await hush(page);
-    await beat(page, 300);
-
     // The argument. Everything before this is evidence for it.
     // The headline has to be readable alone: most viewers never reach the
     // sub-line, so it must not be the thing that flips the meaning.
@@ -236,18 +230,13 @@ test.describe('Promo — hero scenario', () => {
       page,
       'punch',
       {
-        kicker: 'no tiers, no licence keys',
+        kicker: 'no tiers, no license keys',
         main: 'All of that is free.',
-        sub: 'Grouping, master-detail, range copy, tool panels, pivot — usually paid enterprise add-ons. Here they are MIT.',
+        sub: 'Grouping, pivot, tree data, range selection — usually paid enterprise add-ons. Here they are MIT.',
       },
-      3200,
+      3600,
       { chain: true },
     );
-    await card(
-      page,
-      'outro',
-      { main: 'toolboxjs.com', sub: 'npm i @toolbox-web/grid — MIT, under 50 kB gzipped' },
-      2200,
-    );
+    await card(page, 'outro', { kicker: 'try it now', main: 'toolboxjs.com', sub: 'npm i @toolbox-web/grid' }, 3000);
   });
 });

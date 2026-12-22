@@ -38,7 +38,7 @@ the promo config only layers on the visual/pacing extras.
 
 ```bash
 bun run promo            # → nx run docs-e2e:e2e:promo
-PROMO_HEADLESS=1 bun run promo   # no visible window; the reliable way to record
+PROMO_HEADED=1 bun run promo     # watch it, to debug a scene; never cut a reel from this
 ```
 
 What the promo config changes (`apps/docs-e2e/playwright.promo.config.ts`):
@@ -47,24 +47,21 @@ What the promo config changes (`apps/docs-e2e/playwright.promo.config.ts`):
 | ------------------------------------ | ---------------------------------------------------------------------------------- |
 | `process.env.PW_PROMO_OVERLAY = '1'` | Set in the config, not a shell prefix, so Git Bash / cmd.exe / Nx all behave       |
 | `grep: /@promo/`, `workers: 1`       | Scenes record in declaration order so clips can be stitched                        |
-| `video.size` **equal to** `viewport` | See below — a larger `video.size` does not upscale, it letterboxes                 |
-| `viewport: 1592x720` (`1280 + 312`)  | The 312px control rail is parked in the overhang and cropped by the stitcher       |
-| headed by default                    | The run is meant to be watched; `PROMO_HEADLESS=1` forces headless                 |
-| `slowMo: 60`                         | Also the frame time for `glidePointer()`; scene pacing lives in `beat()` / `say()` |
+| `--force-device-scale-factor=1.5`    | Native 1080p capture of a 720p layout — see below                                  |
+| `viewport: null` + `--window-size`   | Page is 1592x720 (`1280 + 312`); the 312px control rail is cropped by the stitcher |
+| `colorScheme: 'dark'`                | The demos already support it, and it matches the stage                             |
+| headless by default                  | Browser chrome would shrink the capture; `PROMO_HEADED=1` for debugging            |
+| `slowMo: 16`                         | One video frame: the frame time for `glidePointer()`. Pacing lives in `beat()`     |
+| `video: 'off'`                       | `tests/promo/fixture.ts` records with `page.screencast` (60 fps, exact start time) |
 | `astro build && astro preview`       | Records the built site — no HMR client, no dev overlay, minified assets            |
 
-> **`video.size` must equal the viewport.** Playwright does not scale the screencast up to a
-> larger `video.size` — it pastes the captured frame into the top-left of the bigger canvas and
-> leaves the rest grey. `deviceScaleFactor` does not change this. Record at the viewport size and
-> let the stitcher upscale to 1080p.
+> **Never raise the resolution with `deviceScaleFactor` or a larger `size`.** Under an emulated scale
+> the screencast still delivers CSS-px frames and pastes them into the top-left of a grey canvas. Only
+> the browser flag gives a native frame. A scale of 2 works too but halves the captured frame rate.
 
-> **The delivered frame is 1280 wide, the recording is 1592.** The demo control rail has to stay
-> clickable, so it is parked in a 312px overhang instead of being hidden, and `RAIL_PX` in
-> `tools/stitch-promo.ts` crops it away before the scale/pad. Changing one of the three numbers
-> (config `RAIL`, the stage `padding-right` in `overlay.ts`, stitcher `RAIL_PX`) without the other
-> two either leaks the rail into the frame or clips the grid.
-
-Clips land in `apps/docs-e2e/promo-output/<test>/video.webm` — one per test.
+> The frame geometry lives in `apps/docs-e2e/tests/promo/stage.ts`, shared by the config, the
+> recorder and the stitcher.
+> Clips land in `apps/docs-e2e/promo-output/<test>/video.webm` — one per test.
 
 > Video clips are large. Do not commit `promo-output/`.
 
@@ -82,25 +79,27 @@ The reel is **not** the recording concatenated, and it is **not** computed. It i
 ```jsonc
 {
   "sequence": [
-    { "scene": "Selection modes", "in": 12.4, "out": 18.15, "note": "Range selection" },
-    { "scene": "Column filtering", "in": 8.46, "out": 12.39, "note": "…", "skip": true },
+    {
+      "scene": "Pivot tables",
+      "in": 0.1,
+      "out": 3.05,
+      "caption": "Pivot tables — usually a paid add-on",
+      "zoom": { "scale": 1.15, "x": 0, "y": 0 },
+      "transition": "slideleft",
+    },
+    { "scene": "Column filtering", "in": 0, "out": 3.9, "speed": 1.2, "skip": true },
   ],
 }
 ```
 
-Each entry is "play this scene's recording from `in` to `out` seconds"; array order is playback
-order. `scene` is the **test title** minus ` @promo` (Playwright hashes the output directory names,
-so titles are the only stable handle). Cards and feature clips are the same kind of entry — a card
-is just a window of the hero recording.
+Times are seconds from the start of that scene's `clip()` window, so **the edit survives a
+re-record**: `bun run promo` → `bun run promo:stitch`, no `--init`. Retiming, reordering, rewording,
+speeding up or reframing a shot is a JSON edit and needs no re-record at all. Every field is
+documented in `e2e-promo.instructions.md` → "The edit list".
 
-**Retiming, reordering or dropping a shot is a JSON edit and needs no re-record.** Iterating is
-`edit promo-cut.json` → `bun run promo:stitch` → watch. The one thing the JSON cannot do is extend
-a shot past the window its `clip()` filmed; that needs a bigger `holdMs` and a new recording.
-
-The file is derived on first run from the recorded `clip()` marks (cards first, features in
-declaration order, punch and outro last, `reel: false` pre-`skip`ped). After that the JSON wins.
-`--init` regenerates it and **throws the current edit away** — it is destructive by design.
-
+The file is derived on first run from the recorded `clip()` marks. `--init` regenerates it and
+**throws the current edit away**. The stitcher runs under **Node**, not Bun: it renders captions with
+Playwright, and Bun hangs launching a browser on Windows.
 `--xfade=<seconds>` overrides the 0.3 s dissolve; `--xfade=0` gives hard cuts.
 
 ### Reviewing the result
@@ -113,9 +112,15 @@ ffmpeg -y -v error -i promo-reel.mp4 -vf "fps=1,scale=440:-1,tile=7x7" -frames:v
 ffmpeg -y -v error -ss 17.9 -i promo-reel.mp4 -frames:v 1 ../../../tmp/frame.png   # one full-res frame
 ```
 
-What to look for: every tile filled edge to edge (grey bands mean the `video.size` trap above), the
-grid centred with dark margins, and each tile's caption matching what the frame actually shows — a
-caption from the _next_ beat means the clip anchoring drifted, see `TAIL_S` in the stitcher.
+What to look for: every tile filled edge to edge (grey bands mean the scale trap above), captions
+clear of whatever is being clicked, and each result still on screen in the tile _after_ it appears.
+
+To find dead air, list the frozen spans. Anything over ~1 s that is not a card or a result is a
+`speed` or trim candidate:
+
+```bash
+ffmpeg -hide_banner -i promo-reel.mp4 -vf "freezedetect=n=0.0008:d=0.7" -f null -
+```
 
 Requires ffmpeg, which is **not** a project dependency. The script looks at `$FFMPEG`, then `PATH`,
 then the winget install location (`%LOCALAPPDATA%/Microsoft/WinGet/Packages/Gyan.FFmpeg*/*/bin`

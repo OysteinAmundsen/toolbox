@@ -48,9 +48,30 @@ import { expect, test } from './fixture';
  *    reaches the stitched cuts — the stitcher only cuts marked windows, and a
  *    second clip halves what the first one gets.
  * 5. `reel: false` keeps a scene out of the curated reel while leaving it in the
- *    social and full cuts. The reel only holds ~14 clips at a watchable pace,
- *    so a scene has to displace another one to earn a place.
+ *    full cut. The reel only holds ~14 clips at a watchable pace, and most of
+ *    them come from `hero.spec.ts`, so a scene has to show something the
+ *    employee grid cannot.
  */
+
+/** The slice of the market-data row shape the live scene writes to. */
+interface Tick {
+  id: string;
+  n: number;
+  ticker: string;
+  company: string;
+  price: number;
+  change: number;
+  changePct: number;
+  low52w: number;
+  high52w: number;
+}
+
+/** The public grid API the live scene drives from inside the page. */
+interface LiveGrid extends HTMLElement {
+  rows: Tick[];
+  updateRows(updates: { id: string; changes: Partial<Tick> }[]): void;
+  animateRows(indices: number[], type: 'change'): Promise<number>;
+}
 
 /**
  * Animate an element's *content* width so the transition reads as a drag, not a jump.
@@ -90,6 +111,125 @@ async function animateWidth(page: Page, selector: string, to: number, steps = 24
 }
 
 test.describe('Promo — capability reel', () => {
+  /*
+   * The cold open. A muted autoplaying video has about two seconds to earn the
+   * next ten, so this is the most impressive thing the grid does, with no
+   * preamble: a dataset nobody would dare put in a table, flying past while its
+   * prices tick.
+   */
+  test('100,000 live rows @promo', async ({ page }) => {
+    await openDemo(page, 'IntroShowcaseDemo', 'Live market data', 'Custom renderers, pinned columns, aggregates');
+
+    const ROWS = 100_000;
+    await grid(page).evaluate((el, count) => {
+      const live = el as LiveGrid;
+      const seed = [...live.rows];
+      // Deterministic, so every take of the scene looks the same.
+      let state = 7;
+      const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+      const pick = <T>(from: readonly T[]) => from[Math.floor(random() * from.length)];
+      const first = ['Nordic', 'Atlas', 'Vertex', 'Blue Harbor', 'Quantum', 'Summit', 'Orion', 'Cobalt', 'Lumen'];
+      const second = ['Robotics', 'Energy', 'Biotech', 'Logistics', 'Semiconductor', 'Capital', 'Networks', 'Foods'];
+      const letters = 'ABCDEFGHIKLMNOPRSTUVWXYZ';
+
+      live.rows = Array.from({ length: count }, (_, i) => {
+        const base = seed[i % seed.length];
+        const price = 15 + random() * 900;
+        const changePct = (random() - 0.45) * 8;
+        return {
+          ...base,
+          id: String(i),
+          ticker: Array.from({ length: 4 }, () => pick([...letters])).join(''),
+          company: `${pick(first)} ${pick(second)}`,
+          price,
+          change: (price * changePct) / 100,
+          changePct,
+          low52w: price * (0.5 + random() * 0.4),
+          high52w: price * (1.1 + random() * 0.6),
+        };
+      });
+
+      // The feed: a handful of the rows on screen, several times a second.
+      window.setInterval(() => {
+        const visible = [...live.querySelectorAll('.data-grid-row [data-row]')].map((c) =>
+          Number(c.getAttribute('data-row')),
+        );
+        const [low, high] = [Math.min(...visible), Math.max(...visible)];
+        const hit = [...new Set(Array.from({ length: 3 }, () => low + Math.floor(random() * (high - low + 1))))];
+        const moves = hit.map((index) => ({ index, row: live.rows[index], by: (random() - 0.45) * 0.03 }));
+        live.updateRows(
+          moves.map(({ row, by }) => ({
+            id: row.id,
+            changes: { price: row.price * (1 + by), change: row.price * by, changePct: by * 100 },
+          })),
+        );
+        void live.animateRows(hit, 'change');
+      }, 140);
+    }, ROWS);
+
+    await expect(page.locator('tbw-grid .tbw-status-panel-row-count')).toHaveText(/100,?000/);
+    const domRows = await rowCount(page);
+    expect(domRows).toBeLessThan(60);
+    const firstRow = () => dataRows(page).first().locator('[data-row]').first().getAttribute('data-row');
+    const prices = async () => (await page.locator('tbw-grid [data-field="price"]').allTextContents()).join('|');
+
+    await clip(page, { label: '100,000 rows. Updating live.', leadMs: 900, holdMs: 2200 }, async () => {
+      const before = await prices();
+      await expect.poll(prices, { message: 'the feed repaints cells in place' }).not.toBe(before);
+      await wheelScroll(page, grid(page), 0, 120_000, 30);
+      await expect.poll(async () => Number(await firstRow())).toBeGreaterThan(1000);
+      // The whole trick: a hundred thousand rows, the same few dozen elements.
+      expect(await rowCount(page)).toBeLessThanOrEqual(domRows + 4);
+    });
+  });
+
+  test('Quick filters in a tool panel @promo', async ({ page }) => {
+    await openDemo(page, 'EmployeeManagementAllFeaturesDemo', 'Tool panels', 'Your own UI, docked in the grid');
+
+    const levels = page.locator('tbw-grid [role="gridcell"][data-field="level"]');
+    const before = await rowCount(page);
+
+    await clip(page, { label: 'Tool panels — usually a paid add-on', leadMs: 300, holdMs: 2200 }, async () => {
+      await glideClick(page, page.locator('tbw-grid .tbw-toolbar-btn[data-panel-toggle]'));
+      const panel = page.locator('tbw-grid .tbw-tool-panel');
+      await expect(panel).toHaveClass(/open/);
+
+      await glideClick(page, panel.locator('.filter-pill', { hasText: 'Director' }));
+      await glideClick(page, panel.locator('#apply-filters'));
+      await expect
+        .poll(async () => [...new Set((await levels.allTextContents()).map((l) => l.trim()))])
+        .toEqual(['Director']);
+      expect(await rowCount(page)).toBeLessThanOrEqual(before);
+    });
+  });
+
+  test('A calendar is a grid too @promo', async ({ page }) => {
+    await openDemo(page, 'CalendarDemo', 'Calendar', 'The same component, with custom renderers');
+
+    const title = page.locator('.cal-header__title');
+    const month = ((await title.textContent()) ?? '').trim();
+
+    await clip(page, { label: 'This calendar? Same grid.', leadMs: 1300, holdMs: 1700 }, async () => {
+      await glideClick(page, page.getByRole('button', { name: /next/i }));
+      await expect(title).not.toHaveText(month);
+    });
+  });
+
+  test('Table to custom cards @promo', async ({ page }) => {
+    await openDemo(page, 'responsive/ResponsiveCustomCardRendererDemo', 'Responsive', 'Any element can be the card');
+
+    const box = page.locator('.resize-box');
+    await animateWidth(page, '.resize-box', 1150, 4);
+    await expect(grid(page)).not.toHaveAttribute('data-responsive', /.*/);
+
+    // The single most persuasive layout shot: a change nobody wrote a media
+    // query for.
+    await clip(page, { label: 'Table on desktop. Cards on mobile.', leadMs: 700, holdMs: 1700 }, async () => {
+      await animateWidth(page, '.resize-box', 400, 34);
+      await expect(grid(page)).toHaveAttribute('data-responsive', /.*/);
+      await expect(box.locator('.employee-card').first()).toBeVisible();
+    });
+  });
   test('Multi-column sort @promo', async ({ page }) => {
     await openDemo(page, 'multi-sort/MultiSortDefaultDemo', 'Multi-column sort', 'Stack sort keys with Shift+click');
 
@@ -181,7 +321,7 @@ test.describe('Promo — capability reel', () => {
     const rangeMode = page.locator('input[type="radio"][value="range"]');
     await glideClick(page, rangeMode);
     await expect(rangeMode).toBeChecked();
-    await clip(page, { label: 'Range selection — usually a paid add-on' }, async () => {
+    await clip(page, { label: 'Range selection — usually a paid add-on', reel: false }, async () => {
       await dragBetween(page, cell(page, 1, 1), cell(page, 4, 4));
       await expect.poll(async () => (await selection.last())?.ranges?.length ?? 0).toBeGreaterThan(0);
     });
@@ -192,19 +332,37 @@ test.describe('Promo — capability reel', () => {
   test('Copy straight into a spreadsheet @promo', async ({ page }) => {
     await openDemo(page, 'clipboard/ClipboardDefaultDemo', 'Clipboard', 'TSV out, TSV in — Excel compatible');
 
-    await say(page, 'Select a block of cells and copy.');
-    await clickCell(page, 0, 1);
-    await clickCell(page, 2, 3, { modifiers: ['Shift'] });
-    await page.keyboard.press('Control+c');
-    await beat(page, 900);
-
     const target = page.locator('#clipboard-external-target');
     await expect(target).toBeVisible();
+    // Enough rows that the block being copied reads as part of a dataset.
+    await grid(page).evaluate((el) => {
+      const demo = el as HTMLElement & { rows: Record<string, unknown>[] };
+      const more = [
+        ['Erin', 'Finance'],
+        ['Farid', 'Engineering'],
+        ['Greta', 'Legal'],
+        ['Hugo', 'Sales'],
+        ['Ines', 'Marketing'],
+      ];
+      demo.rows = [
+        ...demo.rows,
+        ...more.map(([name, department], i) => ({
+          id: i + 5,
+          name,
+          email: `${name.toLowerCase()}@example.com`,
+          department,
+        })),
+      ];
+    });
+    await clickCell(page, 0, 1);
 
-    // The paste itself is instantaneous, so the whole shot is the approach and
-    // the hold: the cursor has to be seen travelling *out of the grid* into
+    // The paste itself is instantaneous, so the shot is the copy, the approach
+    // and the hold: the cursor has to be seen travelling *out of the grid* into
     // another field, and the pasted block has to stay up long enough to read.
-    await clip(page, { label: 'Range copy to Excel — usually paid', holdMs: 3000 }, async () => {
+    await clip(page, { label: 'Ctrl+C copies Excel-ready TSV', leadMs: 300, holdMs: 2600 }, async () => {
+      await clickCell(page, 3, 3, { modifiers: ['Shift'] });
+      await page.keyboard.press('Control+c');
+      await beat(page, 450);
       await glideClick(page, target);
       await page.keyboard.press('Control+v');
 
@@ -227,7 +385,7 @@ test.describe('Promo — capability reel', () => {
     // for the undo: cut it out and the reel shows a value changing back to
     // something the viewer never saw it leave. Wide on purpose; `promo-cut.json`
     // can split it into two shots or trim to either half.
-    await clip(page, { label: 'Inline edit with real undo history', holdMs: 1800 }, async () => {
+    await clip(page, { label: 'Inline edit with real undo history', holdMs: 1800, reel: false }, async () => {
       await dblClickCell(page, 0, 1);
       await expect(page.locator('tbw-grid input, tbw-grid [contenteditable]').first()).toBeVisible();
       await typeAndCommit(page, 'Renamed by promo');
@@ -257,7 +415,7 @@ test.describe('Promo — capability reel', () => {
     await expect(toggle).toBeVisible();
     const collapsed = await rowCount(page);
 
-    await clip(page, 'Grouping + totals — usually a paid add-on', async () => {
+    await clip(page, { label: 'Grouping + totals — usually a paid add-on', reel: false }, async () => {
       await aim(page, toggle, async () => {
         await toggle.click();
         await expect.poll(() => rowCount(page)).toBeGreaterThan(collapsed);
@@ -280,11 +438,12 @@ test.describe('Promo — capability reel', () => {
     await expect(toggle).toBeVisible();
     const collapsed = await rowCount(page);
 
-    await clip(page, 'Tree data — usually a paid add-on', async () => {
-      await aim(page, toggle, async () => {
-        await toggle.click();
-        await expect.poll(() => rowCount(page)).toBeGreaterThan(collapsed);
-      });
+    await clip(page, { label: 'Tree data — usually a paid add-on', leadMs: 300, holdMs: 1700 }, async () => {
+      await glideClick(page, toggle);
+      await expect.poll(() => rowCount(page)).toBeGreaterThan(collapsed);
+      const oneLevel = await rowCount(page);
+      await glideClick(page, dataRows(page).filter({ hasText: 'Projects' }).locator('.tree-toggle'));
+      await expect.poll(() => rowCount(page)).toBeGreaterThan(oneLevel);
     });
 
     await say(page, 'Collapse to fold the whole subtree away.');
@@ -303,7 +462,7 @@ test.describe('Promo — capability reel', () => {
     await expect(expander).toBeVisible();
 
     const detail = page.locator('tbw-grid .master-detail-row').first();
-    await clip(page, { label: 'Master-detail — usually a paid add-on' }, async () => {
+    await clip(page, { label: 'Master-detail — usually a paid add-on', reel: false }, async () => {
       await aim(page, expander, async () => {
         await expander.click();
         await expect(detail).toBeVisible();
@@ -436,10 +595,8 @@ test.describe('Promo — capability reel', () => {
     const wrap = page.locator('.responsive-resize-wrap');
     await expect(wrap).toBeVisible();
 
-    // The single most persuasive shot in the reel: a layout change nobody wrote
-    // a media query for. Weighted up so the morph is legible at 30 fps.
     let startWidth = 0;
-    await clip(page, { label: 'Table → cards. No rewrite.' }, async () => {
+    await clip(page, { label: 'Table → cards. No rewrite.', reel: false }, async () => {
       startWidth = await animateWidth(page, '.responsive-resize-wrap', 380);
       // Card layout is driven by the `data-responsive` attribute the plugin sets.
       await expect(grid(page)).toHaveAttribute('data-responsive', /.*/);
@@ -612,7 +769,7 @@ test.describe('Promo — capability reel', () => {
     await expect(page.locator('tbw-grid [data-section="filter"]')).not.toHaveClass(/expanded/);
 
     await say(page, 'Panels drive the grid, not just themselves.');
-    await clip(page, { label: 'Tool panels — usually a paid add-on', holdMs: 3000 }, async () => {
+    await clip(page, { label: 'Tool panels — usually a paid add-on', reel: false }, async () => {
       await glideClick(
         page,
         page.locator('tbw-grid #tbw-section-columns .tbw-visibility-row[data-field="salary"] label'),
@@ -767,16 +924,23 @@ test.describe('Promo — capability reel', () => {
     await expect.poll(() => leafRows.count()).toBe(leavesBefore);
 
     await say(page, 'Change the aggregation and every column relabels and recomputes.');
-    await clip(page, { label: 'Pivot — usually a paid add-on' }, async () => {
-      await control(page, 'aggFunc').selectOption('avg');
-      await expect(headerCells(page).filter({ hasText: 'Q1 - Avg Sales (avg)' })).toHaveCount(1);
-      await expect(headerCells(page).filter({ hasText: /Total Sales \(sum\)/ })).toHaveCount(0);
-    });
+    await control(page, 'aggFunc').selectOption('avg');
+    await expect(headerCells(page).filter({ hasText: 'Q1 - Avg Sales (avg)' })).toHaveCount(1);
+    await expect(headerCells(page).filter({ hasText: /Total Sales \(sum\)/ })).toHaveCount(0);
+    await control(page, 'aggFunc').selectOption('sum');
 
     await say(page, 'Turn pivoting off and the raw table is still there.');
     await toggleControl(page, 'active', false);
     await expect(groupRows).toHaveCount(0);
     await expect(headerCells(page)).toHaveCount(4);
+
+    // Flat rows first: a cross-tab only impresses once the viewer has seen the
+    // table it was made from.
+    await clip(page, { label: 'Pivot tables — usually a paid add-on', leadMs: 1100, holdMs: 1900 }, async () => {
+      await toggleControl(page, 'active', true);
+      await expect(groupRows.first()).toBeVisible();
+      await expect(page.locator('tbw-grid .pivot-grand-total-row')).toHaveCount(1);
+    });
 
     await hush(page);
   });

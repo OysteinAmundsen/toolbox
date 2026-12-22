@@ -1,200 +1,345 @@
 {
-  "$comment": "The promo edit. Array order is playback order; in/out are seconds into that scene’s video.webm. Edit freely — `bun run promo:stitch` reads this file as written. `--init` regenerates it from the recorded clip() marks and discards manual changes.",
+  "$comment": "The promo edit. Array order is playback order; in/out are seconds into that scene’s clip() window, so the edit survives a re-record. Optional per shot: caption, speed, zoom, transition, skip. Edit freely — `bun run promo:stitch` reads this file as written. `--init` regenerates it from the recorded clip() marks and discards manual changes.",
   "sequence": [
     {
-      "scene": "Analyst workflow: sort, filter, select, drill in, edit, undo, group",
-      "in": 0.33,
-      "out": 2.75,
-      "note": "[intro card]"
+      "scene": "100,000 live rows",
+      "in": 0.6,
+      "out": 5.3,
+      "caption": "100,000 rows. Updating live.",
+      "zoom": {
+        "scale": 1.12,
+        "x": 0.6,
+        "y": 0.3,
+        "at": 2.9,
+        "over": 1.1
+      }
     },
     {
       "scene": "Analyst workflow: sort, filter, select, drill in, edit, undo, group",
-      "in": 5.19,
-      "out": 8.02,
-      "note": "[intro card]"
+      "in": 0,
+      "out": 2.1,
+      "note": "[intro card]",
+      "zoom": {
+        "scale": 1.05,
+        "x": 0.5,
+        "y": 0.5,
+        "at": 0,
+        "over": 4
+      }
     },
     {
       "scene": "Analyst workflow: sort, filter, select, drill in, edit, undo, group",
-      "in": 9.24,
-      "out": 15.86,
-      "note": "Sort, filter, group — nothing to wire up"
+      "clip": 1,
+      "in": 0,
+      "out": 3.6,
+      "note": "[intro card]",
+      "zoom": {
+        "scale": 1.05,
+        "x": 0.5,
+        "y": 0.5,
+        "at": 0,
+        "over": 4
+      }
     },
     {
       "scene": "Analyst workflow: sort, filter, select, drill in, edit, undo, group",
-      "in": 27.6,
-      "out": 31.47,
-      "note": "Filter and sort compose. Always."
+      "clip": 2,
+      "in": 0.1,
+      "out": 4.6,
+      "caption": "Sort by anything. Then stack it.",
+      "speed": 1.25
+    },
+    {
+      "scene": "Analyst workflow: sort, filter, select, drill in, edit, undo, group",
+      "clip": 3,
+      "in": 0.1,
+      "out": 6.1,
+      "caption": "Excel-style filters on every column",
+      "speed": 1.45
+    },
+    {
+      "scene": "Analyst workflow: sort, filter, select, drill in, edit, undo, group",
+      "clip": 4,
+      "in": 0.2,
+      "out": 4.4,
+      "caption": "Range selection — usually a paid add-on",
+      "speed": 1.35
+    },
+    {
+      "scene": "Analyst workflow: sort, filter, select, drill in, edit, undo, group",
+      "clip": 5,
+      "in": 0.1,
+      "out": 3.5,
+      "caption": "Master-detail — usually a paid add-on",
+      "speed": 1.1,
+      "zoom": {
+        "scale": 1.14,
+        "x": 0,
+        "y": 0,
+        "at": 1
+      }
+    },
+    {
+      "scene": "Analyst workflow: sort, filter, select, drill in, edit, undo, group",
+      "clip": 6,
+      "in": 0.2,
+      "out": 5.9,
+      "caption": "Edit in place. Ctrl+Z just works.",
+      "speed": 1.3
+    },
+    {
+      "scene": "Copy straight into a spreadsheet",
+      "in": 0.1,
+      "out": 6.2,
+      "caption": "Ctrl+C copies Excel-ready TSV",
+      "speed": 1.45,
+      "transition": "slideleft"
+    },
+    {
+      "scene": "Analyst workflow: sort, filter, select, drill in, edit, undo, group",
+      "clip": 7,
+      "in": 0.2,
+      "out": 3.5,
+      "caption": "Grouping with live totals — usually a paid add-on",
+      "speed": 1.1,
+      "zoom": {
+        "scale": 1.16,
+        "x": 0,
+        "y": 0,
+        "at": 1.2
+      },
+      "transition": "slideleft"
+    },
+    {
+      "scene": "Pivot tables",
+      "in": 0.1,
+      "out": 3.05,
+      "caption": "Pivot tables — usually a paid add-on",
+      "zoom": {
+        "scale": 1.14,
+        "x": 0,
+        "y": 0,
+        "at": 1.1
+      },
+      "transition": "slideleft"
+    },
+    {
+      "scene": "Hierarchical tree data",
+      "in": 0.1,
+      "out": 4,
+      "caption": "Tree data — usually a paid add-on",
+      "speed": 1.25,
+      "zoom": {
+        "scale": 1.28,
+        "x": 0,
+        "y": 0,
+        "at": 0.3
+      },
+      "transition": "slideleft"
+    },
+    {
+      "scene": "Quick filters in a tool panel",
+      "in": 0.2,
+      "out": 5.8,
+      "caption": "Tool panels — usually a paid add-on",
+      "speed": 1.45,
+      "transition": "slideleft"
+    },
+    {
+      "scene": "Table to custom cards",
+      "in": 0.3,
+      "out": 3.4,
+      "caption": "Table on desktop. Cards on mobile.",
+      "zoom": {
+        "scale": 1.2,
+        "x": 0.5,
+        "y": 0.35,
+        "at": 1.3
+      },
+      "transition": "slideleft"
+    },
+    {
+      "scene": "A calendar is a grid too",
+      "in": 0.2,
+      "out": 4,
+      "caption": "This calendar? Same grid.",
+      "speed": 1.1,
+      "transition": "slideleft"
+    },
+    {
+      "scene": "Analyst workflow: sort, filter, select, drill in, edit, undo, group",
+      "clip": 8,
+      "in": 0,
+      "out": 3.4,
+      "note": "[punch card]",
+      "zoom": {
+        "scale": 1.05,
+        "x": 0.5,
+        "y": 0.5,
+        "at": 0,
+        "over": 4
+      }
+    },
+    {
+      "scene": "Analyst workflow: sort, filter, select, drill in, edit, undo, group",
+      "clip": 9,
+      "in": 0,
+      "out": 2.9,
+      "note": "[outro card]",
+      "zoom": {
+        "scale": 1.05,
+        "x": 0.5,
+        "y": 0.5,
+        "at": 0,
+        "over": 4
+      }
     },
     {
       "scene": "Multi-column sort",
-      "in": 1.39,
-      "out": 4.63,
-      "note": "Sort by many columns at once",
+      "in": 0,
+      "out": 2.73,
+      "caption": "Sort by many columns at once",
       "skip": true
     },
     {
       "scene": "Column filtering",
-      "in": 8.49,
-      "out": 12.35,
-      "note": "Excel-style column filters",
+      "in": 0,
+      "out": 3.06,
+      "caption": "Excel-style column filters",
       "skip": true
     },
     {
       "scene": "Selection modes",
-      "in": 17.07,
-      "out": 22.79,
-      "note": "Range selection — usually a paid add-on"
-    },
-    {
-      "scene": "Copy straight into a spreadsheet",
-      "in": 4.77,
-      "out": 10.27,
-      "note": "Range copy to Excel — usually paid"
+      "in": 0,
+      "out": 5.37,
+      "caption": "Range selection — usually a paid add-on",
+      "skip": true
     },
     {
       "scene": "Inline editing with undo history",
       "in": 0,
-      "out": 9.19,
-      "note": "Inline edit with real undo history"
+      "out": 6.94,
+      "caption": "Inline edit with real undo history",
+      "skip": true
     },
     {
       "scene": "Row grouping with aggregates",
-      "in": 0.44,
-      "out": 3.63,
-      "note": "Grouping + totals — usually a paid add-on"
-    },
-    {
-      "scene": "Hierarchical tree data",
-      "in": 0.41,
-      "out": 3.58,
-      "note": "Tree data — usually a paid add-on"
+      "in": 0,
+      "out": 2.53,
+      "caption": "Grouping + totals — usually a paid add-on",
+      "skip": true
     },
     {
       "scene": "Master-detail drill-down",
-      "in": 0.39,
-      "out": 3.56,
-      "note": "Master-detail — usually a paid add-on"
+      "in": 0,
+      "out": 2.58,
+      "caption": "Master-detail — usually a paid add-on",
+      "skip": true
     },
     {
       "scene": "Drag to reorder columns",
       "in": 0,
       "out": 3.98,
-      "note": "Drag columns into place",
+      "caption": "Drag columns into place",
       "skip": true
     },
     {
       "scene": "Drag to reorder rows",
       "in": 0,
-      "out": 3.99,
-      "note": "Drag rows into place",
+      "out": 4.15,
+      "caption": "Drag rows into place",
       "skip": true
     },
     {
       "scene": "Pinned columns while scrolling",
       "in": 0,
-      "out": 3.19,
-      "note": "Pinned columns stay put",
+      "out": 4.02,
+      "caption": "Pinned columns stay put",
       "skip": true
     },
     {
       "scene": "Context menu with submenus",
       "in": 0,
-      "out": 3.22,
-      "note": "Nested context menus",
+      "out": 2.97,
+      "caption": "Nested context menus",
       "skip": true
     },
     {
       "scene": "Responsive card mode",
       "in": 0,
-      "out": 2.19,
-      "note": "Table → cards. No rewrite."
+      "out": 2.79,
+      "caption": "Table → cards. No rewrite.",
+      "skip": true
     },
     {
       "scene": "Export to CSV",
-      "in": 4.02,
-      "out": 7.67,
-      "note": "Export CSV & Excel",
+      "in": 0,
+      "out": 3.62,
+      "caption": "Export CSV & Excel",
       "skip": true
     },
     {
       "scene": "Server-side paging",
-      "in": 1.21,
-      "out": 3.31,
-      "note": "Server-side paging",
+      "in": 0,
+      "out": 2.07,
+      "caption": "Server-side paging",
       "skip": true
     },
     {
       "scene": "Print-ready output",
       "in": 0,
-      "out": 0.54,
-      "note": "Print the whole dataset",
+      "out": 1.33,
+      "caption": "Print the whole dataset",
       "skip": true
     },
     {
       "scene": "Grouped column headers",
       "in": 0,
-      "out": 1.97,
-      "note": "Multi-level column headers",
+      "out": 1.8,
+      "caption": "Multi-level column headers",
       "skip": true
     },
     {
       "scene": "Column visibility panel",
-      "in": 6.58,
-      "out": 12.25,
-      "note": "Show, hide and lock columns",
+      "in": 0,
+      "out": 4.04,
+      "caption": "Show, hide and lock columns",
       "skip": true
     },
     {
       "scene": "Shell with stacked tool panels",
-      "in": 9.78,
-      "out": 15.19,
-      "note": "Tool panels — usually a paid add-on"
+      "in": 0,
+      "out": 3.01,
+      "caption": "Tool panels — usually a paid add-on",
+      "skip": true
     },
     {
       "scene": "Tooltips",
-      "in": 7.6,
-      "out": 9.73,
-      "note": "Tooltips that know the row",
+      "in": 0,
+      "out": 2.09,
+      "caption": "Tooltips that know the row",
       "skip": true
     },
     {
       "scene": "Sticky section rows",
       "in": 0,
-      "out": 3.17,
-      "note": "Sticky section headers",
+      "out": 3.55,
+      "caption": "Sticky section headers",
       "skip": true
     },
     {
       "scene": "Column virtualization",
-      "in": 3.15,
-      "out": 7.92,
-      "note": "Columns are virtualized too",
+      "in": 0,
+      "out": 4.73,
+      "caption": "Columns are virtualized too",
       "skip": true
-    },
-    {
-      "scene": "Pivot tables",
-      "in": 13.03,
-      "out": 15.12,
-      "note": "Pivot — usually a paid add-on"
     },
     {
       "scene": "Pinned summary rows",
-      "in": 12.18,
-      "out": 14.29,
-      "note": "Totals that never scroll away",
+      "in": 0,
+      "out": 2.07,
+      "caption": "Totals that never scroll away",
       "skip": true
-    },
-    {
-      "scene": "Analyst workflow: sort, filter, select, drill in, edit, undo, group",
-      "in": 57.41,
-      "out": 60.65,
-      "note": "[punch card]"
-    },
-    {
-      "scene": "Analyst workflow: sort, filter, select, drill in, edit, undo, group",
-      "in": 63.11,
-      "out": 65.53,
-      "note": "[outro card]"
     }
   ]
 }

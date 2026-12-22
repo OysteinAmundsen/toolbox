@@ -19,7 +19,7 @@ Satisfy these seven first; the sections below explain why each one exists.
 
 1. Import `test`/`expect` from `./fixture`, never from `@playwright/test`.
 2. Open with `openDemo(page, slug, title, sub, intro)`.
-3. Wrap the money shot in **exactly one** `clip()`.
+3. Wrap the money shot in **exactly one** `clip()` (`hero.spec.ts` is the exception, see below).
 4. Drive every interaction through `aim` / `glideClick` / `clickCell` / `dblClickCell` /
    `rightClickCell` — never a bare `locator.click()`.
 5. Never ring anything in the control rail (`control`, `controlOption`, `toggleControl`).
@@ -78,19 +78,31 @@ lifetime must equal the lifetime of the action it announces.
 | `bun run promo:full`   | `promo-full.mp4` | every scene recording, untrimmed, stream-copied      |
 | `bun run promo:init`   | —                | re-derives `promo-cut.json`, **discarding the edit** |
 
-**`promo-cut.json` is the edit, and it is checked in.** It is a flat `sequence` of
-`{ scene, in, out, note?, skip? }`: play that scene's recording from `in` to `out` seconds, in
-array order. Cards and feature clips are the same kind of entry — a card is just a window of the
-hero recording — so reordering the reel, retiming a shot, or pointing two entries at different
-moments of one recording is a JSON edit and **needs no re-record**. `scene` is the test title
-(minus ` @promo`), because Playwright hashes the output directory names.
+**`promo-cut.json` is the edit, and it is checked in.** It is a flat `sequence` in playback order:
 
-The stitcher derives the file on first run from the recorded `clip()` marks — cards first,
-features in declaration order, punch and outro last, each entry spanning the full window its
-`clip()` measured, pre-`skip`ped where the scene said `reel: false`. After that the JSON wins;
-nothing about the reel is computed at stitch time. `--init` throws your edit away and starts over,
-so treat it as destructive.
+| Field         | Meaning                                                                                      |
+| ------------- | -------------------------------------------------------------------------------------------- |
+| `scene`       | Test title minus ` @promo` (Playwright hashes the output directory names)                    |
+| `clip`        | Which of the scene's `clip()` windows, 0-based. Default 0                                    |
+| `in` / `out`  | Seconds **from the start of that window**                                                    |
+| `caption`     | Composited over the shot. A trailing `— usually …` renders struck out, followed by "free"    |
+| `speed`       | Playback rate, for tightening mouse travel. **Never on a performance shot**                  |
+| `zoom`        | `{ scale, x, y, at?, over? }` push-in on the stage below the title band. Keep `scale` ≤ 1.35 |
+| `transition`  | How the shot arrives: any ffmpeg `xfade` name. Default `fade`                                |
+| `note`/`skip` | Free text / park the entry without losing its numbers                                        |
 
+Rewording, reordering, retiming and reframing are JSON edits and **need no re-record**. Because the
+times are relative to the window, the edit also **survives** a re-record: `bun run promo` then
+`bun run promo:stitch`, no `--init`. `--init` re-derives the file from the marks and throws every
+`speed`, `zoom` and trim away, so it is only for starting over.
+
+- **Dissolve inside a scene, slide between scenes.** Two clips from the hero recording share a
+  screen, so a `fade` between them is invisible. Between different demos it is a double exposure of
+  two tables; use `slideleft`.
+- **Hold the result ≥ 0.9 s of played time.** A reel that feels hasty is almost never short of
+  shots; it cuts 0.5 s after the payoff. Fix `holdMs` in the spec, then `out`.
+- **Do not zoom a shot whose keycap matters.** Keycaps sit low in the frame, and a push-in moves them
+  under the caption.
 - **Import `test`/`expect` from `./fixture`, not `@playwright/test`.** The fixture calls
   `markPageStart` before the page is used and writes the clip timeline afterwards. Without it
   `clip()` records nothing and the scene never appears in a derived edit list.
@@ -98,17 +110,16 @@ so treat it as destructive.
   created with `body:` is inlined as base64 by the JSON reporter and its `path` is omitted, so any
   tool reading `report.json` sees an attachment it cannot open.
 - **Exactly one `clip()` per scene**, wrapping the single most persuasive moment. Everything else
-  in the scene still runs and still asserts — it just is not offered to the edit. A second clip is
-  not free: it is one more thing for whoever cuts the reel to triage.
+  in the scene still runs and still asserts — it just is not offered to the edit. **`hero.spec.ts` is
+  the exception**: it records one clip per step, because staying on one realistic dataset is what
+  lets the reel cut quickly. A single-feature scene earns a place in the reel only by showing
+  something the employee grid cannot (100k live rows, pivot, the calendar).
 - **A recorded window is raw material, not the edit.** `leadMs`/`holdMs` widen what gets filmed,
   and that is the only lever the specs have: no amount of retiming in `promo-cut.json` can extend
   a shot past the window `clip()` measured. If a moment always feels rushed, lengthen `holdMs` and
   re-record — do not expect the edit to rescue it. Two failures look identical on screen but are
   fixed in different places: a shot that _starts late_ is usually the edit, a shot that _ends before
   the result registers_ is always the recording.
-- **Re-recording invalidates the timings.** `in`/`out` are offsets into a specific `video.webm`; a
-  new run shifts them. After changing pacing in a spec, re-derive with `bun run promo:init` and
-  re-apply manual trims. Hand-tune the JSON _after_ the recording is right, not before.
 - **`reel: false` only seeds `skip`.** It is a hint for the _first_ derivation, not a permanent
   exclusion; after that the JSON decides. Deleting an entry and setting `"skip": true` differ only
   in whether the timings survive for later.
@@ -120,36 +131,28 @@ so treat it as destructive.
   between the two titles and the demo page flashes through for a few hundred milliseconds — the
   most visible blemish in the long cut, and the one thing a title sequence cannot get away with.
   The **last** card of a chain leaves `chain` unset: it is the one that cuts to the demo.
-- **Every cut opens on the brand card.** `openDemo(page, slug, title, sub, intro)` raises the
-  full-frame card right after `goto()` — before the grid is waited for. `--full` then starts that
-  recording _at_ the card rather than prepending a copy of it; a prepended copy cuts back to the
-  same card a beat later and reads as a stutter. `card()` holds it ~1 s either side of the
-  recorded window, because the derived window is mapped by arithmetic rather than a frame-accurate
-  timestamp and may drift.
-- Derived windows are mapped onto the recording with `duration - spanMs - TAIL_S`. The recording's
-  first frame is written at **first paint**, not at page creation, so the head offset varies by a
-  second between a trivial demo and one that loads 200 rows — only the teardown tail is stable
-  enough to anchor on. This only affects `--init`; once the numbers are in `promo-cut.json` they
-  are used as written. If a _freshly derived_ list lands on the caption _after_ the one it should
-  show, re-measure `TAIL_S` in `tools/stitch-promo.ts`.
-- **Clips are joined with a cross-dissolve** (`XFADE`, 0.3 s), and the reel opens and closes on
-  black. `xfade` overlaps its inputs, so the reel runs `(n-1) * XFADE` seconds shorter than the sum
-  of its `in`/`out` spans. Only the reel dissolves — `--full` stays a stream copy, which is why it
-  can join five minutes of footage in seconds. `--xfade=0` gives hard cuts back.
+- **The recording is ours, not Playwright's.** `./fixture` calls `page.screencast.start()` and zeroes
+  the timeline in the same breath, so a mark is an exact offset into the file. The `video` option
+  hides its start time: windows had to be guessed from the file length and landed up to a second
+  early, which cut shots off _before_ their payoff.
+- **Captions are composited by the stitcher, never drawn during a `clip()`.** Only `say()` draws in
+  the page, and `clip()` clears it first. Leave the bottom 92 px of the stage empty for the caption.
+- `--full` starts each recording at its intro card, or at `markPageReady()` when it has none. `card()`
+  stays up 0.5 s either side of its window so the dissolve never shows the demo behind it.
 
 ## The reel is an argument, not a spec sheet
 
 A montage of features only proves the grid _has_ them. Every competitor also has them, so a viewer
 who already uses one has been given no reason to switch. The differentiators — MIT licence, no
-wrapper package, under 50 kB gzipped — are invisible on screen and must be **stated**, or nobody
+wrapper package, every plugin included — are invisible on screen and must be **stated**, or nobody
 derives them from watching a table sort.
 
 The reel is therefore three acts, enforced by `ClipRole` and the `rank` map in `stitch-promo.ts`
 (`intro` → `feature` → `punch` → `outro`; features keep declaration order within their band):
 
-- **Act 1 — the hook.** The brand card, then a `code` card showing the entire integration. "One
-  component" is a claim until the viewer sees how little markup it takes; that frame is the one
-  people screenshot.
+- **Act 1 — the hook.** A **cold open** on motion: a muted autoplaying video has about two seconds,
+  and a title card spends them on nothing. Then the brand card, then a `code` card showing a complete
+  integration. That frame is the one people screenshot.
 - **Act 2 — the evidence.** The feature clips. Their `label` is the caption, so write it as a
   **claim, not a description of what is on screen** — the viewer can already see the click. Every
   feature that is commonly paywalled carries the same `— usually a paid add-on` suffix; the
@@ -173,18 +176,21 @@ The reel is therefore three acts, enforced by `ClipRole` and the `rank` map in `
   which is both false and the opposite of the selling point, since MIT _is_ the selling point.
   Say "no licence fee", "no licence key", "MIT".
 
-- **Captions live under ~44 characters.** Longer wraps to two lines and steals reading time from a
-  ~2 s clip. `— usually a paid add-on` is 23 of those, so the feature name gets the rest.
+- **Check the two claims that rot.** The code card must run when pasted into an empty HTML file
+  against the CDN (it once showed a `features` attribute that never existed). Size claims must match
+  the _published_ `index.js` and must not sit next to "every feature": `all.js` is about four times
+  larger than the core.
+
+- **Captions live under ~44 characters**, tag included, or they outgrow a ~3 s shot.
 - **`card(page, role, content, readMs)`** takes a `CardContent`: `main`, `sub`, `kicker` (small
   uppercase line, defaults to the package name) and `code` (rendered as a syntax-tinted `<pre>` by
   a three-token regex — tags orange, attribute names white, string values blue). No highlighter is
   pulled in for this; if the code card ever needs real highlighting, it is the wrong card.
 
-## Motion has to survive 30 fps
+## Motion has to survive the recording
 
-`slowMo: 60` delays **every** Playwright input round-trip, which caps real input at ~16 events a
-second. Anything animated by repeated input therefore moves in 70 ms hops — two video frames of
-nothing, then a jump — and reads as judder no matter how smooth the component itself is.
+`slowMo` delays **every** Playwright input round-trip. It is set to one video frame (16 ms), which is
+what `glidePointer()` relies on; anything slower turns the cursor into hops.
 
 - **Never drive a scroll with a loop of `page.mouse.wheel`.** `wheelScroll()` switches to a rAF
   ramp dispatched inside the page when `PROMO` is set: one round-trip, then eased `WheelEvent`s at
@@ -192,9 +198,8 @@ nothing, then a jump — and reads as judder no matter how smooth the component 
   the faux scrollbar, so the synthetic events take exactly the same path — the judder was never
   the grid. Outside promo mode the helper keeps the trusted-input loop so CI still tests real
   wheel events.
-- **The promo cursor is interpolated by CSS**, not by more `mouse.move` calls. `left`/`top` carry
-  a 90 ms linear transition so the slowMo-spaced hops smooth into a glide. Adding frames to
-  `glidePointer` cannot help — each extra frame costs another 60 ms.
+- **The promo cursor is eased by a rAF loop** in the overlay. Do not add a CSS transition on
+  `left`/`top` as well; it restarts on every frame and only adds lag.
 
 ## Promo stage CSS (`overlay.ts`)
 
@@ -215,13 +220,11 @@ Promo mode restyles the bare demo page into a product shot. Four constraints are
    max-content width, which removes the horizontal overflow the column-virtualization and
    pinned-column scenes depend on — those tests then fail with `scrollLeft` stuck at 0. A scene
    that narrows the demo centres _that element_, not the stage.
-4. **The control rail lives in a 312px overhang that never reaches the frame.** The recording
-   viewport is `1280 + 312`; the stage reserves `padding-right: 336px`; `.demo-controls` is
-   `position: fixed; right: 0; width: 312px`, so it sits entirely outside the delivered 1280;
-   and `tools/stitch-promo.ts` crops exactly `RAIL_PX = 312` off the right before scaling. Three
-   numbers — `RAIL` in `playwright.promo.config.ts`, the CSS reservation, and `RAIL_PX` — move
-   together or the rail leaks into the frame.
-
+4. **The control rail lives in a 312px overhang that never reaches the frame.** The page is laid out
+   at `1280 + 312`; the stage reserves `padding-right: 336px`; `.demo-controls` is
+   `position: fixed; right: 0; width: 312px`; and the stitcher crops the overhang off. The numbers
+   live in `tests/promo/stage.ts` (`RAIL`, `VIEWPORT`, `SCALE`, `TITLE_BAND`) and are imported
+   everywhere except this CSS, which has to repeat `RAIL` and `TITLE_BAND` as literals.
    The rail is parked, not hidden, on purpose. `display: none` hangs the scenes that click it,
    `pointer-events: none` breaks actionability, and moving it off-screen makes Playwright fail to
    scroll it into view. Parking + cropping is the only variant where every control stays clickable.

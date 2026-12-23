@@ -329,8 +329,8 @@ export class VirtualizationManager<T = any> {
   }
 
   /**
-   * Small-dataset bypass — render every row but keep the spacer, position cache
-   * and ARIA counts in sync so a later growth past the threshold is seamless.
+   * Small-dataset bypass — render every row (or `limitRows`) but keep the spacer, position
+   * cache and ARIA counts in sync so a later growth past the threshold is seamless.
    */
   #renderBypassWindow(bodyEl: HTMLElement, totalRows: number, force: boolean, skipAfterRender: boolean): boolean {
     const s = this.state;
@@ -338,10 +338,11 @@ export class VirtualizationManager<T = any> {
     // Bypass renders every row, so the window only ever changes on a force
     // refresh or a row-count change — claiming a change on every scroll frame
     // made callers re-run plugin onScrollRender() for nothing.
-    const windowChanged = force || s.start !== 0 || s.end !== totalRows;
+    const end = s.limitRows?.(totalRows) ?? totalRows;
+    const windowChanged = force || s.start !== 0 || s.end !== end;
     s.start = 0;
-    s.end = totalRows;
-    grid._renderVisibleRows(0, totalRows, grid.__rowRenderEpoch);
+    s.end = end;
+    grid._renderVisibleRows(0, end, grid.__rowRenderEpoch);
     if (force) {
       if (s.variableHeights) this.initializePositionCache();
       // Both layout reads happen before either write, so the whole force path

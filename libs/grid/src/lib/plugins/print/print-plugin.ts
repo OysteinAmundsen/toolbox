@@ -99,9 +99,6 @@ export class PrintPlugin extends BaseGridPlugin<PrintConfig> {
   /** Saved virtualization state */
   #savedVirtualization: { bypassThreshold: number } | null = null;
 
-  /** Saved rows when maxRows limit is applied */
-  #savedRows: unknown[] | null = null;
-
   /** Print header element */
   #printHeader: HTMLElement | null = null;
 
@@ -156,11 +153,13 @@ export class PrintPlugin extends BaseGridPlugin<PrintConfig> {
     const originalRowCount = rows.length;
     let rowCount = originalRowCount;
     let limitApplied = false;
+    // Row counts are whole numbers; `maxRows` may not be
+    const rowLimit = config.maxRows > 0 ? Math.trunc(config.maxRows) : Infinity;
 
     // Check if we should warn about large datasets
     if (config.warnThreshold > 0 && originalRowCount > config.warnThreshold) {
       const limitInfo =
-        config.maxRows > 0 ? `\n\nNote: Output will be limited to ${config.maxRows.toLocaleString()} rows.` : '';
+        rowLimit < Infinity ? `\n\nNote: Output will be limited to ${rowLimit.toLocaleString()} rows.` : '';
       const proceed = confirm(
         `This grid has ${originalRowCount.toLocaleString()} rows. ` +
           `Printing large datasets may cause performance issues or browser slowdowns.${limitInfo}\n\n` +
@@ -172,8 +171,8 @@ export class PrintPlugin extends BaseGridPlugin<PrintConfig> {
     }
 
     // Apply hard row limit if configured
-    if (config.maxRows > 0 && originalRowCount > config.maxRows) {
-      rowCount = config.maxRows;
+    if (originalRowCount > rowLimit) {
+      rowCount = rowLimit;
       limitApplied = true;
     }
 
@@ -199,23 +198,13 @@ export class PrintPlugin extends BaseGridPlugin<PrintConfig> {
       // Hide columns marked with printHidden
       this.#hidePrintColumns();
 
-      // Apply row limit if configured
-      if (limitApplied) {
-        this.#savedRows = this.sourceRows;
-        // Set limited rows on the grid
-        this.grid.rows = this.sourceRows.slice(0, rowCount);
-        // Wait for grid to process new rows
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-
       // Add print header if configured
       if (config.includeTitle || config.includeTimestamp) {
         this.#addPrintHeader(config);
       }
 
-      // Disable virtualization to render all rows
-      // This forces the grid to render all rows in the DOM
-      await this.#disableVirtualization();
+      // Render every printed row in the DOM instead of just the visible window
+      await this.#disableVirtualization(rowLimit);
 
       // Wait for next frame to ensure DOM is updated
       await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -294,22 +283,85 @@ export class PrintPlugin extends BaseGridPlugin<PrintConfig> {
   }
 
   /**
-   * Disable virtualization to render all rows
+   * Disable virtualization to render all rows, up to the first `rowLimit`.
+   * The limit caps the rendered window, never the rows: sort, filters, grouping, selection
+   * and an open edit all keep working on the full view.
    */
-  async #disableVirtualization(): Promise<void> {
+  async #disableVirtualization(rowLimit: number): Promise<void> {
     const internalGrid = this.#internalGrid;
     if (!internalGrid._virtualization) return;
 
-    // Set bypass threshold higher than total row count to disable virtualization
-    // This makes the grid render all rows (up to maxRows) instead of just visible ones
-    const totalRows = this.rows.length;
-    internalGrid._virtualization.bypassThreshold = totalRows + 100;
+    // Infinity, not the current row count: rows may still arrive while the dialog is open
+    internalGrid._virtualization.bypassThreshold = Infinity;
+    internalGrid._virtualization.limitRows = (totalRows) => {
+      const end = Math.min(totalRows, rowLimit);
+      this.#keepDrafts(end);
+      return end;
+    };
 
     // Force a full refresh to re-render with virtualization disabled
     internalGrid.refreshVirtualWindow(true);
 
     // Wait for render to complete
     await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  /**
+   * Blur the focused editor if one of `rows` holds it. Editors commit on blur, but not every browser
+   * blurs an element that is removed, so its draft would be lost.
+   */
+  #commitFocusedEditor(rows: HTMLElement[]): void {
+    // Read from the grid's own root: it reports an editor inside a shadow root as its host, which `contains` matches.
+    let active = (this.gridElement.getRootNode() as Document | ShadowRoot).activeElement;
+    if (!rows.some((row) => row.contains(active))) return;
+    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+    (active as HTMLElement).blur();
+  }
+
+  /**
+   * Runs before each print render, so an open editor does not lose its draft when its row leaves the
+   * first `end` rows, or when a sort brings it back in.
+   *
+   * Row mode: a row past `end` is parked — out of the pool, but still in the DOM and hidden in print, so
+   * the draft and focus survive untouched. Grid mode has an editor in every row, so commit the focused
+   * one if its row element is about to show another row.
+   */
+  #keepDrafts(end: number): void {
+    const { _rowPool, _rows, _virtualization, _isGridEditMode } = this.#internalGrid;
+    if (_isGridEditMode) {
+      this.#commitFocusedEditor(_rowPool.filter((row, i) => i >= end || row.__rowDataRef !== _rows[i]));
+      return;
+    }
+
+    const isEditing = (row: HTMLElement) => row.hasAttribute('data-has-editing');
+    // Its edit was closed: it is a surplus row like any other, and another row may be edited now
+    if (_virtualization.parkedRow && !isEditing(_virtualization.parkedRow)) this.#unparkEditRow();
+    const parked = _virtualization.parkedRow;
+    const row = parked ?? _rowPool.find(isEditing);
+    if (!row) return;
+    const index = _rows.indexOf(row.__rowDataRef);
+    // -1: the row was removed, so let the render release it like any other surplus row
+    if (parked && index < end) {
+      this.#unparkEditRow();
+    } else if (!parked && index >= end) {
+      _rowPool.splice(_rowPool.indexOf(row), 1);
+      row.setAttribute('data-print-hide', '');
+      _virtualization.parkedRow = row;
+    }
+  }
+
+  /**
+   * Return the parked row to the end of the pool; the next render moves it to its own slot.
+   * The pool must stay in DOM order, and moving the row itself would blur its editor, so the others move.
+   */
+  #unparkEditRow(): void {
+    const { _rowPool, _virtualization } = this.#internalGrid;
+    const row = _virtualization.parkedRow;
+    if (!row) return;
+    _virtualization.parkedRow = undefined;
+    row.removeAttribute('data-print-hide');
+    for (const other of _rowPool) row.before(other);
+    _rowPool.push(row);
   }
 
   /**
@@ -373,6 +425,8 @@ export class PrintPlugin extends BaseGridPlugin<PrintConfig> {
       if (!shouldHide) continue;
       // Save current visibility state (true = visible, false = hidden)
       this.#savedHiddenColumns.set(col.field, !col.hidden);
+      // Hiding rebuilds the body, which drops every mounted editor
+      if (!col.hidden) this.#commitFocusedEditor(this.#internalGrid._rowPool);
       // Hide the column for printing
       this.grid.setColumnVisible(col.field, false);
     }
@@ -427,14 +481,10 @@ export class PrintPlugin extends BaseGridPlugin<PrintConfig> {
     const internalGrid = this.#internalGrid;
     if (this.#savedVirtualization && internalGrid._virtualization) {
       internalGrid._virtualization.bypassThreshold = this.#savedVirtualization.bypassThreshold;
+      internalGrid._virtualization.limitRows = undefined;
+      this.#unparkEditRow();
       internalGrid.refreshVirtualWindow(true);
       this.#savedVirtualization = null;
-    }
-
-    // Restore original rows if they were limited
-    if (this.#savedRows !== null) {
-      this.grid.rows = this.#savedRows;
-      this.#savedRows = null;
     }
   }
 

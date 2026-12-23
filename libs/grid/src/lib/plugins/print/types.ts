@@ -96,8 +96,10 @@ export interface PrintConfig {
   /**
    * Maximum rows to print (default: 0 = unlimited)
    *
-   * When set to a positive number, only the first N rows will be printed.
+   * When set to a positive number, only the first N displayed rows are printed, with the
+   * active sort, filters, and grouping applied (group headers count as rows).
    * This is a hard limit - excess rows are not rendered regardless of user choice.
+   * The grid's rows and selection are not changed.
    *
    * Use `warnThreshold` to show a confirmation dialog instead of hard-limiting.
    *

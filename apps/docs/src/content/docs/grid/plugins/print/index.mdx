@@ -252,7 +252,9 @@ Two separate options control large dataset behavior:
 
 - **`warnThreshold`** - Shows a confirmation dialog when row count exceeds this value,
   letting users consent to a potentially slow print operation
-- **`maxRows`** - Hard-limits the printed rows to this number (excess rows are not rendered)
+- **`maxRows`** - Hard-limits the printout to the first N rows as displayed, with the active sort, filters, and
+  grouping applied (group headers count as rows). Excess rows are not rendered, so large grids stay fast to print.
+  The grid's rows and selection are not changed.
 
 <ShowSource file="demos/print/PrintRowLimitDemo.astro">
   <PrintRowLimitDemo />

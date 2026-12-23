@@ -2196,6 +2196,17 @@ export interface VirtualState {
   rowHeight: number;
   /** Threshold for bypassing virtualization (renders all rows if totalRows <= bypassThreshold) */
   bypassThreshold: number;
+  /**
+   * Called right before each render that bypasses virtualization; returns how many of the `totalRows`
+   * rows to render. `_rows` keeps every row.
+   * @internal
+   */
+  limitRows?: (totalRows: number) => number;
+  /**
+   * Row element taken out of `_rowPool` but still mounted; `findRenderedRowElement` finds it by its row data.
+   * @internal
+   */
+  parkedRow?: RowElementInternal;
   start: number;
   end: number;
   /** Faux scrollbar element that provides scroll events (AG Grid pattern) */

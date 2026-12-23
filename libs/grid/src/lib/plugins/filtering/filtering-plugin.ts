@@ -167,6 +167,10 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
         type: 'filter-change',
         description: 'Emitted when filter criteria change. Broadcast to both DOM consumers and plugin bus.',
       },
+      {
+        type: 'filter-result-commit',
+        description: 'Internal notification after an async restored-filter result replaces the current rows.',
+      },
     ],
     queries: [
       {
@@ -1674,8 +1678,9 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   /**
    * Internal method to apply filters (sync or async based on config)
    * @param silent - When true, suppress the `filter-change` consumer event
+   * @param notifyChange - Set false when an existing synchronous notification already covers this change
    */
-  private applyFiltersInternal(silent?: boolean): void {
+  private applyFiltersInternal(silent?: boolean, notifyChange = true): void {
     this.invalidateCache();
     const filterList = [...this.filters.values()];
     if (this.config.filterHandler) {
@@ -1692,7 +1697,8 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
           }
           if (!this.grid.loading) this.gridElement.removeAttribute('aria-busy');
           this.grid.rows = rows;
-          this.notifyFilterChange(filterList, silent, rows.length);
+          if (!notifyChange) this.emitPluginEvent('filter-result-commit', {});
+          if (notifyChange) this.notifyFilterChange(filterList, silent, rows.length);
           this.requestRender();
         },
         (error) => {
@@ -1709,7 +1715,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     }
 
     // Sync path: emit event and re-render (processRows will handle filtering)
-    this.notifyFilterChange(filterList, silent);
+    if (notifyChange) this.notifyFilterChange(filterList, silent);
     this.requestRender();
   }
 
@@ -1782,8 +1788,12 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   override onColumnStateOrderApplied(): void {
     if (!this.columnStateFiltersChanged) return;
     this.columnStateFiltersChanged = false;
-    ++this.filterHandlerRequest;
-    if (!this.grid.loading) this.gridElement?.removeAttribute('aria-busy');
+    if (this.config.filterHandler) {
+      this.applyFiltersInternal(true, false);
+    } else {
+      ++this.filterHandlerRequest;
+      if (!this.grid.loading) this.gridElement?.removeAttribute('aria-busy');
+    }
     this.emitPluginEvent('filter-change', { filters: [...this.filters.values()], source: 'column-state' });
   }
   // #endregion

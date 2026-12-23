@@ -35,7 +35,7 @@ grid.columns = [
 | --------------------- | -------------------------------- | ------- | -------------------------------------------------------------------------------------------- |
 | `debounceMs`          | `number`                         | `300`   | Debounce delay for filter input                                                              |
 | `caseSensitive`       | `boolean`                        | `false` | Whether text filtering is case sensitive                                                     |
-| `trackColumnState`    | `boolean`                        | `false` | Include filter state in column state persistence                                             |
+| `trackColumnState`    | `boolean`                        | `false` | Persist filter state; restored filters also run through a configured `filterHandler`         |
 | `filterPanelRenderer` | `FilterPanelRenderer`            | -       | Custom filter panel renderer                                                                 |
 | `valuesMode`          | `'all' \| 'cascading'`           | `'all'` | Use all loaded values or values left by the other active column filters                      |
 | `showInContextMenu`   | `boolean \| { header?, cells? }` | `false` | Context-menu `Filters ▸` panel (header) / `Filter ▸` quick filter (cells); needs ContextMenu |

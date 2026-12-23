@@ -1467,14 +1467,17 @@ describe('FilteringPlugin class', () => {
   });
 
   it('discards a pending filterHandler result after column-state restoration', async () => {
-    let resolveHandler!: (rows: unknown[]) => void;
+    const resolveHandlers: Array<(rows: unknown[]) => void> = [];
     const originalRows = [{ id: 1, name: 'Alice' }];
+    const filterHandler = vi.fn<(_: FilterModel[], __: unknown[]) => Promise<unknown[]>>(
+      () =>
+        new Promise<unknown[]>((resolve) => {
+          resolveHandlers.push(resolve);
+        }),
+    );
     const plugin = new FilteringPlugin({
       trackColumnState: true,
-      filterHandler: () =>
-        new Promise((resolve) => {
-          resolveHandler = resolve;
-        }),
+      filterHandler,
     });
     const grid = createGridMock(originalRows);
     plugin.attach(grid as any);
@@ -1488,10 +1491,19 @@ describe('FilteringPlugin class', () => {
     });
     plugin.onColumnStateOrderApplied();
 
-    resolveHandler([{ id: 2, name: 'Carol' }]);
+    expect(filterHandler).toHaveBeenCalledTimes(2);
+    expect(filterHandler.mock.calls[1][0]).toEqual([
+      { field: 'name', type: 'text', operator: 'contains', value: 'Carol' },
+    ]);
+
+    resolveHandlers[0]([{ id: 3, name: 'stale' }]);
+    await Promise.resolve();
+    expect(grid.rows).toBe(originalRows);
+
+    resolveHandlers[1]([{ id: 2, name: 'Carol' }]);
     await Promise.resolve();
 
-    expect(grid.rows).toBe(originalRows);
+    expect(grid.rows).toEqual([{ id: 2, name: 'Carol' }]);
     expect(grid._hostElement.hasAttribute('aria-busy')).toBe(false);
     grid._cleanup();
   });
@@ -2994,6 +3006,60 @@ describe('FilteringPlugin class', () => {
       // A restore is not a user edit: no public event and no state-change request.
       expect(grid.dispatchEvent).not.toHaveBeenCalled();
       expect((grid as any).requestStateChange).not.toHaveBeenCalled();
+      grid._cleanup();
+    });
+
+    it('runs filterHandler without duplicating the synchronous restore notification', async () => {
+      let resolveHandler!: (rows: unknown[]) => void;
+      const filterHandler = vi.fn<(_: FilterModel[], __: unknown[]) => Promise<unknown[]>>(
+        () =>
+          new Promise<unknown[]>((resolve) => {
+            resolveHandler = resolve;
+          }),
+      );
+      const plugin = new FilteringPlugin({ trackColumnState: true, filterHandler });
+      const grid = createGridMock([{ id: 1, name: 'Alice' }]);
+      const emitPluginEvent = vi.fn();
+      (grid as any)._pluginManager = { emitPluginEvent, subscribe: vi.fn(), unsubscribeAll: vi.fn() };
+      (grid as any).requestStateChange = vi.fn();
+      plugin.attach(grid as any);
+      const publicFilterChange = vi.fn();
+      grid._hostElement.addEventListener('filter-change', publicFilterChange);
+
+      plugin.applyColumnState('name', nameState(['A']));
+      plugin.onColumnStateOrderApplied();
+
+      expect(filterHandler).toHaveBeenCalledOnce();
+      expect(emitPluginEvent).toHaveBeenCalledTimes(1);
+      expect(emitPluginEvent).toHaveBeenCalledWith('filter-change', {
+        filters: [expect.objectContaining({ field: 'name', value: ['A'] })],
+        source: 'column-state',
+      });
+      expect(publicFilterChange).not.toHaveBeenCalled();
+      expect((grid as any).requestStateChange).not.toHaveBeenCalled();
+
+      resolveHandler([{ id: 2, name: 'filtered' }]);
+      await Promise.resolve();
+
+      expect(grid.rows).toEqual([{ id: 2, name: 'filtered' }]);
+      expect(emitPluginEvent).toHaveBeenCalledTimes(2);
+      expect(emitPluginEvent).toHaveBeenNthCalledWith(2, 'filter-result-commit', {});
+
+      plugin.applyColumnState('name', nameState(['A']));
+      plugin.onColumnStateOrderApplied();
+      expect(filterHandler).toHaveBeenCalledOnce();
+      expect(emitPluginEvent).toHaveBeenCalledTimes(2);
+
+      plugin.applyColumnState('name', nameState());
+      plugin.onColumnStateOrderApplied();
+      expect(filterHandler).toHaveBeenCalledTimes(2);
+      expect(filterHandler.mock.calls[1][0]).toEqual([]);
+      expect(emitPluginEvent).toHaveBeenCalledTimes(3);
+      resolveHandler([{ id: 1, name: 'Alice' }]);
+      await Promise.resolve();
+      expect(grid.rows).toEqual([{ id: 1, name: 'Alice' }]);
+      expect(emitPluginEvent).toHaveBeenCalledTimes(4);
+      expect(emitPluginEvent).toHaveBeenNthCalledWith(4, 'filter-result-commit', {});
       grid._cleanup();
     });
 

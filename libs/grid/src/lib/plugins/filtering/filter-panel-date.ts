@@ -14,6 +14,7 @@ import {
   createUnchangedApplyGuard,
   el,
   inputEl,
+  minMax,
 } from './filter-panel-shared';
 import type { FilterModel, FilterPanelParams } from './types';
 
@@ -68,8 +69,9 @@ export function renderDateFilterPanel(
   // local day so the pre-filled bounds show the same day the cells display.
   const times = uniqueValues.map(toFilterDateTime).filter((t) => !isNaN(t));
 
-  const dataMin = times.length > 0 ? new Date(Math.min(...times)) : null;
-  const dataMax = times.length > 0 ? new Date(Math.max(...times)) : null;
+  const timeBounds = times.length > 0 ? minMax(times) : null;
+  const dataMin = timeBounds ? new Date(timeBounds.min) : null;
+  const dataMax = timeBounds ? new Date(timeBounds.max) : null;
 
   // `inputMin` / `inputMax` constrain what the user can enter (the HTML
   // `<input type="date">` min/max attributes). `filterParams` wins here so

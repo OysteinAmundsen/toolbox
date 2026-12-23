@@ -12,6 +12,7 @@ import {
   createUnchangedApplyGuard,
   el,
   inputEl,
+  minMax,
 } from './filter-panel-shared';
 import type { FilterModel, FilterPanelParams } from './types';
 
@@ -58,8 +59,9 @@ export function renderNumberFilterPanel(
 
   // Compute min/max from data if not specified
   const numericValues = uniqueValues.filter((v) => typeof v === 'number' && !isNaN(v)) as number[];
-  const dataMin = numericValues.length > 0 ? Math.min(...numericValues) : 0;
-  const dataMax = numericValues.length > 0 ? Math.max(...numericValues) : 100;
+  const numericBounds = numericValues.length > 0 ? minMax(numericValues) : null;
+  const dataMin = numericBounds ? numericBounds.min : 0;
+  const dataMax = numericBounds ? numericBounds.max : 100;
 
   // `min` / `max` define the slider/input domain (HTML min/max attributes).
   // `filterParams` wins here so consumers can widen the picker beyond the data.

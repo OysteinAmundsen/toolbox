@@ -19,6 +19,24 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+/**
+ * Compute the smallest and largest value of a non-empty numeric array.
+ *
+ * Avoids `Math.min(...values)` / `Math.max(...values)`, which pass every
+ * element as a function argument and throw `RangeError: Maximum call stack
+ * size exceeded` on high-cardinality columns (~125k+ distinct values in V8).
+ */
+export function minMax(values: readonly number[]): { min: number; max: number } {
+  let min = values[0];
+  let max = values[0];
+  for (let i = 1; i < values.length; i++) {
+    const value = values[i];
+    if (value < min) min = value;
+    if (value > max) max = value;
+  }
+  return { min, max };
+}
+
 /** Create an `<input>` of the given type and class. */
 export function inputEl(type: string, className: string): HTMLInputElement {
   const input = el('input', className);

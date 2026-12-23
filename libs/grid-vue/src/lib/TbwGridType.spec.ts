@@ -1,6 +1,6 @@
 import { createApp, defineComponent, h, type App } from 'vue';
 import TbwGridType from './TbwGridType.vue';
-import { clearFieldRegistries, getTypeEditor, getTypeRenderer } from './vue-grid-adapter';
+import { clearFallbackTypeRegistries, getTypeEditor, getTypeRenderer } from './vue-grid-adapter';
 describe('TbwGridType.vue', () => {
   let container: HTMLElement;
   let app: App | null;
@@ -8,12 +8,12 @@ describe('TbwGridType.vue', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     app = null;
-    clearFieldRegistries();
+    clearFallbackTypeRegistries();
   });
   afterEach(() => {
     app?.unmount();
     container.remove();
-    clearFieldRegistries();
+    clearFallbackTypeRegistries();
   });
   function mount(
     props: Record<string, unknown> = { name: 'currency' },

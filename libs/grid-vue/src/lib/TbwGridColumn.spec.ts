@@ -15,7 +15,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, defineComponent, h, type App } from 'vue';
 import TbwGridColumn from './TbwGridColumn.vue';
 import {
-  clearFieldRegistries,
   getColumnEditor,
   getColumnHeaderLabelRenderer,
   getColumnHeaderRenderer,
@@ -30,13 +29,11 @@ describe('TbwGridColumn.vue', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     app = null;
-    clearFieldRegistries();
   });
 
   afterEach(() => {
     app?.unmount();
     container.remove();
-    clearFieldRegistries();
   });
 
   function mount(

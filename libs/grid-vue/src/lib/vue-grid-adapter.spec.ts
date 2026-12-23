@@ -18,12 +18,10 @@ import { detailRegistry } from './detail-panel-registry';
 import { cardRegistry } from './responsive-card-registry';
 import { resetBridge, setTeleportManager } from './teleport-bridge';
 import {
-  clearFieldRegistries,
   getColumnEditor,
   getColumnHeaderLabelRenderer,
   getColumnHeaderRenderer,
   getColumnRenderer,
-  getRegisteredFields,
   GridAdapter,
   isVueComponent,
   registerColumnEditor,
@@ -33,11 +31,7 @@ import {
 } from './vue-grid-adapter';
 
 describe('GridAdapter', () => {
-  describe('field-based registry', () => {
-    beforeEach(() => {
-      clearFieldRegistries();
-    });
-
+  describe('column registry', () => {
     it('should register renderer and lookup by element', () => {
       const element = document.createElement('tbw-grid-column');
       element.setAttribute('field', 'testField');
@@ -49,32 +43,6 @@ describe('GridAdapter', () => {
       expect(retrieved).toBe(renderer);
     });
 
-    it('should register renderer and lookup by field for different element', () => {
-      const element1 = document.createElement('tbw-grid-column');
-      element1.setAttribute('field', 'statusField');
-
-      const renderer = () => h('span');
-      registerColumnRenderer(element1, renderer);
-
-      // Create a new element with same field (simulates Vue re-render)
-      const element2 = document.createElement('tbw-grid-column');
-      element2.setAttribute('field', 'statusField');
-
-      // Should find via field lookup even though element is different
-      const retrieved = getColumnRenderer(element2);
-      expect(retrieved).toBe(renderer);
-    });
-
-    it('should track registered fields', () => {
-      const element = document.createElement('tbw-grid-column');
-      element.setAttribute('field', 'myField');
-
-      registerColumnRenderer(element, () => h('span'));
-
-      const fields = getRegisteredFields();
-      expect(fields).toContain('myField');
-    });
-
     it('should register editor and lookup by element', () => {
       const element = document.createElement('tbw-grid-column');
       element.setAttribute('field', 'editorTestField');
@@ -83,21 +51,6 @@ describe('GridAdapter', () => {
       registerColumnEditor(element, editor);
 
       const retrieved = getColumnEditor(element);
-      expect(retrieved).toBe(editor);
-    });
-
-    it('should register editor and lookup by field for different element', () => {
-      const element1 = document.createElement('tbw-grid-column');
-      element1.setAttribute('field', 'editorFieldLookup');
-
-      const editor = () => h('span');
-      registerColumnEditor(element1, editor);
-
-      // Create a new element with same field (simulates Vue re-render)
-      const element2 = document.createElement('tbw-grid-column');
-      element2.setAttribute('field', 'editorFieldLookup');
-
-      const retrieved = getColumnEditor(element2);
       expect(retrieved).toBe(editor);
     });
 
@@ -121,19 +74,6 @@ describe('GridAdapter', () => {
       expect(getColumnHeaderRenderer(element)).toBe(renderer);
     });
 
-    it('should register header renderer and lookup by field for different element', () => {
-      const element1 = document.createElement('tbw-grid-column');
-      element1.setAttribute('field', 'headerFieldLookup');
-
-      const renderer = () => h('span');
-      registerColumnHeaderRenderer(element1, renderer);
-
-      const element2 = document.createElement('tbw-grid-column');
-      element2.setAttribute('field', 'headerFieldLookup');
-
-      expect(getColumnHeaderRenderer(element2)).toBe(renderer);
-    });
-
     it('should register header label renderer and lookup by element', () => {
       const element = document.createElement('tbw-grid-column');
       element.setAttribute('field', 'headerLabelTestField');
@@ -144,17 +84,25 @@ describe('GridAdapter', () => {
       expect(getColumnHeaderLabelRenderer(element)).toBe(renderer);
     });
 
-    it('should register header label renderer and lookup by field for different element', () => {
-      const element1 = document.createElement('tbw-grid-column');
-      element1.setAttribute('field', 'headerLabelFieldLookup');
+    it('never applies a registration to another element with the same field (#837)', () => {
+      const createColumn = () => {
+        const column = document.createElement('tbw-grid-column');
+        column.setAttribute('field', 'status');
+        return column;
+      };
+      const source = createColumn();
+      registerColumnRenderer(source, () => h('b'));
+      registerColumnEditor(source, () => h('input'));
+      registerColumnHeaderRenderer(source, () => h('i'));
+      registerColumnHeaderLabelRenderer(source, () => h('u'));
 
-      const renderer = () => h('span');
-      registerColumnHeaderLabelRenderer(element1, renderer);
+      const other = createColumn();
 
-      const element2 = document.createElement('tbw-grid-column');
-      element2.setAttribute('field', 'headerLabelFieldLookup');
-
-      expect(getColumnHeaderLabelRenderer(element2)).toBe(renderer);
+      expect(new GridAdapter().canHandle(other)).toBe(false);
+      expect(getColumnRenderer(other)).toBeUndefined();
+      expect(getColumnEditor(other)).toBeUndefined();
+      expect(getColumnHeaderRenderer(other)).toBeUndefined();
+      expect(getColumnHeaderLabelRenderer(other)).toBeUndefined();
     });
   });
 
@@ -738,10 +686,6 @@ describe('GridAdapter', () => {
   // #region createRenderer / createEditor
 
   describe('createRenderer', () => {
-    beforeEach(() => {
-      clearFieldRegistries();
-    });
-
     afterEach(() => {
       document.body.innerHTML = '';
     });
@@ -800,10 +744,6 @@ describe('GridAdapter', () => {
   });
 
   describe('createEditor', () => {
-    beforeEach(() => {
-      clearFieldRegistries();
-    });
-
     afterEach(() => {
       document.body.innerHTML = '';
     });

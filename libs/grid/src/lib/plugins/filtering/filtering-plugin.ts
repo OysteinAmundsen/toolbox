@@ -1747,6 +1747,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     // Only process if the column has filter state
     if (!state.filter) {
       if (this.filters.delete(field)) {
+        this.syncExcludedValues(field, null);
         this.columnStateFiltersChanged = true;
         this.invalidateCache();
       }
@@ -1766,6 +1767,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     if (previous && sameFilterState(previous, filterModel)) return;
 
     this.filters.set(field, filterModel);
+    this.syncExcludedValues(field, filterModel);
     this.columnStateFiltersChanged = true;
     // Invalidate cache so filter is reapplied
     this.invalidateCache();

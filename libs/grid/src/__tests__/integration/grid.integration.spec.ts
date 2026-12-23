@@ -2322,6 +2322,67 @@ describe('tbw-grid integration: async filtering state persistence', () => {
     panel.remove();
   });
 
+  it('should preserve a restored notIn filter when applying the unchanged panel', async () => {
+    const { FilteringPlugin } = await import('../../lib/plugins/filtering');
+    const data = [
+      { id: 1, name: 'Alice' },
+      { id: 2, name: 'Bob' },
+      { id: 3, name: 'Carol' },
+    ];
+    const plugin = new FilteringPlugin({ trackColumnState: true });
+
+    grid.gridConfig = {
+      columns: [
+        { field: 'id', header: 'ID', filterable: false },
+        { field: 'name', header: 'Name', filterable: true },
+      ],
+      plugins: [plugin],
+    };
+    grid.rows = data;
+    await waitUpgrade(grid);
+
+    grid.applyColumnState({
+      columns: [
+        {
+          field: 'name',
+          order: 0,
+          visible: true,
+          filter: { type: 'set', operator: 'notIn', value: ['Bob'] },
+        },
+        { field: 'id', order: 1, visible: true },
+      ],
+    });
+    await nextFrame();
+    await nextFrame();
+
+    expect(grid._rows.map((row: { name: string }) => row.name)).toEqual(['Alice', 'Carol']);
+
+    const filterButton = grid.querySelector('[part~="header-cell"][data-col="0"] .tbw-filter-btn') as HTMLElement;
+    filterButton.click();
+    await nextFrame();
+
+    const panel = document.body.querySelector('.tbw-filter-panel') as HTMLElement;
+    expect(panel).not.toBeNull();
+    const checkedByValue = Object.fromEntries(
+      [...panel.querySelectorAll<HTMLInputElement>('.tbw-filter-checkbox[data-value]')].map((checkbox) => [
+        checkbox.getAttribute('data-value'),
+        checkbox.checked,
+      ]),
+    );
+    expect(checkedByValue).toEqual({ Alice: true, Bob: false, Carol: true });
+
+    (panel.querySelector('.tbw-filter-apply-btn') as HTMLElement).click();
+    await nextFrame();
+    await nextFrame();
+
+    expect(plugin.getFilter('name')).toMatchObject({
+      type: 'set',
+      operator: 'notIn',
+      value: ['Bob'],
+    });
+    expect(grid._rows.map((row: { name: string }) => row.name)).toEqual(['Alice', 'Carol']);
+  });
+
   it('should sync excludedValues for "in" filter applied via setFilter (single)', async () => {
     const { FilteringPlugin } = await import('../../lib/plugins/filtering');
 

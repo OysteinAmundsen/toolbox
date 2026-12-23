@@ -2,6 +2,7 @@
  * @vitest-environment happy-dom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatLocalDate } from '../shared/local-date';
 import { renderDateFilterPanel } from './filter-panel-date';
 import type { FilterModel, FilterPanelParams } from './types';
 
@@ -125,6 +126,19 @@ describe('renderDateFilterPanel', () => {
         if (previousTz === undefined) delete process.env.TZ;
         else process.env.TZ = previousTz;
       }
+    });
+
+    it('should compute min/max for a column with many distinct values', () => {
+      // Regression: Math.min(...times) / Math.max(...times) overflow the
+      // argument limit and throw RangeError at roughly 125k values in V8.
+      const values = Array.from({ length: 200_000 }, (_, i) => new Date(2020, 0, 1 + i));
+      expect(() => renderDateFilterPanel(panel, createParams(), values, new Map())).not.toThrow();
+
+      const inputs = panel.querySelectorAll('input[type="date"]') as NodeListOf<HTMLInputElement>;
+      expect(inputs[0].min).toBe('2020-01-01');
+      expect(inputs[0].max).toBe(formatLocalDate(values[values.length - 1]));
+      expect(inputs[1].min).toBe('2020-01-01');
+      expect(inputs[1].max).toBe(formatLocalDate(values[values.length - 1]));
     });
 
     it('should use filterParams min/max over data-derived values', () => {

@@ -131,6 +131,19 @@ describe('renderNumberFilterPanel', () => {
       expect(inputs[0].step).toBe('10');
     });
 
+    it('should compute min/max for a column with many distinct values', () => {
+      // Regression: Math.min(...values) / Math.max(...values) overflow the
+      // argument limit and throw RangeError at roughly 125k values in V8.
+      const values = Array.from({ length: 200_000 }, (_, i) => i - 50_000);
+      expect(() => renderNumberFilterPanel(panel, createParams(), values, new Map())).not.toThrow();
+
+      const inputs = panel.querySelectorAll('input[type="number"]') as NodeListOf<HTMLInputElement>;
+      expect(inputs[0].min).toBe('-50000');
+      expect(inputs[0].max).toBe('149999');
+      expect(inputs[0].value).toBe('-50000');
+      expect(inputs[1].value).toBe('149999');
+    });
+
     it('should set slider min/max/step from data', () => {
       const values = [10, 50, 100];
       renderNumberFilterPanel(panel, createParams(), values, new Map());

@@ -15,7 +15,7 @@ related:
 
 # Plugin Catalog — Data & Model Plugins
 
-> Plugin system (manager, lifecycle, hooks, manifest) → grid-plugins.md. ServerSide → grid-plugin-server-side.md. Pivot → grid-plugin-pivot.md. Row hierarchy (Hierarchy, Tree, GroupingRows) → grid-plugins-hierarchy.md. Shell → grid-plugins-shell.md. Interaction/display plugins (MasterDetail, Reordering, Responsive, Tooltip, StickyRows) → grid-plugins-catalog-ui.md; Selection, ContextMenu → grid-plugin-selection.md. Editing/UndoRedo → grid-plugins-editing.md.
+> Plugin system (manager, lifecycle, hooks, manifest) → grid-plugins.md. ServerSide → grid-plugin-server-side.md. Pivot → grid-plugin-pivot.md. Row hierarchy (Hierarchy, Tree, GroupingRows) → grid-plugins-hierarchy.md. Shell → grid-plugins-shell.md. Interaction/display plugins (MasterDetail, Reordering, Responsive, Tooltip, StickyRows) → grid-plugins-catalog-ui.md; Selection, ContextMenu → grid-plugin-selection.md. Editing → grid-plugins-editing.md; UndoRedo → grid-plugin-undo-redo.md.
 
 ## Row-Transforming (`modifiesRowStructure: true`)
 

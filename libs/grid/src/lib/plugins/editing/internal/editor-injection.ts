@@ -237,13 +237,13 @@ export function injectEditor<T>(
       deps.exitRowEdit(rowIndex, false);
       editFinalized = true;
     } else if (e.key === 'Escape') {
+      if (isEscapeForOpenOverlay(e, editorHost)) return;
       // In grid mode, Escape doesn't exit edit mode
       if (isGridMode) {
         e.stopPropagation();
         e.preventDefault();
         return;
       }
-      if (isEscapeForOpenOverlay(e, editorHost)) return;
       if (shouldPreventEditClose(config, e)) return;
       e.stopPropagation();
       e.preventDefault();

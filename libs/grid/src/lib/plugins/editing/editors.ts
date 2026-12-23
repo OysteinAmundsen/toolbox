@@ -12,6 +12,7 @@
 import { readCellField } from '../../core/internal/value-accessor';
 import type { ColumnConfig, ColumnEditorContext } from '../../core/types';
 import { formatLocalDate } from '../shared/local-date';
+import { isEscapeForOpenOverlay } from './internal/escape-overlay';
 import type { DateEditorParams, NumberEditorParams, SelectEditorParams, TextEditorParams } from './types';
 
 // ============================================================================
@@ -40,6 +41,10 @@ function resolveLiveEditorRow(ctx: ColumnEditorContext): unknown {
 
 function resolveLiveEditorValue(ctx: ColumnEditorContext): unknown {
   return readCellField(resolveLiveEditorRow(ctx) as Record<string, unknown>, ctx.field);
+}
+
+function cancelOnEscape(event: KeyboardEvent, editor: HTMLElement, ctx: ColumnEditorContext): void {
+  if (event.key === 'Escape' && !isEscapeForOpenOverlay(event, editor.parentElement)) ctx.cancel();
 }
 
 /** Resolve column.options (handles both array and function forms) */
@@ -83,7 +88,7 @@ function createNumberEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HT
     input.addEventListener('blur', commit);
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') commit();
-      if (e.key === 'Escape') ctx.cancel();
+      cancelOnEscape(e, input, ctx);
     });
 
     return input;
@@ -135,9 +140,7 @@ function createDateEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HTML
     };
 
     input.addEventListener('change', commit);
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') ctx.cancel();
-    });
+    input.addEventListener('keydown', (e) => cancelOnEscape(e, input, ctx));
 
     return input;
   };
@@ -228,9 +231,7 @@ function createSelectEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HT
 
     select.addEventListener('change', commit);
     select.addEventListener('blur', commit);
-    select.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') ctx.cancel();
-    });
+    select.addEventListener('keydown', (e) => cancelOnEscape(e, select, ctx));
 
     return select;
   };
@@ -283,7 +284,7 @@ function createTextEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HTML
     input.addEventListener('blur', commit);
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') commit();
-      if (e.key === 'Escape') ctx.cancel();
+      cancelOnEscape(e, input, ctx);
     });
 
     return input;

@@ -11,12 +11,26 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { nextFrame, waitUpgrade } from '../../../../test/helpers';
+import { nextFrame, waitUpgrade, withDispatchPath } from '../../../../test/helpers';
 import type { DataGridElement } from '../../core/grid';
 import { ShellPlugin } from '../shell/shell-plugin';
 import { UndoRedoPlugin } from '../undo-redo/undo-redo-plugin';
 import { VisibilityPlugin } from '../visibility/visibility-plugin';
 import { EditingPlugin } from './editing-plugin';
+
+function dispatchRetargetedShadowEvent<E extends Event>(
+  event: E,
+  target: HTMLElement,
+  shadowRoot: ShadowRoot,
+  shadowHost: Element,
+): E {
+  Object.defineProperty(event, 'target', {
+    configurable: true,
+    get: () => (event.currentTarget instanceof Node && shadowRoot.contains(event.currentTarget) ? target : shadowHost),
+  });
+  target.dispatchEvent(withDispatchPath(event, target));
+  return event;
+}
 
 describe('EditingPlugin', () => {
   let grid: any;
@@ -1621,7 +1635,114 @@ describe('EditingPlugin', () => {
       expect(element.rows[0].name).toBe('Changed');
     });
 
-    it('keeps the Escape snapshot while focus is in an ARIA-owned popup inside the grid (#651)', async () => {
+    it('does not revert the parent draft on Escape inside a nested shadow grid', async () => {
+      const element = grid as DataGridElement<{ id: string; name: string }>;
+      let child: DataGridElement<{ id: string; value: string }> | null = null;
+      element.gridConfig = {
+        getRowId: (row) => row.id,
+        columns: [
+          {
+            field: 'name',
+            editable: true,
+            editor: () => {
+              const wrapper = document.createElement('div');
+              wrapper.appendChild(document.createElement('input'));
+              const shadowHost = wrapper.appendChild(document.createElement('div'));
+              const shadowRoot = shadowHost.attachShadow({ mode: 'open' });
+              child = document.createElement('tbw-grid') as DataGridElement<{ id: string; value: string }>;
+              child.gridConfig = {
+                getRowId: (row) => row.id,
+                columns: [{ field: 'value', editable: true }],
+                plugins: [new EditingPlugin({ mode: 'grid' })],
+              };
+              child.rows = [{ id: 'child', value: 'Child' }];
+              shadowRoot.appendChild(child);
+              return wrapper;
+            },
+          },
+        ],
+        plugins: [new EditingPlugin({ mode: 'grid' })],
+      };
+      element.rows = [{ id: 'parent', name: 'Parent' }];
+      await waitUpgrade(element);
+      element.focusCell(0, 'name');
+      await waitUpgrade(child!);
+      const parentEditor = element.querySelector<HTMLInputElement>('.tbw-editor-host input')!;
+      parentEditor.focus();
+      element.updateRow('parent', { name: 'Parent draft' }, 'sync');
+      const childGrid = child!;
+      childGrid.focusCell(0, 'value');
+      childGrid.updateRow('child', { value: 'Child draft' }, 'sync');
+      const childEditor = childGrid.querySelector<HTMLInputElement>('.tbw-editor-host input')!;
+      childEditor.focus();
+      parentEditor.dispatchEvent(new FocusEvent('focusin', { bubbles: true, composed: true }));
+
+      const escape = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      const childShadowRoot = childEditor.getRootNode();
+      if (!(childShadowRoot instanceof ShadowRoot))
+        throw new Error('Expected the child grid to be inside a shadow root');
+      dispatchRetargetedShadowEvent(escape, childEditor, childShadowRoot, childShadowRoot.host);
+
+      expect(element.rows[0].name).toBe('Parent draft');
+      expect(childGrid.rows[0].value).toBe('Child');
+    });
+
+    it('handles Escape from a registered popup beside the grid in its ShadowRoot', async () => {
+      const element = grid as DataGridElement<{ id: string; name: string }>;
+      const shadowHost = document.createElement('div');
+      const shadowRoot = shadowHost.attachShadow({ mode: 'closed' });
+      element.remove();
+      shadowRoot.appendChild(element);
+      document.body.appendChild(shadowHost);
+      element.gridConfig = {
+        getRowId: (row) => row.id,
+        columns: [{ field: 'name', editable: true }],
+        plugins: [new EditingPlugin({ mode: 'grid' })],
+      };
+      element.rows = [{ id: '1', name: 'Alice' }];
+      await waitUpgrade(element);
+      element.focusCell(0, 'name');
+      const editor = element.querySelector<HTMLInputElement>('.tbw-editor-host input')!;
+      const popup = document.createElement('div');
+      popup.id = 'tbw-shadow-root-popup';
+      const option = popup.appendChild(document.createElement('button'));
+      shadowRoot.appendChild(popup);
+      element.registerExternalFocusContainer(popup);
+      editor.setAttribute('aria-expanded', 'true');
+      editor.setAttribute('aria-controls', popup.id);
+      element.updateRow('1', { name: 'Draft' }, 'sync');
+      option.focus();
+      option.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') editor.setAttribute('aria-expanded', 'false');
+      });
+
+      const firstEscape = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      dispatchRetargetedShadowEvent(firstEscape, option, shadowRoot, shadowHost);
+      expect(firstEscape.defaultPrevented).toBe(false);
+      expect(element.rows[0].name).toBe('Draft');
+
+      const secondEscape = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      dispatchRetargetedShadowEvent(secondEscape, option, shadowRoot, shadowHost);
+      expect(element.rows[0].name).toBe('Alice');
+      element.unregisterExternalFocusContainer(popup);
+    });
+
+    it('closes an ARIA-owned popup before reverting the grid-mode cell draft (#1042)', async () => {
       const element = grid as DataGridElement<{ id: string; name: string }>;
       element.gridConfig = {
         getRowId: (row) => row.id,
@@ -1635,17 +1756,160 @@ describe('EditingPlugin', () => {
       const popup = document.createElement('div');
       popup.id = 'tbw-test-popup';
       const option = document.createElement('button');
+      let popupEscapeCount = 0;
+      option.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          popupEscapeCount++;
+          editor.setAttribute('aria-expanded', 'false');
+        }
+      });
       popup.appendChild(option);
       editor.closest('.cell')!.appendChild(popup);
       editor.setAttribute('aria-expanded', 'true');
       editor.setAttribute('aria-controls', popup.id);
       editor.focus();
-      option.focus();
-      expect(document.activeElement).toBe(option);
       element.updateRow('1', { name: 'Draft' }, 'sync');
+      option.focus();
+
+      const firstEscape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      option.dispatchEvent(firstEscape);
+      expect(popupEscapeCount).toBe(1);
+      expect(firstEscape.defaultPrevented).toBe(false);
+      expect(element.rows[0].name).toBe('Draft');
+      expect(editor.getAttribute('aria-expanded')).toBe('false');
+
       editor.focus();
       editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       expect(element.rows[0].name).toBe('Alice');
+    });
+
+    it('lets a bubbling popup handler close on Escape from the editor trigger (#1042)', async () => {
+      const element = grid as DataGridElement<{ id: string; name: string }>;
+      element.gridConfig = {
+        getRowId: (row) => row.id,
+        columns: [{ field: 'name', editable: true }],
+        plugins: [new EditingPlugin({ mode: 'grid' })],
+      };
+      element.rows = [{ id: '1', name: 'Alice' }];
+      await waitUpgrade(element);
+      element.focusCell(0, 'name');
+      const editor = element.querySelector<HTMLInputElement>('.tbw-editor-host input')!;
+      const popup = document.createElement('div');
+      popup.id = 'tbw-test-bubbling-popup';
+      editor.closest('.cell')!.appendChild(popup);
+      editor.setAttribute('aria-expanded', 'true');
+      editor.setAttribute('aria-controls', popup.id);
+      editor.focus();
+      element.updateRow('1', { name: 'Draft' }, 'sync');
+      expect(element.rows[0].name).toBe('Draft');
+      let popupEscapeCount = 0;
+      const closePopup = (event: Event): void => {
+        if (event instanceof KeyboardEvent && event.key === 'Escape') {
+          popupEscapeCount++;
+          editor.setAttribute('aria-expanded', 'false');
+          event.preventDefault();
+        }
+      };
+      element.addEventListener('keydown', closePopup);
+
+      const firstEscape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      editor.dispatchEvent(firstEscape);
+      element.removeEventListener('keydown', closePopup);
+      expect(popupEscapeCount).toBe(1);
+      expect(firstEscape.defaultPrevented).toBe(true);
+      expect(element.rows[0].name).toBe('Draft');
+      expect(editor.getAttribute('aria-expanded')).toBe('false');
+
+      const secondEscape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      editor.dispatchEvent(secondEscape);
+      expect(element.rows[0].name).toBe('Alice');
+      expect(secondEscape.defaultPrevented).toBe(true);
+    });
+
+    it('handles grid-mode Escape after closed-shadow-root retargeting (#1042)', async () => {
+      const element = grid as DataGridElement<{ id: string; name: string }>;
+      const shadowHost = document.createElement('div');
+      element.remove();
+      const shadowRoot = shadowHost.attachShadow({ mode: 'closed' });
+      shadowRoot.appendChild(element);
+      document.body.appendChild(shadowHost);
+
+      element.gridConfig = {
+        getRowId: (row) => row.id,
+        columns: [
+          {
+            field: 'name',
+            editable: true,
+            editor: (ctx) => {
+              const input = document.createElement('input');
+              input.value = String(ctx.value ?? '');
+              return input;
+            },
+          },
+        ],
+        plugins: [new EditingPlugin({ mode: 'grid' })],
+      };
+      element.rows = [{ id: '1', name: 'Alice' }];
+      await waitUpgrade(element);
+      element.focusCell(0, 'name');
+      const editor = element.querySelector<HTMLInputElement>('.tbw-editor-host input')!;
+      editor.focus();
+      element.updateRow('1', { name: 'Draft' }, 'sync');
+
+      const escape = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      dispatchRetargetedShadowEvent(escape, editor, shadowRoot, shadowHost);
+
+      expect(element.rows[0].name).toBe('Alice');
+      expect(escape.defaultPrevented).toBe(true);
+    });
+
+    it('reverts the grid-mode draft on a second Escape from a portalled popup (#1042)', async () => {
+      const element = grid as DataGridElement<{ id: string; name: string }>;
+      element.gridConfig = {
+        getRowId: (row) => row.id,
+        columns: [{ field: 'name', editable: true }],
+        plugins: [new EditingPlugin({ mode: 'grid' })],
+      };
+      element.rows = [{ id: '1', name: 'Alice' }];
+      await waitUpgrade(element);
+      element.focusCell(0, 'name');
+      const editor = element.querySelector<HTMLInputElement>('.tbw-editor-host input')!;
+      const popup = document.createElement('div');
+      popup.id = 'tbw-test-portal-popup';
+      const option = document.createElement('button');
+      let popupEscapeCount = 0;
+      option.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          popupEscapeCount++;
+          editor.setAttribute('aria-expanded', 'false');
+        }
+      });
+      popup.appendChild(option);
+      document.body.appendChild(popup);
+      element.registerExternalFocusContainer(popup);
+      editor.setAttribute('aria-expanded', 'true');
+      editor.setAttribute('aria-controls', popup.id);
+      editor.focus();
+      element.updateRow('1', { name: 'Draft' }, 'sync');
+      option.focus();
+
+      const firstEscape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      option.dispatchEvent(firstEscape);
+      expect(popupEscapeCount).toBe(1);
+      expect(firstEscape.defaultPrevented).toBe(false);
+      expect(element.rows[0].name).toBe('Draft');
+
+      const secondEscape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      option.dispatchEvent(secondEscape);
+      expect(element.rows[0].name).toBe('Alice');
+      expect(secondEscape.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(element);
+      element.unregisterExternalFocusContainer(popup);
     });
 
     it('renders all editable cells with editors immediately', async () => {

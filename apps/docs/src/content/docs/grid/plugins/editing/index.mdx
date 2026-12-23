@@ -386,7 +386,7 @@ Grid mode supports Excel-style keyboard interaction with two modes:
 | **Navigation** | Press Escape | Arrow keys move between cells. Input is blurred. |
 | **Edit** | Press Enter, click input, or start typing | Arrow keys work within the input (cursor position, up/down for numbers). |
 
-- **Escape**: Blurs the current input, switching to navigation mode where arrow keys move the cell focus
+- **Escape**: Reverts the current cell and switches to navigation mode. If the editor owns an open popup declared with `aria-expanded="true"` and `aria-controls`, the first Escape closes the popup without reverting; the next Escape reverts the cell.
 - **Enter**: Focuses the current cell's input, switching to edit mode
 - **Click**: Clicking directly on an input naturally focuses it (edit mode)
 - **Arrow Keys**: In navigation mode, use arrow keys to move between cells. In edit mode, arrows work within the input (e.g., moving cursor in text, incrementing numbers)
@@ -1220,11 +1220,13 @@ export class MyGridComponent {
 | **Enter** (while editing) | Commit edit and move down |
 | **Tab** | Commit and move to next editable cell |
 | **Shift+Tab** | Commit and move to previous editable cell |
-| **Escape** | Cancel edit, restore original value |
+| **Escape** | Close an open editor popup first without changing the draft; otherwise cancel or revert the current edit |
 
 ## Accessibility
 
 **[WCAG 2.2 SC 2.1.2 No Keyboard Trap](https://www.w3.org/WAI/WCAG22/Understanding/no-keyboard-trap.html)** — Tab and Shift+Tab move between editable cells, skipping rows that have none. At the first or last editable cell, on an empty grid, or when nothing is editable, the plugin leaves the key to the browser so focus can leave the grid; row mode commits the row first. In grid mode after <kbd>Esc</kbd>, focus is on the grid itself, which comes before its own controls and editors in the tab order: forward Tab visits those before it leaves, while Shift+Tab leaves at once.
+
+When a custom editor declares an open popup with `aria-expanded="true"` and `aria-controls`, the first <kbd>Escape</kbd> closes the popup without changing the draft; the next cancels the row edit or reverts the grid-mode cell. If a portalled popup keeps focus after closing, register it with `registerExternalFocusContainer()` so the next <kbd>Escape</kbd> reaches the grid.
 
 ## Events
 

@@ -41,18 +41,21 @@ Click/double-click a row to enter edit mode. One row at a time.
 
 - **Enter**: Begin row edit / commit
 - **F2**: Edit single cell
-- **Escape**: Cancel and revert
+- **Escape**: Cancel and revert. An open ARIA-owned popup closes first without changing the draft.
 - **Tab**: Move to next editable cell
 
 ### Grid Mode (`'grid'`)
 
 All editable cells always show editors (spreadsheet-like).
 
+- **Escape**: Reverts the current cell and returns to navigation. If the editor owns an open popup declared with `aria-expanded="true"` and `aria-controls`, the first Escape closes the popup without reverting; the next Escape reverts the cell.
+
 ## Accessibility
 
 Tab and Shift+Tab move between editable cells, skipping rows that have none. At the first or last editable
 cell, on an empty grid, or when nothing is editable, the plugin leaves the key to the browser so focus can
 leave the grid (row mode commits the row first). This supports **WCAG 2.2 SC 2.1.2 (No Keyboard Trap)**.
+When a custom editor declares an open popup with `aria-expanded="true"` and `aria-controls`, the first Escape closes the popup without changing the draft; the next Escape cancels the row edit or reverts the grid-mode cell. For a portalled popup that keeps focus after closing, register it with `registerExternalFocusContainer()` so the next Escape reaches the grid.
 
 ## Column Configuration
 

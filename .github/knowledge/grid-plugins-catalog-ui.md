@@ -16,7 +16,7 @@ related:
 
 # Plugin Catalog — Interaction & Display Plugins
 
-> Architecture → grid-plugins.md · PinnedColumns → grid-plugin-pinned-columns.md · Selection/ContextMenu (menu `order`) → grid-plugin-selection.md · Shell → grid-plugins-shell.md · Editing/UndoRedo → grid-plugins-editing.md · Responsive → grid-plugin-responsive.md · Data plugins → grid-plugins-catalog-data.md.
+> Architecture → grid-plugins.md · PinnedColumns → grid-plugin-pinned-columns.md · Selection/ContextMenu (menu `order`) → grid-plugin-selection.md · Shell → grid-plugins-shell.md · Editing → grid-plugins-editing.md · UndoRedo → grid-plugin-undo-redo.md · Responsive → grid-plugin-responsive.md · Data plugins → grid-plugins-catalog-data.md.
 >
 > Read order for "a drag/reorder does the wrong thing": grid-input.md (pointer dispatch) → RowDragDrop → ReorderColumns `DECIDED` bullets (#449).
 

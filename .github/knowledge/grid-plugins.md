@@ -17,7 +17,7 @@ related:
 > Scope: plugin manager, lifecycle, hooks, communication, and scroll dispatch.
 >
 > - Cross-cutting contracts and registries → grid-plugin-contracts.md.
-> - Per-plugin models → grid-plugins-catalog-data.md, grid-plugin-pinned-columns.md, grid-plugin-pivot.md, grid-plugins-hierarchy.md, grid-plugin-selection.md, grid-plugins-catalog-ui.md, grid-plugin-responsive.md, grid-plugins-editing.md, and grid-plugins-shell.md.
+> - Per-plugin models → grid-plugins-catalog-data.md, grid-plugin-pinned-columns.md, grid-plugin-pivot.md, grid-plugins-hierarchy.md, grid-plugin-selection.md, grid-plugins-catalog-ui.md, grid-plugin-responsive.md, grid-plugins-editing.md, grid-plugin-undo-redo.md, and grid-plugins-shell.md.
 >
 > Read order for "a plugin hook does not run": lifecycle → hook system → plugin-specific model.
 

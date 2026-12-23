@@ -468,29 +468,37 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   }
 
   /**
-   * Row-mode editing wiring: document-level Escape/click-outside exit, the optional
-   * focus trap, external `cell-change` push-down into open editors, and undo/redo
-   * dirty re-evaluation. Registered unconditionally — each handler self-guards on
-   * `#isGridMode` / its own config flag.
+   * Document-level Escape/click-outside handling, the optional focus trap, external
+   * `cell-change` push-down into open editors, and undo/redo dirty re-evaluation.
+   * Registered unconditionally — each handler self-guards on `#isGridMode` / its
+   * own config flag.
    */
   #attachRowModeListeners(signal: AbortSignal, internalGrid: GridHost<T>): void {
     // Document-level Escape to cancel editing (only in 'row' mode)
-    document.addEventListener(
-      'keydown',
-      (e: KeyboardEvent) => {
-        // In grid mode, Escape doesn't exit edit mode
-        if (this.#isGridMode) return;
-        if (e.key === 'Escape' && this.#activeEditRow !== -1) {
-          // #558: this capture listener runs before the editor's own handlers,
-          // so an open combobox/listbox would otherwise be torn down with the
-          // whole row. Let the overlay consume this Escape; the next one cancels.
-          if (isEscapeForOpenOverlay(e, internalGrid.findRenderedRowElement?.(this.#activeEditRow))) return;
-          if (shouldPreventEditClose(this.config, e)) return;
-          this.#exitRowEdit(this.#activeEditRow, true);
+    const handleEscape = (e: Event): void => {
+      if ((e as KeyboardEvent).key !== 'Escape' || !this.isOwnTarget(e)) return;
+      if (this.#isGridMode) {
+        if (this.#gridModeInputFocused) {
+          const cell = this.#gridModeEditorCell(e.target);
+          if (cell) this.#handleGridModeEscape(e as KeyboardEvent, cell);
         }
-      },
-      { capture: true, signal },
-    );
+        return;
+      }
+      if (this.#activeEditRow === -1) return;
+      // #558: this capture listener runs before the editor's own handlers,
+      // so an open combobox/listbox would otherwise be torn down with the
+      // whole row. Let the overlay consume this Escape; the next one cancels.
+      if (isEscapeForOpenOverlay(e as KeyboardEvent, internalGrid.findRenderedRowElement?.(this.#activeEditRow)))
+        return;
+      if (shouldPreventEditClose(this.config, e as KeyboardEvent)) return;
+      this.#exitRowEdit(this.#activeEditRow, true);
+    };
+    const escapeOptions = { capture: true, signal };
+    document.addEventListener('keydown', handleEscape, escapeOptions);
+    if (this.#isGridMode) {
+      // The root sees shadow targets before retargeting; a document root deduplicates the listener above.
+      this.gridElement.getRootNode().addEventListener('keydown', handleEscape, escapeOptions);
+    }
 
     // Click outside to commit editing (only in 'row' mode)
     // Use queueMicrotask to allow pending change events to fire first.
@@ -757,32 +765,6 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       { signal },
     );
 
-    // Handle Escape key directly on the grid element (capture phase)
-    // This ensures we intercept Escape even when focus is inside an input
-    this.gridElement.addEventListener(
-      'keydown',
-      (e: KeyboardEvent) => {
-        if (!this.isOwnTarget(e)) return;
-        if (e.key === 'Escape' && this.#gridModeInputFocused && this.#gridModeEditorCell(e.target)) {
-          // Check onBeforeEditClose to let overlays close first.
-          if (shouldPreventEditClose(this.config, e)) {
-            // Overlay is open — schedule deferred nav-mode transition
-            // after the overlay tears down.
-            queueMicrotask(() => {
-              if (this.#gridModeInputFocused) {
-                this.#enterGridModeNavigation();
-              }
-            });
-            return;
-          }
-          this.#enterGridModeNavigation();
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      },
-      { capture: true, signal },
-    );
-
     // Handle click on inputs - unlock edit mode when user explicitly clicks
     this.gridElement.addEventListener(
       'mousedown',
@@ -816,17 +798,39 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       const root = element.getRootNode();
       element = root instanceof ShadowRoot ? root.host : null;
     }
-    const snapshot = this.#gridModeCellSnapshot;
-    if (!snapshot) return null;
-    const row = this.#internalGrid.findRenderedRowElement?.(snapshot.rowIndex);
-    const cell = row?.querySelector<HTMLElement>(
-      `:scope > .cell.editing[data-col="${indexOfColumn(this.#internalGrid._visibleColumns, snapshot.field)}"]`,
-    );
+    const cell = this.#gridModeSnapshotCell();
     if (!cell) return null;
     if (isInsideOpenAriaOverlay(target, cell)) return cell;
     // `containsFocus` also matches in-grid chrome (e.g. the Visibility search), so it
     // only vouches for targets outside the grid.
     return !this.gridElement.contains(target) && this.grid.containsFocus?.(target) ? cell : null;
+  }
+
+  #gridModeSnapshotCell(): HTMLElement | null {
+    const snapshot = this.#gridModeCellSnapshot;
+    if (!snapshot) return null;
+    const row = this.#internalGrid.findRenderedRowElement?.(snapshot.rowIndex);
+    return (
+      row?.querySelector<HTMLElement>(
+        `:scope > .cell.editing[data-col="${indexOfColumn(this.#internalGrid._visibleColumns, snapshot.field)}"]`,
+      ) ?? null
+    );
+  }
+
+  #handleGridModeEscape(event: KeyboardEvent, cell: HTMLElement): void {
+    if (isEscapeForOpenOverlay(event, cell)) return;
+    if (shouldPreventEditClose(this.config, event)) {
+      queueMicrotask(() => {
+        if (!this.#gridModeInputFocused) return;
+        this.#enterGridModeNavigation();
+        this.gridElement.focus();
+      });
+      return;
+    }
+    this.#enterGridModeNavigation();
+    this.gridElement.focus();
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   /** @internal */
@@ -1087,6 +1091,8 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   #onEscapeKey(event: KeyboardEvent): boolean {
     // In grid mode: revert cell, blur input, enter navigation mode.
     if (this.#isGridMode && this.#gridModeInputFocused) {
+      const cell = this.#gridModeEditorCell(event.target) ?? this.#gridModeSnapshotCell();
+      if (isEscapeForOpenOverlay(event, cell)) return true;
       this.#enterGridModeNavigation();
       // Update focus styling
       this.requestAfterRender();

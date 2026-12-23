@@ -16,7 +16,7 @@ related: [adapters-react, adapters-vue, adapters-angular, grid-core, grid-featur
 - DECIDED (#330): `beginBatch?()` / `endBatch?()` defer per-cell teardown across bulk `releaseCell` loops (`_clearRowPool`, `renderVisibleRows` (one outer batch spanning `syncRowPool` shrink + render pass, #813), `renderInlineRow` pre-wipe). Calls NEST — outermost `endBatch` flushes. Vue no-op; Angular defers renderer refs (adapters-angular.md).
 - INVARIANT (#518): `FrameworkAdapter.unmount(container)` MUST dispose every framework root CONTAINED in it, not just one keyed on it; core calls it on wrapper overlays (`.tbw-cell-loading-overlay`) before removal.
 - DECIDED (#338/#340, reverted): adapter Context / `InjectionKey` / `InjectionToken` are plain module constants, MUST NOT route through `globalThis` (WHY: grid-core.md § shared-store). Micro-frontend `customElements.define` collision: #339.
-- TENSION: WeakMap fallback (WeakMap → field name → factory; re-renders create new DOM); Portal/Teleport bridges own component lifecycle outside the framework tree.
+- TENSION: React column lookup is field name within the owning grid → element WeakMap (#823); Vue is element-only (#837); Portal/Teleport bridges own component lifecycle outside the framework tree.
 
 ## adapter conformance
 

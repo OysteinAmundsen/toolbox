@@ -21,6 +21,7 @@ import '../features/selection';
 import { useGridSelection } from '../features/selection';
 import '../features/server-side';
 import TbwGrid from './TbwGrid.vue';
+import TbwGridColumn from './TbwGridColumn.vue';
 import { clearFeaturePropKeys, getFeaturePropKeys, registerFeaturePropKey } from './feature-prop-keys';
 import type { FeatureName } from './feature-registry';
 import { GridTypeProvider } from './grid-type-registry';
@@ -149,6 +150,43 @@ describe('TbwGrid integration', () => {
     filtering.value = disabled;
     await nextTick();
     await vi.waitFor(() => expect(grid.getPluginByName('filtering')).toBeUndefined());
+  });
+
+  describe('column slots stay within their grid (#837)', () => {
+    const rows = [{ id: 1, status: 'active' }];
+    const cellText = (selector: string) =>
+      Array.from(mountEl.querySelectorAll(`${selector} [role="gridcell"]`), (cell) => cell.textContent);
+    const slottedGrid = () =>
+      h(TbwGrid, { key: 'slotted', class: 'slotted', rows, editing: 'dblclick' }, () =>
+        h(
+          TbwGridColumn,
+          { field: 'status', editable: true },
+          { cell: (ctx: { value: unknown }) => h('b', `custom:${ctx.value}`), editor: () => h('input') },
+        ),
+      );
+    const plainGrid = () =>
+      h(TbwGrid, { key: 'plain', class: 'plain', rows }, () => h(TbwGridColumn, { field: 'status' }));
+
+    it('renders a plain same-named column in a grid mounted after the slotted grid unmounted', async () => {
+      const showSlotted = ref(true);
+      app = createApp({ render: () => h('div', [showSlotted.value ? slottedGrid() : plainGrid()]) });
+      app.mount(mountEl);
+      await vi.waitFor(() => expect(cellText('.slotted')).toEqual(['custom:active']));
+
+      showSlotted.value = false;
+
+      await vi.waitFor(() => expect(cellText('.plain')).toEqual(['active']));
+    });
+
+    it('renders a plain same-named column next to a mounted slotted grid', async () => {
+      app = createApp({ render: () => h('div', [slottedGrid(), plainGrid()]) });
+      app.mount(mountEl);
+
+      await vi.waitFor(() => {
+        expect(cellText('.slotted')).toEqual(['custom:active']);
+        expect(cellText('.plain')).toEqual(['active']);
+      });
+    });
   });
 
   it('preserves feature plugin and filtering state across unrelated parent re-renders', async () => {

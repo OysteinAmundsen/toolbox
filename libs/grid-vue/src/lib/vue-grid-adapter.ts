@@ -128,10 +128,9 @@ interface TypeRegistry {
   editor?: (ctx: ColumnEditorContext<unknown, unknown>) => VNode;
 }
 
+// Keyed by element only. Every TbwGridColumn instance registers its own element, so a
+// lookup by field name could only apply a slot to a different column (#837).
 const columnRegistries = new WeakMap<HTMLElement, ColumnRegistry>();
-
-// Secondary registry by field name to handle Vue component re-creation
-const fieldRegistries = new Map<string, ColumnRegistry>();
 const typeRegistriesByGrid = new WeakMap<HTMLElement, Map<string, TypeRegistry>>();
 const fallbackTypeRegistries = new Map<string, TypeRegistry>();
 const registeredTypeNames = new Set<string>();
@@ -171,18 +170,9 @@ export function registerColumnRenderer(
   element: HTMLElement,
   renderer: (ctx: CellRenderContext<unknown, unknown>) => VNode,
 ): void {
-  const field = element.getAttribute('field');
-
   const registry = columnRegistries.get(element) ?? {};
   registry.renderer = renderer;
   columnRegistries.set(element, registry);
-
-  // Also register by field name for fallback lookup
-  if (field) {
-    const fieldRegistry = fieldRegistries.get(field) ?? {};
-    fieldRegistry.renderer = renderer;
-    fieldRegistries.set(field, fieldRegistry);
-  }
 }
 
 /**
@@ -193,57 +183,27 @@ export function registerColumnEditor(
   element: HTMLElement,
   editor: (ctx: ColumnEditorContext<unknown, unknown>) => VNode,
 ): void {
-  const field = element.getAttribute('field');
   const registry = columnRegistries.get(element) ?? {};
   registry.editor = editor;
   columnRegistries.set(element, registry);
-
-  // Also register by field name for fallback lookup
-  if (field) {
-    const fieldRegistry = fieldRegistries.get(field) ?? {};
-    fieldRegistry.editor = editor;
-    fieldRegistries.set(field, fieldRegistry);
-  }
 }
 
 /**
  * Get the renderer registered for a column element.
- * Falls back to field-based lookup if WeakMap lookup fails.
  */
 export function getColumnRenderer(
   element: HTMLElement,
 ): ((ctx: CellRenderContext<unknown, unknown>) => VNode) | undefined {
-  let renderer = columnRegistries.get(element)?.renderer;
-
-  // Fallback to field-based lookup for Vue component re-creation scenarios
-  if (!renderer) {
-    const field = element.getAttribute('field');
-    if (field) {
-      renderer = fieldRegistries.get(field)?.renderer;
-    }
-  }
-
-  return renderer;
+  return columnRegistries.get(element)?.renderer;
 }
 
 /**
  * Get the editor registered for a column element.
- * Falls back to field-based lookup if WeakMap lookup fails.
  */
 export function getColumnEditor(
   element: HTMLElement,
 ): ((ctx: ColumnEditorContext<unknown, unknown>) => VNode) | undefined {
-  let editor = columnRegistries.get(element)?.editor;
-
-  // Fallback to field-based lookup for Vue component re-creation scenarios
-  if (!editor) {
-    const field = element.getAttribute('field');
-    if (field) {
-      editor = fieldRegistries.get(field)?.editor;
-    }
-  }
-
-  return editor;
+  return columnRegistries.get(element)?.editor;
 }
 
 /**
@@ -254,16 +214,9 @@ export function registerColumnHeaderRenderer(
   element: HTMLElement,
   renderer: (ctx: HeaderCellContext<unknown>) => VNode,
 ): void {
-  const field = element.getAttribute('field');
   const registry = columnRegistries.get(element) ?? {};
   registry.headerRenderer = renderer;
   columnRegistries.set(element, registry);
-
-  if (field) {
-    const fieldRegistry = fieldRegistries.get(field) ?? {};
-    fieldRegistry.headerRenderer = renderer;
-    fieldRegistries.set(field, fieldRegistry);
-  }
 }
 
 /**
@@ -274,50 +227,27 @@ export function registerColumnHeaderLabelRenderer(
   element: HTMLElement,
   renderer: (ctx: HeaderLabelContext<unknown>) => VNode,
 ): void {
-  const field = element.getAttribute('field');
   const registry = columnRegistries.get(element) ?? {};
   registry.headerLabelRenderer = renderer;
   columnRegistries.set(element, registry);
-
-  if (field) {
-    const fieldRegistry = fieldRegistries.get(field) ?? {};
-    fieldRegistry.headerLabelRenderer = renderer;
-    fieldRegistries.set(field, fieldRegistry);
-  }
 }
 
 /**
  * Get the header renderer registered for a column element.
- * Falls back to field-based lookup if WeakMap lookup fails.
  */
 export function getColumnHeaderRenderer(
   element: HTMLElement,
 ): ((ctx: HeaderCellContext<unknown>) => VNode) | undefined {
-  let renderer = columnRegistries.get(element)?.headerRenderer;
-  if (!renderer) {
-    const field = element.getAttribute('field');
-    if (field) {
-      renderer = fieldRegistries.get(field)?.headerRenderer;
-    }
-  }
-  return renderer;
+  return columnRegistries.get(element)?.headerRenderer;
 }
 
 /**
  * Get the header label renderer registered for a column element.
- * Falls back to field-based lookup if WeakMap lookup fails.
  */
 export function getColumnHeaderLabelRenderer(
   element: HTMLElement,
 ): ((ctx: HeaderLabelContext<unknown>) => VNode) | undefined {
-  let renderer = columnRegistries.get(element)?.headerLabelRenderer;
-  if (!renderer) {
-    const field = element.getAttribute('field');
-    if (field) {
-      renderer = fieldRegistries.get(field)?.headerLabelRenderer;
-    }
-  }
-  return renderer;
+  return columnRegistries.get(element)?.headerLabelRenderer;
 }
 
 export function registerTypeRenderer(
@@ -367,20 +297,10 @@ export function getTypeEditor(
 }
 
 /**
- * Get all registered field names.
+ * Clear the type registries of elements outside any grid.
  * @internal - for testing only
  */
-export function getRegisteredFields(): string[] {
-  return Array.from(fieldRegistries.keys());
-}
-
-/**
- * Clear the field registries.
- * Called during adapter cleanup and in tests.
- * @internal
- */
-export function clearFieldRegistries(): void {
-  fieldRegistries.clear();
+export function clearFallbackTypeRegistries(): void {
   fallbackTypeRegistries.clear();
   registeredTypeNames.clear();
 }
@@ -1111,18 +1031,7 @@ export class GridAdapter implements FrameworkAdapter {
    * Checks if a renderer or editor is registered for this element.
    */
   canHandle(element: HTMLElement): boolean {
-    const field = element.getAttribute('field');
-    let registry = columnRegistries.get(element);
-
-    // If not found in WeakMap, try field-based lookup
-    if (!registry && field) {
-      const fieldRegistry = fieldRegistries.get(field);
-      if (fieldRegistry && (fieldRegistry.renderer || fieldRegistry.editor)) {
-        registry = fieldRegistry;
-        columnRegistries.set(element, registry);
-      }
-    }
-
+    const registry = columnRegistries.get(element);
     const hasRenderer = registry?.renderer !== undefined;
     const hasEditor = registry?.editor !== undefined;
     const hasHeaderRenderer = registry?.headerRenderer !== undefined;
@@ -1477,9 +1386,9 @@ export class GridAdapter implements FrameworkAdapter {
     for (const unsub of this.editorBeforeCloseUnsubs.values()) unsub();
     this.editorBeforeCloseUnsubs.clear();
 
-    fieldRegistries.clear();
-    // Type registries are scoped by grid element via WeakMap. Avoid global
-    // clears here so other mounted grids keep their type registrations.
+    // Column registries are scoped by column element and type registries by grid
+    // element, both via WeakMap. Avoid global clears here so other mounted grids
+    // keep their registrations.
   }
 
   /**

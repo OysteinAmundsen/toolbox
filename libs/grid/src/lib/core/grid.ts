@@ -57,7 +57,7 @@ import {
   validatePluginProperties,
 } from './internal/validate-config';
 import { accessorCacheRevision } from './internal/value-accessor';
-import { indexOfColumn } from './internal/utils';
+import { blurWithin, indexOfColumn } from './internal/utils';
 import { computeRowsTranslateY } from './internal/virtualization';
 import { VirtualizationManager } from './internal/virtualization-manager';
 import type { ScrollEvent } from './plugin';
@@ -2447,6 +2447,9 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
 
   /** @internal Clear the row pool and body element. */
   _clearRowPool(): void {
+    // Lets a focused editor commit its draft while its row is still intact (#1058).
+    if (this._bodyEl) blurWithin([this._bodyEl]);
+
     // Release adapter-managed cells BEFORE wiping the body. Without this,
     // `innerHTML = ''` detaches portals/teleports without notifying the
     // framework adapter, which then crashes on its next commit when it

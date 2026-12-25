@@ -1499,6 +1499,12 @@ row changes position because `rows` was reassigned in a different order, a row w
 added or removed above it (`insertRow()`, `removeRow()`, a new tree child), or the
 grid scrolled while the row stayed in view.
 
+If the row leaves the rendered rows instead — for example, you scroll it out of view —
+or showing or hiding a column rebuilds the rows, the grid blurs the focused editor first.
+Built-in editors commit on blur, so the typed value is kept. The edit session stays open,
+and cancelling a row edit still reverts the value. A custom editor that should keep its
+typed value must also call `ctx.commit()` on `blur`.
+
 If the editing row is removed from the processed data (e.g., filtered out), the
 edit session is automatically canceled to prevent stale state. This check runs
 against the final rendered rows, so nested rows behave the same as top-level

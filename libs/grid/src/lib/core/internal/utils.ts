@@ -186,6 +186,21 @@ export function getDeepActiveElement(): Element | null {
   }
   return active;
 }
+
+/**
+ * Blur the focused element if one of `els` holds it. Call this before removing `els`: editors commit
+ * on blur, but only Chromium blurs an element that is removed, so elsewhere its draft would be lost.
+ *
+ * @returns `true` when an element was blurred
+ */
+export function blurWithin(els: readonly Element[]): boolean {
+  // The elements' own root reports a focused editor inside a shadow root as its host, which `contains` matches.
+  let active = (els[0]?.getRootNode() as Partial<DocumentOrShadowRoot> | undefined)?.activeElement ?? null;
+  if (!active || !els.some((el) => el.contains(active))) return false;
+  while (active.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  (active as HTMLElement).blur();
+  return true;
+}
 // #endregion
 
 // #region Ownership Helpers

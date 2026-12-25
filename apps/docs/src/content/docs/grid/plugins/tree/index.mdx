@@ -175,6 +175,11 @@ With ServerSide, this also covers children embedded beneath a loaded root, but d
 fetch unloaded rows. `updateRow()` continues to use the Editing plugin's commit pipeline
 when Editing is enabled.
 
+Replacing child rows through `updateRow()` / `updateRows()`, for example
+`grid.updateRow(id, { children: newChildren })`, rebuilds the tree on the next render.
+Other updates only refresh the affected cells. The rebuild also re-applies sorting and
+filtering, so a row added with `insertRow()` moves to its regular position.
+
 ## Demos
 
 Toggle the controls to explore animation, indentation, and expand behavior.

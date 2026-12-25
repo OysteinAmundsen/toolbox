@@ -73,7 +73,7 @@ function rebuild(ctx: TreeMoveContext, edits: Map<TreeRow | null, TreeRow[]>, pa
   const walk = (list: TreeRow[], parent: TreeRow | null): TreeRow[] => {
     unreached.delete(parent);
     return (edits.get(parent) ?? list).map((node) => {
-      const children = node[field];
+      const children = node?.[field];
       if (!path.has(node) || !Array.isArray(children)) return node;
       const copy = { ...node, [field]: walk(children as TreeRow[], node) };
       ctx.onCopy(node, copy);

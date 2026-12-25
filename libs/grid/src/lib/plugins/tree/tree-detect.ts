@@ -6,6 +6,23 @@
 
 import type { TreeRow } from './types';
 
+/** Whether a children value embeds at least one row (a slot cleared by `updateRow` holds none). */
+export function hasChildRows(children: unknown): children is (TreeRow | null | undefined)[] {
+  return Array.isArray(children) && children.some(Boolean);
+}
+
+/**
+ * Whether a row is shown as a parent: embedded children, or lazy ones — reported by the custom
+ * `hasChildren` predicate, else (default heuristic) by a truthy non-array value such as
+ * `children: true`. A loading placeholder (ServerSide) is a leaf and never reaches `hasChildren`.
+ */
+export function isParentRow(row: TreeRow, childrenField: string, hasChildren?: (row: TreeRow) => boolean): boolean {
+  const children = row[childrenField];
+  if (hasChildRows(children)) return true;
+  if (row.__loading === true) return false;
+  return hasChildren ? hasChildren(row) : !Array.isArray(children) && !!children;
+}
+
 /**
  * Detects if the data has a tree structure by checking for children arrays.
  *
@@ -29,7 +46,7 @@ export function detectTreeStructure(
     if (!row || row.__loading === true) continue;
     const children = row[childrenField];
     // Embedded children: non-empty array
-    if (Array.isArray(children) && children.length > 0) return true;
+    if (hasChildRows(children)) return true;
     // Lazy children: truthy non-array value (e.g. `true`, number > 0)
     if (children != null && !Array.isArray(children) && !!children) return true;
     // Predicate-only lazy children: no `childrenField` on the row at all.

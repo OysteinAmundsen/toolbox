@@ -16,7 +16,13 @@ import {
   type PluginManifest,
   type PluginQuery,
 } from '../../core/plugin/base-plugin';
-import type { ColumnConfig, ColumnViewRenderer, RowElementInternal, SortHandler } from '../../core/types';
+import type {
+  CellChangeDetail,
+  ColumnConfig,
+  ColumnViewRenderer,
+  RowElementInternal,
+  SortHandler,
+} from '../../core/types';
 import type { HierarchyContributor, HierarchyNode, HierarchyRowMeta, HierarchySiblingContext } from '../hierarchy';
 import { buildHierarchy, HierarchyPlugin } from '../hierarchy';
 import type {
@@ -27,7 +33,7 @@ import type {
   Subscribable,
   ViewportMappingQuery,
 } from '../server-side/datasource-types';
-import { collapseAll, expandAll, expandToKey, toggleExpand } from './tree-data';
+import { collapseAll, expandAll, expandToKey, toggleExpand, toNodes } from './tree-data';
 import { isEditorKeyTarget } from '../shared/form-field-target';
 import type { RowMoveQuery, RowMoveResolution } from '../shared/row-move';
 import { mapViewportToRoots } from './tree-datasource';
@@ -46,6 +52,7 @@ import {
   type TreeRowIndex,
   type TreeSyncOwnerContext,
 } from './tree-row-lookup';
+import { childrenToShow, isViewStale, type ShownChildren } from './tree-shown-children';
 import styles from './tree.css?inline';
 import type {
   ExpandCollapseAnimation,
@@ -282,6 +289,8 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
    * still dropped.
    */
   #cancelledRows = new WeakSet<object>();
+  /** What the view was last built from, recorded only while a row edit is open (its cancel may undo it). */
+  #shownChildren: ShownChildren | null = null;
   /** Rendered nodes queued for load reconciliation (cancel / auto-request), flushed in one microtask. */
   #pendingReconcile: Array<{ meta: FlattenedTreeRow; flat: boolean }> = [];
 
@@ -329,6 +338,7 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
     this.expandedKeys.clear();
     this.initialExpansionDone = false;
     this.flattenedRows = [];
+    this.#shownChildren = null;
     this.#rootOwners = [];
     this.#rootCount = 0;
     this.rowKeyMap.clear();
@@ -618,6 +628,36 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
       });
       this.requestRender();
     });
+
+    // Core only re-renders cells after `updateRow(s)`. Re-flatten when the write replaced
+    // tree rows, else the view keeps showing (and editing) the detached ones (#1043).
+    this.gridElement?.addEventListener(
+      'cell-change',
+      (event) => {
+        if (!this.isOwnTarget(event)) return;
+        const { row, field, oldValue, newValue } = (event as CustomEvent<CellChangeDetail<TreeRow>>).detail;
+        const { structural } = resolveSyncOwner(
+          { row, field, values: [oldValue, newValue] },
+          this.config.childrenField ?? 'children',
+          this.grid.effectiveConfig?.getRowId,
+        );
+        if (structural) this.requestRender();
+      },
+      { signal: this.disconnectSignal },
+    );
+
+    // Cancelling a row edit can restore child rows replaced meanwhile, without a `cell-change`.
+    // Only a real difference rebuilds: that also re-sorts and moves `insertRow()` rows.
+    this.on('cell-edit-reverted', (detail: unknown) => {
+      const { row } = detail as { row?: TreeRow };
+      if (!row || !this.#shownChildren) return;
+      const field = this.config.childrenField ?? 'children';
+      const parentKey = this.#rowMeta.get(row)?.parentKey;
+      const parent = parentKey == null ? undefined : this.rowKeyMap.get(parentKey)?.data;
+      const current = (shown: TreeRow) =>
+        childrenToShow(shown, field, this.expandedKeys.has(this.#keyOf(shown)), this.config.hasChildren);
+      if (isViewStale(this.#shownChildren, row, parent, this.rows, field, current)) this.requestRender();
+    });
   }
 
   // #endregion
@@ -657,11 +697,13 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
   /** @internal Hierarchy contributor hook */
   beginHierarchy(rows: readonly unknown[]): boolean {
     const treeRows = rows as readonly TreeRow[];
+    this.#shownChildren = (this.grid?._activeEditRows ?? -1) >= 0 ? new Map() : null;
     if (
       treeRows.length === 0 ||
       !detectTreeStructure(treeRows, this.config.childrenField ?? 'children', this.#isParent)
     ) {
       this.flattenedRows = [];
+      for (const row of treeRows) this.#shownChildren?.set(row, false);
       // Flat data: no row is a tree node any more (stale metadata misplaced cross-grid inserts).
       this.#rowMeta = new WeakMap();
       this.#rowOrder = new WeakMap();
@@ -698,7 +740,6 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
   processSiblings(nodes: HierarchyNode[], context: HierarchySiblingContext): HierarchyNode[] {
     const { parentKey, depth } = context;
     const childrenField = this.config.childrenField ?? 'children';
-    const hasChildrenFn = this.config.hasChildren;
     // Assign stable keys using the ORIGINAL (unsorted) index so that
     // path-based keys match those produced by `expandAll` (which walks the
     // tree in source order). `#keyFor` caches by row identity, so the
@@ -713,17 +754,10 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
       const node = ordered[i];
       const row = node.row as TreeRow;
       const key = this.#keyFor(row, i, parentKey);
-      const children = row[childrenField];
-      const embeddedChildren = Array.isArray(children) && children.length > 0;
-      // Lazy children: either a custom `hasChildren` predicate reports the node
-      // has children, or (default heuristic) a truthy non-array value such as
-      // `children: true` signals children exist but haven't been fetched yet.
-      // A loading placeholder (ServerSide) is a leaf and never reaches `hasChildren`.
-      const hasChildren =
-        embeddedChildren ||
-        (row.__loading !== true &&
-          (hasChildrenFn ? hasChildrenFn(row) : children != null && !Array.isArray(children) && !!children));
       const isExpanded = this.expandedKeys.has(key);
+      const children = childrenToShow(row, childrenField, isExpanded, this.config.hasChildren);
+      const hasChildren = children !== false;
+      this.#shownChildren?.set(row, typeof children === 'boolean' ? children : children.slice());
 
       this.#rowMeta.set(row as object, {
         key,
@@ -737,9 +771,9 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
       });
 
       node.key = key;
-      if (embeddedChildren && isExpanded) {
+      if (typeof children !== 'boolean') {
         node.expanded = true;
-        node.children = (children as TreeRow[]).map((child) => ({ row: child }));
+        node.children = toNodes(children, (child, at) => this.#keyFor(child, at, key));
       }
     }
     return ordered;

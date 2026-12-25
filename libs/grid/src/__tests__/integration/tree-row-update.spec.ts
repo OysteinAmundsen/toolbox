@@ -19,9 +19,11 @@ import type { GridConfig } from '../../lib/core/types';
 import '../../lib/features/editing';
 import '../../lib/features/filtering';
 import '../../lib/features/server-side';
+import '../../lib/features/selection';
 import '../../lib/features/tree';
 import '../../lib/features/undo-redo';
 import { EditingPlugin } from '../../lib/plugins/editing/editing-plugin';
+import { SelectionPlugin } from '../../lib/plugins/selection';
 import { TreePlugin } from '../../lib/plugins/tree/tree-plugin';
 import { nextFrame } from '../../../test/helpers';
 
@@ -2992,5 +2994,398 @@ describe('updateRows + TreePlugin', () => {
     expect(grid.getRow('c1')).toBeUndefined();
     grid.updateRow('c1', { name: 'Updated' });
     expect(child.name).toBe('Updated');
+  });
+});
+
+describe('structural updates re-flatten the tree (#1043)', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  const node = (id: string, name: string, children?: TreeTestRow[]): TreeTestRow => ({
+    id,
+    name,
+    status: 'active',
+    ...(children && { children }),
+  });
+  const names = (grid: any) => [...grid.querySelectorAll('.data-grid-row')].map((row) => row.textContent.trim());
+  const treeGrid = (rows: TreeTestRow[], features = {}) =>
+    createGrid(rows, {
+      getRowId: (row) => row.id,
+      features: { tree: { defaultExpanded: true }, ...features } as any,
+      columns: [{ field: 'name', ...('editing' in features && { editable: true }) }],
+    });
+
+  it.each([
+    ['a replaced children array', (next: TreeTestRow) => ({ children: [next] })],
+    ['a replaced children slot', (next: TreeTestRow) => ({ 'children.0': next })],
+  ])('shows and resolves the new row after %s', async (_label, changes) => {
+    const parent = node('p1', 'Parent', [node('c1', 'Old')]);
+    const grid = await treeGrid([parent]);
+    const next = node('c1', 'New');
+
+    grid.updateRow('p1', changes(next));
+    await nextFrame(2);
+
+    expect(names(grid)).toEqual(['Parent', 'New']);
+    expect(grid._rows[1]).toBe(next);
+    expect(grid.getRow('c1')).toBe(next);
+  });
+
+  it('is pristine once the replaced children are accepted', async () => {
+    const grid = await treeGrid([node('p1', 'Parent', [node('c1', 'Old')])], { editing: { dirtyTracking: true } });
+    const editing = grid.getPluginByName('editing');
+
+    grid.updateRow('p1', { children: [node('c1', 'New')] });
+    await nextFrame(2);
+    editing.markAllPristine();
+    expect(editing.dirtyRowIds).toEqual([]);
+
+    grid.updateRow('c1', { name: 'Edited' });
+    expect(editing.dirtyRowIds).toContain('c1');
+    expect(grid.sourceRows[0].children[0].name).toBe('Edited');
+  });
+
+  it.each(['cancelled', 'vetoed'])('shows the restored children after a %s row edit', async (outcome) => {
+    const parent = node('p1', 'Parent', [node('c1', 'Old')]);
+    const grid = await treeGrid([parent], { editing: true });
+    const editing = grid.getPluginByName('editing');
+    editing.beginBulkEdit(0);
+    expect(grid.querySelector('.cell.editing')).not.toBeNull();
+    grid.updateRow('p1', { children: [node('c1', 'New')] });
+    await nextFrame(2);
+    expect(grid._rows[1].name).toBe('New');
+
+    if (outcome === 'vetoed') {
+      grid.addEventListener('row-commit', (event: Event) => event.preventDefault());
+      editing.commitActiveRowEdit();
+    } else {
+      editing.cancelActiveRowEdit();
+    }
+    await nextFrame(2);
+
+    expect(names(grid)).toEqual(['Parent', 'Old']);
+    expect(grid._rows[1]).toBe(parent.children?.[0]);
+  });
+
+  it('does not rebuild when a cancelled edit leaves the replaced children in place', async () => {
+    const grid = await treeGrid([node('p1', 'Parent', [node('c1', 'Old')])], { editing: true });
+    const editing = grid.getPluginByName('editing');
+    grid.updateRow('p1', { 'children.0': node('c1', 'Interim') });
+    grid.updateRow('p1', { children: [node('c1', 'New')] });
+    await nextFrame(2);
+    const processRows = vi.spyOn(grid.getPluginByName('tree'), 'processRows');
+
+    editing.beginBulkEdit(0);
+    expect(grid.querySelector('.cell.editing')).not.toBeNull();
+    editing.cancelActiveRowEdit();
+    await nextFrame(2);
+
+    expect(processRows).not.toHaveBeenCalled();
+    expect(names(grid)).toEqual(['Parent', 'New']);
+  });
+
+  it.each([null, undefined])('drops a child whose slot is set to %s', async (removed) => {
+    const grid = await treeGrid([node('p1', 'Parent', [node('c1', 'First'), node('c2', 'Second')])]);
+
+    grid.updateRow('p1', { 'children.0': removed });
+    await nextFrame(2);
+
+    expect(names(grid)).toEqual(['Parent', 'Second']);
+  });
+
+  it('drops a cleared child that has no row ID', async () => {
+    const child = { name: 'Old', status: 'active' } as TreeTestRow;
+    const grid = await treeGrid([node('p1', 'Parent', [child])]);
+
+    grid.updateRow('p1', { 'children.0': null });
+    await nextFrame(2);
+
+    expect(names(grid)).toEqual(['Parent']);
+    expect(grid.querySelector('.tree-toggle')).toBeNull();
+  });
+
+  it('expands and moves rows next to a cleared slot', async () => {
+    const parent = node('p1', 'Parent', [
+      node('c1', 'First'),
+      node('c2', 'Second', [node('g1', 'Nested')]),
+      node('c3', 'Third'),
+    ]);
+    const grid = await treeGrid([parent]);
+    const tree = grid.getPluginByName('tree');
+    grid.updateRow('p1', { 'children.0': null });
+
+    tree.collapseAll();
+    tree.expandToKey('g1');
+    await nextFrame(2);
+    expect(names(grid)).toEqual(['Parent', 'Second', 'Nested', 'Third']);
+
+    tree.collapseAll();
+    await nextFrame(2);
+    tree.expandAll();
+    await nextFrame(2);
+    expect(names(grid)).toEqual(['Parent', 'Second', 'Nested', 'Third']);
+
+    const [, second, , third] = grid._rows;
+    const [moved] = grid.query('rows:resolve-move', { op: 'move', row: third, target: second, position: 'before' });
+    expect(moved.rows[0].children.filter(Boolean)).toEqual([third, second]);
+  });
+
+  it('keeps fallback keys unique after a slot is cleared', async () => {
+    const child = (_id: string) => ({ _id, name: _id, status: 'active' });
+    const grid = await createGrid([{ ...node('p1', 'Parent'), children: [child('a'), child('b')] }], {
+      features: { tree: { defaultExpanded: true } } as any,
+      columns: [{ field: 'name' }],
+    });
+
+    grid.updateRow('p1', { 'children.0': null });
+    grid.updateRow('p1', { 'children.2': child('c') });
+    await nextFrame(2);
+
+    expect(names(grid)).toEqual(['Parent', 'b', 'c']);
+    const keys = grid
+      .getPluginByName('tree')
+      .getFlattenedRows()
+      .map((row: { key: string }) => row.key);
+    expect(new Set(keys).size).toBe(3);
+  });
+
+  it.each([
+    ['replaced', node('c1', 'New'), ['Parent', 'New']],
+    ['cleared', null, ['Parent']],
+  ])('shows a %s child slot again after the edit that restores it is cancelled', async (_label, value, during) => {
+    const parent = node('p1', 'Parent', [node('c1', 'Old')]);
+    const grid = await createGrid([parent], {
+      getRowId: (row: TreeTestRow) => row.id,
+      features: { tree: { defaultExpanded: true }, editing: true } as any,
+      columns: [
+        { field: 'name', editable: true },
+        { field: 'children.0.name', editable: true },
+      ],
+    } as any);
+    const editing = grid.getPluginByName('editing');
+    editing.beginBulkEdit(0);
+    grid.updateRow('p1', { 'children.0': value });
+    await nextFrame(2);
+    expect(grid._rows.map((row: TreeTestRow) => row.name)).toEqual(during);
+
+    editing.cancelActiveRowEdit();
+    await nextFrame(2);
+
+    expect(parent.children?.[0]?.name).toBe('Old');
+    expect(grid._rows[1]).toBe(parent.children?.[0]);
+  });
+
+  it('shows the restored children of a nested row edited while its ancestor is updated', async () => {
+    const child = node('c1', 'Child', [node('g1', 'Old')]);
+    const grid = await treeGrid([node('p1', 'Parent', [child])], { editing: true });
+    const editing = grid.getPluginByName('editing');
+    editing.beginBulkEdit(1);
+    grid.updateRow('p1', { 'children.0.children': [node('g1', 'New')] });
+    await nextFrame(2);
+    expect(grid._rows[2].name).toBe('New');
+
+    editing.cancelActiveRowEdit();
+    await nextFrame(2);
+
+    expect(names(grid)).toEqual(['Parent', 'Child', 'Old']);
+    expect(grid._rows[2]).toBe(child.children?.[0]);
+  });
+
+  it.each([
+    ['a mid-level row', 'c1', 'children.0.children.0.children'],
+    ['a row without an ID', undefined, 'children.0.children'],
+  ])('shows the restored children after cancelling an edit of %s', async (_label, id, field) => {
+    const leaf = node('l1', 'Old');
+    const inner = id ? [node('g1', 'Nested', [leaf])] : [leaf];
+    const edited = { ...(id && { id }), name: 'Edited', status: 'active', children: inner } as TreeTestRow;
+    const grid = await createGrid([node('p1', 'Parent', [edited])], {
+      features: { tree: { defaultExpanded: true }, editing: true } as any,
+      columns: [
+        { field: 'name', editable: true },
+        { field: 'children.0.children.0.name', editable: true },
+      ],
+    });
+    const editing = grid.getPluginByName('editing');
+    editing.beginBulkEdit(1);
+    grid.updateRow('p1', { [field]: [node('l1', 'New')] });
+    await nextFrame(2);
+    expect(grid._rows.at(-1).name).toBe('New');
+
+    editing.cancelActiveRowEdit();
+    await nextFrame(2);
+
+    expect(grid._rows.at(-1)).toBe(leaf);
+  });
+
+  it.each(['nested write', 'nested cancel'])('does not rebuild on an unchanged edit after a %s', async (earlier) => {
+    const grid = await treeGrid([node('p1', 'Parent', [node('c1', 'Child', [node('g1', 'Old')])])], { editing: true });
+    const editing = grid.getPluginByName('editing');
+    if (earlier === 'nested cancel') editing.beginBulkEdit(1);
+    grid.updateRow('p1', { 'children.0.children': [node('g1', 'First')] });
+    if (earlier === 'nested cancel') editing.cancelActiveRowEdit();
+    else grid.updateRow('c1', { children: [node('g1', 'Second')] });
+    await nextFrame(2);
+    const processRows = vi.spyOn(grid.getPluginByName('tree'), 'processRows');
+
+    editing.beginBulkEdit(0);
+    editing.cancelActiveRowEdit();
+    await nextFrame(2);
+
+    expect(processRows).not.toHaveBeenCalled();
+  });
+
+  it.each(['selection-first', 'tree-first'])(
+    'shows the restored children when a selection listener replaced them as the edit opened (%s)',
+    async (order) => {
+      const parent = node('p1', 'Parent', [node('c1', 'Old')]);
+      const plugins = [new SelectionPlugin({ mode: 'row' }), new TreePlugin({ defaultExpanded: true })];
+      const grid = await createGrid([parent], {
+        getRowId: (row) => row.id,
+        columns: [{ field: 'name', editable: true }],
+        plugins: [new EditingPlugin(), ...(order === 'tree-first' ? plugins.reverse() : plugins)],
+      });
+      const editing = grid.getPluginByName('editing');
+      grid.addEventListener('selection-change', () => grid.updateRow('p1', { children: [node('c1', 'New')] }), {
+        once: true,
+      });
+      editing.beginBulkEdit(0);
+      await nextFrame(2);
+      expect(grid._rows[1].name).toBe('New');
+
+      editing.cancelActiveRowEdit();
+      await nextFrame(2);
+
+      expect(grid._rows[1]).toBe(parent.children?.[0]);
+    },
+  );
+
+  it('keeps inserted rows in place when a cancel restores the children already shown', async () => {
+    const original = [node('c1', 'Child')];
+    const grid = await treeGrid([node('p1', 'Parent', original)], { editing: true });
+    const editing = grid.getPluginByName('editing');
+    editing.beginBulkEdit(0);
+    grid.updateRow('p1', { children: [node('c1', 'Interim')] });
+    await nextFrame(2);
+    grid.updateRow('p1', { children: original });
+    await nextFrame(2);
+    await grid.insertRow(0, node('n1', 'Inserted'), false);
+
+    editing.cancelActiveRowEdit();
+    await nextFrame(2);
+
+    expect(grid._rows.map((row: TreeTestRow) => row.id)).toEqual(['n1', 'p1', 'c1']);
+  });
+
+  it.each([true, false])(
+    'shows the restored children after a cancel when they were emptied (expanded: %s)',
+    async (expanded) => {
+      const grid = await treeGrid([node('p1', 'Parent', [node('c1', 'Old')])], {
+        tree: { defaultExpanded: expanded },
+        editing: true,
+      });
+      const editing = grid.getPluginByName('editing');
+      editing.beginBulkEdit(0);
+      grid.updateRow('p1', { children: [] });
+      await nextFrame(2);
+      expect(grid.getPluginByName('tree').getFlattenedRows()).toEqual([]);
+
+      editing.cancelActiveRowEdit();
+      await nextFrame(3);
+
+      expect(names(grid)).toEqual(expanded ? ['Parent', 'Old'] : ['Parent']);
+      expect(grid.querySelector('.tree-toggle')).not.toBeNull();
+    },
+  );
+
+  it.each(['cancelled', 'vetoed'])('shows the replacement of an edited row after its edit is %s', async (outcome) => {
+    const parent = node('p1', 'Parent', [node('c1', 'Old')]);
+    const grid = await treeGrid([parent], { editing: true });
+    const editing = grid.getPluginByName('editing');
+    editing.beginBulkEdit(1);
+    const next = node('c1', 'New');
+    grid.updateRow('p1', { children: [next] });
+    await nextFrame(2);
+    expect(grid._rows[1].name).toBe('Old');
+
+    if (outcome === 'vetoed') {
+      grid.addEventListener('row-commit', (event: Event) => event.preventDefault());
+      editing.commitActiveRowEdit();
+    } else {
+      editing.cancelActiveRowEdit();
+    }
+    await nextFrame(2);
+
+    expect(grid._rows[1]).toBe(next);
+    expect(names(grid)).toEqual(['Parent', 'New']);
+  });
+
+  it('shows an edited row again when the cancel restores the children its filter matches', async () => {
+    const grid = await createGrid(
+      [node('p1', 'Parent', [node('c1', 'Old')]), node('p2', 'Other', [node('c2', 'Old')])],
+      {
+        getRowId: (row) => row.id,
+        features: { tree: { defaultExpanded: true }, editing: true, filtering: true } as any,
+        columns: [
+          { field: 'name', editable: true },
+          { field: 'children.0.name', filterable: true },
+        ],
+      },
+    );
+    grid.getPluginByName('filtering').setFilter('children.0.name', { type: 'text', operator: 'equals', value: 'Old' });
+    await nextFrame(2);
+    grid.getPluginByName('editing').beginBulkEdit(0);
+
+    grid.updateRow('p1', { children: [node('c1', 'New')] });
+    await nextFrame(2);
+    expect(grid._rows.map((row: TreeTestRow) => row.id)).toEqual(['p2', 'c2']);
+
+    // Editing cancels the edit of a row that left the view in a timeout.
+    await vi.waitFor(() => {
+      expect(grid.sourceRows[0].children[0].name).toBe('Old');
+      expect(grid._rows.map((row: TreeTestRow) => row.id)).toEqual(['p1', 'c1', 'p2', 'c2']);
+    });
+  });
+
+  it('turns flat data into a tree when a row gains children', async () => {
+    const grid = await treeGrid([node('p1', 'Parent')]);
+
+    grid.updateRow('p1', { children: [node('c1', 'Child')] });
+    await nextFrame(2);
+    expect(grid.querySelector('.tree-toggle')).not.toBeNull();
+
+    grid.getPluginByName('tree').expand('p1');
+    await nextFrame(2);
+    expect(names(grid)).toEqual(['Parent', 'Child']);
+  });
+
+  it('keeps value updates on the cheap path and inserted rows in place', async () => {
+    const grid = await treeGrid([node('p1', 'Parent', [node('c1', 'Child')])]);
+    const inserted = node('n1', 'Inserted');
+    await grid.insertRow(0, inserted, false);
+    const processRows = vi.spyOn(grid.getPluginByName('tree'), 'processRows');
+
+    grid.updateRows([
+      { id: 'p1', changes: { status: 'done', 'children.0.name': 'Renamed', 'children.01': { id: 'meta' } } },
+      { id: 'n1', changes: { name: 'Inserted 2' } },
+    ]);
+    await nextFrame(2);
+
+    expect(processRows).not.toHaveBeenCalled();
+    expect(names(grid)).toEqual(['Inserted 2', 'Parent', 'Renamed']);
+  });
+
+  it('ignores structural changes bubbling up from a nested grid', async () => {
+    const grid = await treeGrid([node('p1', 'Parent', [node('c1', 'Child')])]);
+    const nested = await treeGrid([node('p1', 'Nested', [node('c1', 'Old')])]);
+    grid.querySelector('.data-grid-row').appendChild(nested);
+    await nextFrame(2);
+    const processRows = vi.spyOn(grid.getPluginByName('tree'), 'processRows');
+
+    nested.updateRow('p1', { children: [node('c1', 'New')] });
+    await nextFrame(2);
+
+    expect(processRows).not.toHaveBeenCalled();
+    expect(nested._rows[1].name).toBe('New');
   });
 });

@@ -1,6 +1,6 @@
 ---
 name: qa-pr
-description: Remote QA — evaluate and address review comments on a GitHub pull request (from Copilot or a human reviewer). Fetch every unresolved thread, classify each as valid / partially valid / wrong, fix what's valid (via qa-apply-findings), push back on what isn't (citing DECIDED entries), reply inline and resolve threads with the bundled gh-CLI scripts. Then amend the PR's head commit, `git push --force-with-lease`, re-request the Copilot reviewer and repeat until a round has nothing left to fix. Decides as the library maintainer (bundle size → correctness → performance; public API stable). Never merges, closes or approves the PR. Counterpart to `qa` (local review). Use for any PR feedback triage; prefer this over the generic address-pr-comments skill.
+description: Remote QA — evaluate and address review comments on a GitHub pull request (from Copilot or a human reviewer). Fetch every unresolved thread, classify each as valid / partially valid / wrong, fix what's valid (via qa-apply-findings), push back on what isn't (citing DECIDED entries), reply inline and resolve threads with the bundled gh-CLI scripts. Then amend the PR's head commit, `git push --force-with-lease`, re-request the Copilot reviewer and repeat until a round has nothing left to fix. Decides as the library maintainer (correctness → performance → bundle size; public API stable). Never merges, closes or approves the PR. Counterpart to `qa` (local review). Use for any PR feedback triage; prefer this over the generic address-pr-comments skill.
 argument-hint: '<PR number>'
 ---
 
@@ -32,17 +32,21 @@ parse JSON in-process — **no `jq` required**, since `jq` is not installed here
 
 Decide as the library's maintainer, not as the reviewer's executor. A review comment is a hypothesis;
 the project's rules decide whether and how it is acted on. When a comment, or your fix for it, forces a
-trade-off, resolve it in this order:
+trade-off, resolve it in this order (`development-principles.instructions.md` → "Priority Hierarchy"):
 
-1. **Bundle size.** Never grow the core bundle (`index.js`) to answer a comment. Find the fix that keeps
-   core flat first: put the logic in the owning plugin or adapter, reuse an existing helper, or narrow the
-   change. If the only correct fix grows core, do not apply it: reply with the trade-off and, when it is a
-   real defect, file a bug issue (standing consent, `delivery-workflow.instructions.md`). Run the
-   `bundle-check` skill whenever a fix touches `libs/grid/src/lib/core/**`.
-2. **Correctness.** Within that constraint, the fix must be right for every consumer and plugin
-   combination, not just the reviewer's example (step 2's adversarial self-review).
-3. **Performance.** Among correct fixes, prefer the one that adds no work to hot paths (render, scroll,
+1. **Correctness.** The fix must be right for every consumer and plugin combination, not just the
+   reviewer's example (step 2's adversarial self-review).
+2. **Performance.** Among correct fixes, prefer the one that adds no work to hot paths (render, scroll,
    `processRows`/`processColumns`).
+3. **Bundle size.** Among correct, equally fast fixes, take the smallest. Try to keep core (`index.js`)
+   flat first: put the logic in the owning plugin or adapter, reuse an existing helper, deduplicate, or
+   narrow the change. Growing core is acceptable when a real defect cannot be fixed correctly without it;
+   it is not for style, speculative or nice-to-have comments. Run the `bundle-check` skill whenever a fix
+   touches `libs/grid/src/lib/core/**`.
+
+The hard bundle budget still fails the build. If a correct fix does not fit, make room by reusing or
+removing code. If that is not possible within the PR, do not apply a partial or wrong fix: reply with the
+trade-off and file a bug issue (standing consent, `delivery-workflow.instructions.md`). Never raise the budget.
 
 Always:
 
@@ -100,7 +104,7 @@ Classify every unresolved thread:
 | **Wrong**           | Incorrect, or contradicts a `DECIDED` entry, instruction file, test, or invariant.                                                       | Do **not** change code. Reply with a concise, respectful rationale citing the supporting `DECIDED` entry / instruction / test / invariant verbatim. Resolve. |
 
 For the fixes: apply the **Decision priorities** above to both the classification and the chosen fix — a
-comment whose fix would grow core or break the public API is at most partially valid. Normalize every accepted item into the shared findings contract
+comment whose fix would break the public API or exceed the hard bundle budget is at most partially valid. Normalize every accepted item into the shared findings contract
 (`.github/skills/qa-apply-findings/findings.schema.json`, `source: "pr-thread"`, with
 `thread.threadId` / `thread.commentId`) and apply them via the `qa-apply-findings` skill. Follow
 `delivery-workflow.instructions.md` for every code change. If a comment reveals a genuinely new

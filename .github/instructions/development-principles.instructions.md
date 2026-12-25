@@ -13,17 +13,19 @@ When the constraints below conflict, resolve them in this order. A higher-priori
 | Rank  | Concern                      | Why it sits here                                                                                 |
 | ----- | ---------------------------- | ------------------------------------------------------------------------------------------------ |
 | **1** | Correctness                  | A wrong answer faster, smaller, or cleaner is still wrong. Never trade correctness for anything. |
-| **2** | Bundle size (hard budgets)   | Hard budgets in `tools/vite-bundle-budget.mts` fail the build. Non-negotiable.                   |
-| **3** | Hot-path runtime performance | Scroll, cell rendering, and virtualization paths gate the library's value proposition.           |
+| **2** | Hot-path runtime performance | Scroll, cell rendering, and virtualization paths gate the library's value proposition.           |
+| **3** | Bundle size                  | As small as possible, but never by making the grid wrong or measurably slower.                   |
 | **4** | Maintainability              | Default tiebreaker for everything not on a hot path or near a budget ceiling.                    |
 | **5** | Developer convenience        | Last. Never justification for shortcuts that hurt 1–4.                                           |
+
+**The hard bundle budgets are a gate, not a rank.** `tools/vite-bundle-budget.mts` fails the build whatever the reason for the growth. When a correct or faster solution does not fit, make room (reuse existing code, deduplicate, remove dead code, move plugin-only code out of core) or find a smaller form. Never ship the wrong or slower version to save bytes, and never raise a budget without the maintainer's approval.
 
 **Trade-off rules:**
 
 - **Perceived vs. measured performance** — perceived wins. A user-visible artefact (blank rows during scroll, flicker, late paint, momentum that stutters or feels different per device) reads as "slow" even when a native/compositor path measures faster. Never adopt a faster-measuring approach that can expose one.
 - **Performance vs. maintainability** — prefer maintainability **unless** the code is on a documented hot path (scroll, cell render, virtualization, render scheduler tick) **or** the perf gap is measurable and material in a benchmark.
 - **Bundle size vs. maintainability** — if a change pushes `index.js` over the 45 kB gzipped soft warning, prefer the smaller implementation; if it would breach 51 kB gzipped, the smaller implementation is mandatory.
-- **Bundle size vs. performance** — ship the perf optimisation only if it fits the budget. If it doesn't, find a smaller form (lazy-load, plugin entry point, simpler algorithm).
+- **Performance vs. bundle size** — performance wins when the gain is measurable on a hot path or visible to the user. Without such evidence, the smaller implementation wins. Either way it must fit the hard budget; if it doesn't, make room or find a smaller form (lazy-load, plugin entry point, simpler algorithm).
 - **Speed of delivery vs. anything above** — never. "It was faster to write" is not a valid justification.
 
 The sections below detail the constraints feeding into each rank.
@@ -86,4 +88,4 @@ The build output must be as small, fast and correct as possible. These rules gov
 - **When adding a compiled fast-path, delegate the interpreted version** — Make `matchFoo` delegate to `compileFoo` (i.e. `return compileFoo(filter)(row)`) instead of maintaining parallel logic
 - **Avoid literal security-sensitive tokens in source** — Static analysis scanners flag `fetch`, `eval`, `new Function`, `globalThis` regardless of context. Build blocklist regexes at runtime from encoded arrays (see `sanitize.ts`)
 
-**When in doubt:** Smaller is better. Simpler is better. Faster is better. When two of those pull in opposite directions, fall back to the **Priority Hierarchy** at the top of this file: correctness > bundle size > hot-path performance > maintainability > developer convenience.
+**When in doubt:** Smaller is better. Simpler is better. Faster is better. When two of those pull in opposite directions, fall back to the **Priority Hierarchy** at the top of this file: correctness > hot-path performance > bundle size > maintainability > developer convenience.

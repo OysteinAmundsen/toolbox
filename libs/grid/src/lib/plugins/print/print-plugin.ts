@@ -307,31 +307,16 @@ export class PrintPlugin extends BaseGridPlugin<PrintConfig> {
   }
 
   /**
-   * Blur the focused editor if one of `rows` holds it. Editors commit on blur, but not every browser
-   * blurs an element that is removed, so its draft would be lost.
-   */
-  #commitFocusedEditor(rows: HTMLElement[]): void {
-    // Read from the grid's own root: it reports an editor inside a shadow root as its host, which `contains` matches.
-    let active = (this.gridElement.getRootNode() as Document | ShadowRoot).activeElement;
-    if (!rows.some((row) => row.contains(active))) return;
-    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-    (active as HTMLElement).blur();
-  }
-
-  /**
    * Runs before each print render, so an open editor does not lose its draft when its row leaves the
    * first `end` rows, or when a sort brings it back in.
    *
    * Row mode: a row past `end` is parked — out of the pool, but still in the DOM and hidden in print, so
-   * the draft and focus survive untouched. Grid mode has an editor in every row, so commit the focused
-   * one if its row element is about to show another row.
+   * the draft and focus survive untouched. Grid mode has an editor in every row, so none is parked: the
+   * render itself commits the focused one if its row element is about to show another row.
    */
   #keepDrafts(end: number): void {
     const { _rowPool, _rows, _virtualization, _isGridEditMode } = this.#internalGrid;
-    if (_isGridEditMode) {
-      this.#commitFocusedEditor(_rowPool.filter((row, i) => i >= end || row.__rowDataRef !== _rows[i]));
-      return;
-    }
+    if (_isGridEditMode) return;
 
     const isEditing = (row: HTMLElement) => row.hasAttribute('data-has-editing');
     // Its edit was closed: it is a surplus row like any other, and another row may be edited now
@@ -425,8 +410,6 @@ export class PrintPlugin extends BaseGridPlugin<PrintConfig> {
       if (!shouldHide) continue;
       // Save current visibility state (true = visible, false = hidden)
       this.#savedHiddenColumns.set(col.field, !col.hidden);
-      // Hiding rebuilds the body, which drops every mounted editor
-      if (!col.hidden) this.#commitFocusedEditor(this.#internalGrid._rowPool);
       // Hide the column for printing
       this.grid.setColumnVisible(col.field, false);
     }

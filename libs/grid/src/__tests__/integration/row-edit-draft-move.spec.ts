@@ -9,6 +9,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import '../../index';
 import '../../lib/features/editing';
+import '../../lib/features/grouping-rows';
+import '../../lib/features/responsive';
 import { nextFrame, waitUpgrade } from '../../../test/helpers';
 
 interface Row {
@@ -214,5 +216,214 @@ describe('row-edit draft survives an index move (#572)', () => {
 
     expect(a.name).toBe('A');
     expect(b.name).toBe('B');
+  });
+});
+
+/**
+ * Editors commit on blur, and Firefox/WebKit (like happy-dom) fire no `blur` when a focused element is
+ * removed, so the grid blurs an editor itself before its row leaves the DOM.
+ */
+describe('a focused draft is committed before its row leaves the DOM (#1058)', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  const rowsOf = (count: number): Row[] => Array.from({ length: count }, (_, i) => ({ id: `r${i}`, name: `N${i}` }));
+
+  async function mount(mode: 'row' | 'grid', rows: Row[], features: object = {}) {
+    const grid = document.createElement('tbw-grid') as any;
+    grid.gridConfig = {
+      features: { editing: { mode }, ...features },
+      getRowId: (r: Row) => r.id,
+      columns: [
+        { field: 'id', header: 'ID' },
+        { field: 'name', header: 'Name', editable: true },
+      ],
+    };
+    grid.rows = rows;
+    document.body.appendChild(grid);
+    await waitUpgrade(grid);
+    return grid;
+  }
+
+  const inputOf = (grid: HTMLElement, row: Row) =>
+    rowElOf(grid, row)?.querySelector<HTMLInputElement>('.cell.editing input') ?? null;
+
+  /** Open (row mode) and focus the editor of `row`, then type an uncommitted draft. */
+  async function typeDraft(grid: any, mode: 'row' | 'grid', row: Row): Promise<HTMLInputElement> {
+    if (mode === 'row') grid.getPluginByName('editing').beginBulkEdit(grid._rows.indexOf(row));
+    await settle();
+    const input = inputOf(grid, row)!;
+    input.focus();
+    input.value = 'draft';
+    return input;
+  }
+
+  const scrollToRow = async (grid: any, index: number) => {
+    const scroller = grid._virtualization.container as HTMLElement;
+    scroller.scrollTop = index * grid._virtualization.rowHeight;
+    scroller.dispatchEvent(new Event('scroll'));
+    await settle();
+  };
+
+  it.each(['row', 'grid'] as const)('when it is scrolled out of the window (%s mode)', async (mode) => {
+    const rows = rowsOf(100);
+    const grid = await mount(mode, rows);
+    const input = await typeDraft(grid, mode, rows[0]);
+
+    await scrollToRow(grid, 60);
+    expect(input.isConnected).toBe(false);
+    expect(rows.filter((r) => r.name === 'draft')).toEqual([rows[0]]);
+
+    await scrollToRow(grid, 0);
+    expect(inputOf(grid, rows[0])?.value).toBe('draft');
+  });
+
+  it('but not when the row is replaced in place, which keeps the editor until the edit is cancelled', async () => {
+    const grid = await createGrid(rowsOf(2), () => undefined);
+    await typeDraft(grid, 'row', grid._rows[0]);
+    const commits: unknown[] = [];
+    grid.on('cell-commit', (detail: unknown) => commits.push(detail));
+
+    grid.rows = rowsOf(2);
+    await settle();
+
+    expect(commits).toEqual([]);
+    expect(grid._activeEditRows).toBe(-1);
+  });
+
+  it('and keeps aria-rowcount current when the commit handler inserts a row while scrolling', async () => {
+    const rows = rowsOf(100);
+    const grid = await mount('grid', rows);
+    grid.on('cell-commit', () => grid.insertRow(100, { id: 'new', name: 'New' }, false));
+    await typeDraft(grid, 'grid', rows[0]);
+
+    await scrollToRow(grid, 60);
+
+    expect(grid._rows).toHaveLength(101);
+    expect(grid.querySelector('[aria-rowcount]')?.getAttribute('aria-rowcount')).toBe('102');
+  });
+
+  it('still reverts the row when the edit is cancelled after scrolling back', async () => {
+    const rows = rowsOf(100);
+    const grid = await mount('row', rows);
+    await typeDraft(grid, 'row', rows[0]);
+    await scrollToRow(grid, 60);
+    await scrollToRow(grid, 0);
+
+    grid.getPluginByName('editing').cancelActiveRowEdit();
+
+    expect(rows[0].name).toBe('N0');
+  });
+
+  it.each(['row', 'grid'] as const)('when a column visibility change rebuilds the body (%s mode)', async (mode) => {
+    const rows = rowsOf(3);
+    const grid = await mount(mode, rows);
+    const input = await typeDraft(grid, mode, rows[1]);
+
+    grid.setColumnVisible('id', false);
+    await settle();
+
+    expect(input.isConnected).toBe(false);
+    expect(rows[1].name).toBe('draft');
+    expect(inputOf(grid, rows[1])?.value).toBe('draft');
+  });
+
+  it('when the row pool shrinks', async () => {
+    const rows = rowsOf(3);
+    const grid = await mount('grid', rows);
+    await typeDraft(grid, 'grid', rows[2]);
+
+    grid.rows = [rows[0], rows[2]];
+    await settle();
+
+    expect(rows[2].name).toBe('draft');
+    expect(inputOf(grid, rows[2])?.value).toBe('draft');
+  });
+
+  it('when a plugin renders another row into its element', async () => {
+    const rows = rowsOf(4);
+    const grid = await mount('grid', rows, {
+      groupingRows: { groupOn: (r: Row) => (r === rows[0] ? 'first' : 'rest'), defaultExpanded: true },
+    });
+    await typeDraft(grid, 'grid', rows[0]);
+    const rowEl = rowElOf(grid, rows[0])!;
+
+    grid.getPluginByName('groupingRows').collapse('first');
+    await settle();
+
+    expect(rowEl.classList.contains('group-row')).toBe(true);
+    expect(rows[0].name).toBe('draft');
+  });
+
+  it.each(['setResponsive', 'setCardRenderer'])('when a card replaces its cells (%s)', async (method) => {
+    const rows = rowsOf(3);
+    const cardRenderer = (r: Row) => Object.assign(document.createElement('div'), { textContent: r.name });
+    const cardsLater = method === 'setCardRenderer';
+    const grid = await mount('grid', rows, {
+      responsive: { breakpoint: 0, cardRenderer: cardsLater ? undefined : cardRenderer },
+    });
+    const responsive = grid.getPluginByName('responsive');
+    if (cardsLater) responsive.setResponsive(true);
+    const input = await typeDraft(grid, 'grid', rows[1]);
+
+    if (cardsLater) responsive.setCardRenderer(cardRenderer);
+    else responsive.setResponsive(true);
+    await settle();
+
+    expect(input.isConnected).toBe(false);
+    expect(rowElOf(grid, rows[1])?.textContent).toBe('draft');
+  });
+
+  it.each([
+    { from: 3, to: 0 },
+    { from: 0, to: 3 },
+  ])('and shows it in the new editor when a grid-mode row moves from $from to $to', async ({ from, to }) => {
+    const rows = rowsOf(4);
+    const grid = await mount('grid', rows);
+    await typeDraft(grid, 'grid', rows[from]);
+
+    const moved = rows.filter((_, i) => i !== from);
+    moved.splice(to, 0, rows[from]);
+    grid.rows = moved;
+    await settle();
+
+    expect(rows[from].name).toBe('draft');
+    expect(inputOf(grid, rows[from])?.value).toBe('draft');
+  });
+
+  const newRow: Row = { id: 'new', name: 'New' };
+  it.each<{ change: string; rowCount: number; onCommit: (grid: any) => void }>([
+    { change: 'removes a row', rowCount: 3, onCommit: (grid) => grid.removeRow(0, false) },
+    { change: 'inserts a row', rowCount: 5, onCommit: (grid) => grid.insertRow(4, newRow, false) },
+    { change: 'hides a column', rowCount: 4, onCommit: (grid) => grid.setColumnVisible('name', false) },
+    {
+      change: 'swaps a row',
+      rowCount: 4,
+      onCommit: (grid) => {
+        grid.removeRow(1, false);
+        grid.insertRow(3, newRow, false);
+      },
+    },
+  ])('and renders every row when the commit handler $change', async ({ rowCount, onCommit }) => {
+    const rows = rowsOf(4);
+    const grid = await mount('grid', rows);
+    const errors: unknown[] = [];
+    const onError = (e: ErrorEvent) => errors.push(e.error);
+    window.addEventListener('error', onError);
+    grid.on('cell-commit', () => onCommit(grid));
+
+    await typeDraft(grid, 'grid', rows[3]);
+
+    grid.rows = [rows[3], rows[0], rows[1], rows[2]];
+    await settle();
+    window.removeEventListener('error', onError);
+
+    expect(errors).toEqual([]);
+    expect(rows[3].name).toBe('draft');
+    const rendered = [...grid.querySelectorAll('.data-grid-row')];
+    expect(rendered).toEqual(grid._rowPool);
+    expect(rendered.map((el) => el.querySelector('.cell')?.textContent)).toEqual(grid._rows.map((r: Row) => r.id));
+    expect(grid._rows).toHaveLength(rowCount);
   });
 });

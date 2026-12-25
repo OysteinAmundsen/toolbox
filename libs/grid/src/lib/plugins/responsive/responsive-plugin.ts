@@ -28,7 +28,7 @@
 import { MISSING_BREAKPOINT } from '../../core/internal/diagnostics';
 import { ensureCellVisible } from '../../core/internal/keyboard';
 import { evalTemplateString, setSanitizedHTML } from '../../core/internal/sanitize';
-import { decodeAriaRowIndex } from '../../core/internal/utils';
+import { blurWithin, decodeAriaRowIndex } from '../../core/internal/utils';
 import {
   BaseGridPlugin,
   type AfterCellRenderContext,
@@ -293,7 +293,9 @@ export class ResponsivePlugin<T = unknown> extends BaseGridPlugin<ResponsivePlug
    * @param renderer - The card renderer function, or undefined to use default
    */
   setCardRenderer(renderer: ResponsivePluginConfig<T>['cardRenderer']): void {
+    const hadCards = !!this.config.cardRenderer;
     this.config.cardRenderer = renderer;
+    if (!hadCards) this.#commitEditorBeforeCards();
     // If already in responsive mode, trigger a re-render to apply the new renderer
     if (this.#isResponsive) {
       this.requestRender();
@@ -1182,6 +1184,8 @@ export class ResponsivePlugin<T = unknown> extends BaseGridPlugin<ResponsivePlug
     const internalGrid = this.#internalGrid;
 
     if (this.#isResponsive) {
+      this.#commitEditorBeforeCards();
+
       // Store original row height before responsive mode changes it
       if (internalGrid._virtualization) {
         this.#originalRowHeight = internalGrid._virtualization.rowHeight;
@@ -1214,6 +1218,12 @@ export class ResponsivePlugin<T = unknown> extends BaseGridPlugin<ResponsivePlug
       this.#measuredGroupRowHeight = undefined;
       this.#lastCardRowCount = undefined;
     }
+  }
+
+  /** `cardRenderer` cards replace the cells, so let a focused editor commit its draft first (#1058). */
+  #commitEditorBeforeCards(): void {
+    const body = this.#internalGrid._bodyEl;
+    if (this.#isResponsive && this.config.cardRenderer && body) blurWithin([body]);
   }
 
   /**

@@ -81,11 +81,11 @@
     },
     "libs/grid": {
       "name": "@toolbox-web/grid",
-      "version": "3.13.1",
+      "version": "3.14.1",
     },
     "libs/grid-angular": {
       "name": "@toolbox-web/grid-angular",
-      "version": "2.7.0",
+      "version": "2.7.1",
       "devDependencies": {
         "@angular/build": "^22.0.0",
         "@angular/cli": "^22.0.0",
@@ -105,7 +105,7 @@
     },
     "libs/grid-react": {
       "name": "@toolbox-web/grid-react",
-      "version": "2.6.9",
+      "version": "2.6.10",
       "devDependencies": {
         "@toolbox-web/grid": ">=1.0.0",
         "@types/react": "^19.0.0",

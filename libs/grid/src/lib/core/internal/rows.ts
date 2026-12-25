@@ -18,10 +18,11 @@ import {
 } from './diagnostics';
 import { ensureCellVisible } from './keyboard';
 import { parkCellLoadingOverlay, removeCellLoadingOverlay, setCellLoadingState, setRowLoadingState } from './loading';
+import { RenderPhase } from './render-scheduler';
 import { clearRowForRebuild, releasePooledRow } from './row-teardown';
 import { isSyntheticRow } from './row-utils';
 import { evalTemplateString, finalCellScrub, setSanitizedHTML } from './sanitize';
-import { booleanCellHTML, clearCellFocus, formatDateValue, getRowIndexFromCell } from './utils';
+import { blurWithin, booleanCellHTML, clearCellFocus, formatDateValue, getRowIndexFromCell } from './utils';
 import { resolveCellValue } from './value-accessor';
 
 /** Callback type for plugin row rendering hook */
@@ -277,6 +278,29 @@ export function syncHeaderRowCount(grid: GridHost): boolean {
 }
 
 /**
+ * Blur a focused editor whose pooled element is about to be released or to render another row, so that
+ * its draft is committed (#1058). Runs before any row is rendered: a row that only changes slots then
+ * gets its new editor from the committed value.
+ *
+ * @returns `true` when a commit handler re-rendered or rebuilt the rows synchronously (`insertRow`,
+ *   `setColumnVisible`, `sort`, …), so the calling pass is outdated and must stop. Its caller still
+ *   writes geometry and ARIA counts for the old rows, which the pass requested here corrects.
+ */
+function commitDroppedEditor(grid: GridHost, start: number, needed: number): boolean {
+  const editRow = grid._activeEditRows ?? -1;
+  if (!grid._isGridEditMode && editRow < 0) return false;
+  const renderEpoch = grid.__rowRenderEpoch;
+  // Same verdict as `reconcileRow`: an element at the edit row's index keeps its editors.
+  const dropped = grid._rowPool.filter(
+    (el, i) =>
+      hasEditingCells(el) && (i >= needed || (el.__rowDataRef !== grid._rows[start + i] && editRow !== start + i)),
+  );
+  if (!blurWithin(dropped) || grid.__rowRenderEpoch === renderEpoch) return false;
+  grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION);
+  return true;
+}
+
+/**
  * Grow / shrink the recyclable row pool to exactly `needed` elements.
  *
  * The live edit row is relocated between the grow and the shrink, so an edit
@@ -289,15 +313,18 @@ export function syncHeaderRowCount(grid: GridHost): boolean {
  * `removeChild` crashes on the next commit (#250). The whole shrink is wrapped
  * in `beginBatch` / `endBatch` so adapters can defer per-cell sync commits to a
  * single render at the end (#330).
+ *
+ * @returns `false` when the render pass must stop, see {@link commitDroppedEditor}
  */
-function syncRowPool(grid: GridHost, start: number, needed: number, bodyEl: HTMLElement | null): void {
+function syncRowPool(grid: GridHost, start: number, needed: number, bodyEl: HTMLElement | null): boolean {
   // Note: click/dblclick handlers are delegated at grid level, so pooled rows
   // need no per-element listeners. Template cloning beats createElement 3-4x.
   while (grid._rowPool.length < needed) {
     grid._rowPool.push(createRowFromTemplate());
   }
   relocateEditRow(grid, start, needed, bodyEl);
-  if (grid._rowPool.length <= needed) return;
+  if (commitDroppedEditor(grid, start, needed)) return false;
+  if (grid._rowPool.length <= needed) return true;
 
   const adapter = grid.__frameworkAdapter;
   adapter?.beginBatch?.(grid);
@@ -311,6 +338,7 @@ function syncRowPool(grid: GridHost, start: number, needed: number, bodyEl: HTML
   } finally {
     adapter?.endBatch?.(grid);
   }
+  return true;
 }
 
 /**
@@ -524,7 +552,7 @@ export function renderVisibleRows(
   const adapter = grid.__frameworkAdapter;
   adapter?.beginBatch?.(grid);
   try {
-    syncRowPool(grid, start, needed, bodyEl);
+    if (!syncRowPool(grid, start, needed, bodyEl)) return;
 
     // Check if any plugin has a renderRow hook (cache this)
     const hasRenderRowPlugins = renderRowHook && grid.__hasRenderRowPlugins !== false;
@@ -1207,10 +1235,8 @@ function rewindowRow(
     if (kept.get(field) === null) kept.set(field, cell);
     else dropped.push(cell);
   }
-  // Removing a focused editor fires no blur, and editors commit on blur: blur it first so its draft lands.
   const active = rowEl.ownerDocument.activeElement as HTMLElement | null;
-  if (active && dropped.some((cell) => cell.contains(active))) {
-    active.blur();
+  if (blurWithin(dropped)) {
     // Keep keyboard focus in the grid (the host carries it while cell focus is virtual), so the next
     // key still reaches the grid and reveals the parked column.
     const now = rowEl.ownerDocument.activeElement;

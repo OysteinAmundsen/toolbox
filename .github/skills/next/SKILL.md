@@ -225,6 +225,9 @@ Pull in the domain skills when they apply:
 
 Implement the whole issue, but only the issue. File any bug you find outside its scope as a new
 issue (standing consent in delivery-workflow); do not widen the PR.
+**Exception: the bundle budget.** If the change does not fit, the cleanup needed to make it fit is part of
+the issue. Follow `development-principles.instructions.md` → "Making Room in the Bundle": preserve all existing
+functionality, do only what is needed, and list it in the PR. If it still does not fit, stop and ask the user.
 If implementation or validation reveals that the repro, architectural assumptions or safe approach
 were wrong, stop the workflow and return to the failed-gate path above instead of pushing a speculative fix.
 
@@ -246,6 +249,7 @@ If a failure can't be fixed, stop and report. Never open a PR with red gates.
    - **What / why.**
    - `Closes #<n>`.
    - **Validation**: the concrete commands and their results (tests passed, gates, QA findings fixed).
+   - **Bundle cleanup** (only if some was needed): what changed, bytes saved, how behaviour was shown to be preserved.
    - **Out of scope / follow-ups.**
 5. Open the PR as ready for review, not a draft:
    `gh pr create --base main --head <branch> --title "<commit subject>" --body-file tmp/next-<n>-pr.md`.

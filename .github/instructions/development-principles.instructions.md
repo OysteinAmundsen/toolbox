@@ -18,7 +18,7 @@ When the constraints below conflict, resolve them in this order. A higher-priori
 | **4** | Maintainability              | Default tiebreaker for everything not on a hot path or near a budget ceiling.                    |
 | **5** | Developer convenience        | Last. Never justification for shortcuts that hurt 1–4.                                           |
 
-**The hard bundle budgets are a gate, not a rank.** `tools/vite-bundle-budget.mts` fails the build whatever the reason for the growth. When a correct or faster solution does not fit, make room (reuse existing code, deduplicate, remove dead code, move plugin-only code out of core) or find a smaller form. Never ship the wrong or slower version to save bytes, and never raise a budget without the maintainer's approval.
+**The hard bundle budgets are a gate, not a rank.** `tools/vite-bundle-budget.mts` fails the build whatever the reason for the growth. When a correct or faster solution does not fit, follow [Making Room in the Bundle](#making-room-in-the-bundle). Never ship the wrong or slower version to save bytes.
 
 **Trade-off rules:**
 
@@ -60,6 +60,30 @@ Avoid shortcuts and quick hacks. Prefer correct, maintainable solutions even whe
 - **No dead code**: Remove unused functions, imports, and types immediately
 - **Minimize abstraction overhead**: Prefer inline code over creating classes/wrappers for simple operations
 - **Audit before adding**: New features must justify their byte cost
+
+## Making Room in the Bundle
+
+When a change does not fit the hard budget, work through these in order:
+
+1. **Shrink the new code.** Reuse existing helpers, simplify, find a smaller form.
+2. **Clean up existing code without changing what it does.** Deduplicate, simplify, remove code that is proven dead, move code that only plugins use out of core.
+3. **Ask the maintainer to raise the budget.** Absolute last resort, see below.
+
+**Existing functionality is never the price of new functionality.** Code may be removed or rewritten only when everything it does is preserved: behaviour, public API, accessibility, performance and plugin contracts. Making a built-in feature opt-in also counts as removing it, so that waits for a major version.
+
+- "Looks unused" is not proof. Check callers, string-based and dynamic references, plugins, adapters and public exports (`fallow` and `bundle-check` skills).
+- Existing tests must pass unchanged. Never delete or weaken a test to make a removal pass. If the code being cleaned up has no tests, add them first.
+- If you cannot show that behaviour is preserved, leave the code alone.
+
+**This cleanup is part of the task, not unrelated work**, even in files the task would not otherwise touch. Do only what is needed to fit, and list it in the commit or PR description with the bytes it saved. Without a space problem, unrelated cleanup still stays out of the change.
+
+**Raising a budget** always needs the maintainer's explicit approval. Stop and ask, with:
+
+- the measured size, the limit, and how many bytes are missing
+- what was tried in steps 1 and 2, and what it saved
+- suggestions for winning the bytes back later, with estimated savings and risks, or a clear statement that none were found
+
+If the raise is approved, file the workable suggestions as a follow-up issue.
 
 ## Bundle Composition (global rule)
 

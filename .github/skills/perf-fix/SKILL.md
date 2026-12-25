@@ -47,7 +47,7 @@ Apply the **smallest** change that addresses the hotspot:
 
 - Cite the file + symbol you're changing and the hypothesis from the `/bench` fix plan.
 - Honor the project's invariants — `grid-core.md`, `grid-plugins.md`, `data-flow-traces.md`. If the fix would contradict a `DECIDED` entry, **stop and surface the conflict** before editing.
-- No drive-by refactors. No "while I'm here" cleanups. One patch, one hotspot.
+- No drive-by refactors. No "while I'm here" cleanups. One patch, one hotspot. Only exception: cleanup needed to fit the bundle budget (`development-principles.instructions.md` → "Making Room in the Bundle").
 - Preserve public API and plugin contracts. Bundle budget still applies (`bundle-check` skill).
 
 After the edit:

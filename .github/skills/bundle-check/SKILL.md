@@ -56,14 +56,14 @@ Use this checklist in order. Stop at the first matching outcome.
 
 #### 3c. Over budget (gzipped > 51 kB **or** raw > 170 kB)
 
-The build will hard-fail. Work through the **Over-budget investigation checklist** below until the size is back under the hard limit.
+The build will hard-fail. Work through the **Over-budget investigation checklist** below until the size is back under the hard limit. `development-principles.instructions.md` → "Making Room in the Bundle" decides what you may change: never remove or damage existing functionality to save bytes, and only the maintainer can approve a budget raise.
 
 #### Over-budget investigation checklist
 
 - [ ] Check for new dependencies or imports pulled into the core bundle.
 - [ ] Verify plugins are separate entry points (not bundled into `index.js`).
 - [ ] Look for dead code that should be tree-shaken.
-- [ ] Consider if large functions could be moved to a plugin.
+- [ ] Consider if code that only plugins use could be moved out of core.
 - [ ] Re-run `bun nx build grid` and review the Vite output summary.
 
 ### 4. Common Causes of Size Increase
@@ -84,7 +84,7 @@ what has already been ruled out. Then, in order of yield observed on this codeba
   ~5 kB gz). Vite runs lightningcss twice (transform + `cssMinify`), so a hand-written vendor
   prefix is emitted **three** times. Never hand-prefix; keep `cssBrowserTargets` in
   `libs/grid/vite.config.ts` equal to the documented browser floor so only needed prefixes ship.
-- Move feature code to a plugin (separate entry point)
+- Move code that only plugins use out of core. Moving a built-in feature to a plugin makes it opt-in, which is a breaking change: major versions only
 - Extract pure functions and ensure tree-shaking works
 - Remove unused exports and dead code
 - Minimize CSS by combining selectors; merge rules that target the same selector

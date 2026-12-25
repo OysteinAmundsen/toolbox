@@ -44,9 +44,10 @@ trade-off, resolve it in this order (`development-principles.instructions.md` â†
    it is not for style, speculative or nice-to-have comments. Run the `bundle-check` skill whenever a fix
    touches `libs/grid/src/lib/core/**`.
 
-The hard bundle budget still fails the build. If a correct fix does not fit, make room by reusing or
-removing code. If that is not possible within the PR, do not apply a partial or wrong fix: reply with the
-trade-off and file a bug issue (standing consent, `delivery-workflow.instructions.md`). Never raise the budget.
+The hard bundle budget still fails the build. If a correct fix does not fit, follow
+`development-principles.instructions.md` â†’ "Making Room in the Bundle": existing functionality is never
+removed to make space, and the cleanup needed to fit belongs in the PR. If it still does not fit, do not
+apply a partial or wrong fix. Stop and ask the user, who alone can approve a budget raise.
 
 Always:
 

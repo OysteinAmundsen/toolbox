@@ -583,6 +583,34 @@ export function interleaveRootNodes(
 
 const isGroupHeader = (row: unknown) => (row as { __isGroupRow?: boolean } | null)?.__isGroupRow === true;
 
+/** Header positions per rendered rows array — the grid replaces that array, never edits it in place. */
+const headerIndices = new WeakMap<readonly unknown[], number[]>();
+
+/** Whether `rows[from..to]` holds a group header at or above `level`. */
+function crossesHeader(
+  rows: readonly unknown[],
+  from: number,
+  to: number,
+  level: number,
+  levelOf: (row: unknown) => number | undefined,
+): boolean {
+  // A multi-row drag asks once per selected row, so each answer must not scan the rows.
+  let headers = headerIndices.get(rows);
+  if (!headers) {
+    headers = [];
+    for (let i = 0; i < rows.length; i++) if (isGroupHeader(rows[i])) headers.push(i);
+    headerIndices.set(rows, headers);
+  }
+  let low = 0;
+  for (let high = headers.length; low < high;) {
+    const mid = (low + high) >> 1;
+    if (headers[mid] < from) low = mid + 1;
+    else high = mid;
+  }
+  for (; headers[low] <= to; low++) if ((levelOf(rows[headers[low]]) ?? 0) <= level) return true;
+  return false;
+}
+
 /**
  * GroupingRows' answer to the row-move queries: group header rows never move
  * (`canMoveRow`), and since grouping re-buckets rows by value, a move can't
@@ -602,10 +630,8 @@ export function vetoRowMove(
   if (move.step !== undefined && own !== undefined) return vetoStep(rows, move.fromIndex, move.step, own, levelOf);
   // `<=`: a header at the row's own level is a sub-group of the row's parent (its own rows render
   // ahead of its sub-groups, #783), so crossing it would re-bucket the row too.
-  for (let i = Math.min(move.fromIndex, move.toIndex); i <= Math.max(move.fromIndex, move.toIndex); i++) {
-    if (isGroupHeader(rows[i]) && (levelOf(rows[i]) ?? 0) <= (own ?? Infinity)) return false;
-  }
-  return undefined;
+  const [from, to] = move.fromIndex < move.toIndex ? [move.fromIndex, move.toIndex] : [move.toIndex, move.fromIndex];
+  return crossesHeader(rows, from, to, own ?? Infinity, levelOf) ? false : undefined;
 }
 
 /**

@@ -97,8 +97,9 @@ const menuItem = (label: string) =>
 /** Dispatch a native-DnD-shaped event (happy-dom has no DragEvent/DataTransfer). */
 const dragSources = new WeakMap<Element, Element>();
 
-function fireDrag(target: Element, type: string) {
+function fireDrag(target: Element, type: string, clientY?: number) {
   const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clientY', { value: clientY });
   const dataTransfer = {
     effectAllowed: '',
     dropEffect: '',
@@ -664,6 +665,21 @@ describe('RowDragDrop + Tree (#663)', () => {
     for (const type of ['drop', 'dragend']) fireDrag(body, type);
     await waitUpgrade(grid);
 
+    expect(display(grid)).toEqual(['Q', 'P', 'c']);
+  });
+
+  it('asks canDrag only about the grabbed child, not the parent the selection is narrowed to', async () => {
+    const selection = new SelectionPlugin({ mode: 'row' });
+    const canDrag = vi.fn((row: unknown) => (row as Node).name !== 'P');
+    const rows = [node('P', [node('c')]), node('Q')];
+    const { grid } = await mountTree(rows, { defaultExpanded: true }, { canDrag }, [selection]);
+    selection.selectRows([0, 1]);
+
+    fireDrag(grid.querySelector('.cell[data-row="1"] .dg-row-drag-handle')!, 'dragstart'); // on c
+    for (const type of ['dragover', 'drop', 'dragend']) fireDrag(grid.querySelector('.rows')!, type);
+    await waitUpgrade(grid);
+
+    expect(canDrag.mock.calls).toEqual([[expect.objectContaining({ name: 'c' }), 1]]);
     expect(display(grid)).toEqual(['Q', 'P', 'c']);
   });
 });
@@ -1326,5 +1342,178 @@ describe('RowDragDrop + GroupingRows (#663)', () => {
     // The move menu passes a `step`, checked by `vetoStep`; "Move to bottom" targets a row inside G1
     openMenu(grid, 0);
     expect(menuItem('Move to bottom')!.disabled).toBe(true);
+  });
+});
+
+describe('RowDragDrop intra-grid selection moves (#794)', () => {
+  type Item = { name: string; g?: string };
+  const items = (...list: string[]): Item[] => list.map((name) => ({ name, g: name[0] }));
+
+  async function mountSelection(rows: Item[], extra: BaseGridPlugin[] = [], drag: RowDragDropConfig = {}) {
+    const selection = new SelectionPlugin({ mode: 'row', multiSelect: true });
+    const grid = createGrid();
+    grid.gridConfig = {
+      columns: [{ field: 'name' }, { field: 'g' }],
+      plugins: [selection, ...extra, new RowDragDropPlugin({ animation: false, ...drag })],
+    };
+    grid.rows = rows;
+    await waitUpgrade(grid);
+    const moves: RowMoveDetail[] = [];
+    grid.addEventListener('row-move', (e) => moves.push((e as CustomEvent<RowMoveDetail>).detail));
+    return { grid, selection, moves };
+  }
+
+  const cell = (grid: DataGridElement, row: number) => grid.querySelector(`.cell[data-row="${row}"]`)!;
+  const rejected = (grid: DataGridElement) => grid.classList.contains('tbw-grid--drop-target-rejected');
+
+  /** Drag from row `from` and drop on the lower (or upper) half of row `over`; returns whether the hover was refused. */
+  async function dragTo(grid: DataGridElement, from: number, over: number, half: 'before' | 'after' = 'after') {
+    const clientY = half === 'before' ? -1 : 1; // happy-dom rects are all zero
+    fireDrag(cell(grid, from).querySelector('.dg-row-drag-handle')!, 'dragstart');
+    fireDrag(cell(grid, over), 'dragover', clientY);
+    const refused = rejected(grid);
+    fireDrag(cell(grid, over), 'drop', clientY);
+    fireDrag(grid.querySelector('.rows')!, 'dragend');
+    await waitUpgrade(grid);
+    return refused;
+  }
+
+  it('moves every selected row, whichever one was grabbed', async () => {
+    const { grid, selection, moves } = await mountSelection(items(...'0123456789'));
+    selection.selectRows([1, 2, 3]);
+
+    expect(await dragTo(grid, 2, 8)).toBe(false);
+
+    expect(display(grid).join('')).toBe('0456781239');
+    expect(moves).toHaveLength(1);
+    expect(moves[0]).toMatchObject({ fromIndex: 1, toIndex: 6, fromIndices: [1, 2, 3], row: { name: '1' } });
+  });
+
+  it('gathers a non-contiguous selection above the row it is dropped on', async () => {
+    const { grid, selection } = await mountSelection(items(...'012345'));
+    selection.selectRows([2, 5]);
+
+    await dragTo(grid, 5, 1, 'before');
+
+    expect(display(grid).join('')).toBe('025134');
+  });
+
+  it('moves to the end of a group whose source rows are interleaved with another group', async () => {
+    const grouping = new GroupingRowsPlugin({ groupOn: (r: Item) => r.g, defaultExpanded: true });
+    const { grid, selection } = await mountSelection(items('a1', 'b1', 'a2', 'a3'), [grouping]);
+    selection.selectRows([1, 2]); // [a] a1 a2 a3 [b] b1
+
+    expect(await dragTo(grid, 1, 3)).toBe(false);
+
+    expect(names(grid.sourceRows)).toEqual(['b1', 'a3', 'a1', 'a2']);
+  });
+
+  it('refuses to carry a selection into another group', async () => {
+    const grouping = new GroupingRowsPlugin({ groupOn: (r: Item) => r.g, defaultExpanded: true });
+    const { grid, selection, moves } = await mountSelection(items('a1', 'a2', 'b1'), [grouping]);
+    selection.selectRows([1, 2]);
+
+    expect(await dragTo(grid, 1, 4)).toBe(true);
+
+    expect(moves).toEqual([]);
+  });
+
+  it('lands next to the row it was dropped on, not past the rows a filter hides behind it', async () => {
+    const filtering = new FilteringPlugin();
+    const { grid, selection } = await mountSelection(items('k0', 'k1', 'k2', 'x', 'k3'), [filtering]);
+    filtering.setFilter('name', { type: 'text', operator: 'contains', value: 'k' });
+    await waitUpgrade(grid);
+    selection.selectRows([0, 1]);
+
+    await dragTo(grid, 0, 2);
+
+    expect(names(grid.sourceRows)).toEqual(['k2', 'k0', 'k1', 'x', 'k3']);
+  });
+
+  it('refuses a selection of tree nodes instead of moving one of them', async () => {
+    const selection = new SelectionPlugin({ mode: 'row', multiSelect: true });
+    const { grid, moves } = await mountTree([node('A', [node('A1')]), node('B'), node('C')], {}, {}, [selection]);
+    selection.selectRows([0, 1]);
+
+    expect(await dragTo(grid, 0, 2)).toBe(true);
+
+    expect(moves).toEqual([]);
+    expect(display(grid)).toEqual(['A', 'B', 'C']);
+  });
+
+  it('clears a rejection and auto-scrolls while hovering the selection itself', async () => {
+    const grouping = new GroupingRowsPlugin({ groupOn: (r: Item) => r.g, defaultExpanded: true });
+    const { grid, selection } = await mountSelection(items('a1', 'a2', 'b1'), [grouping]);
+    selection.selectRows([1, 2]); // [a] a1 a2 [b] b1
+    fireDrag(cell(grid, 1).querySelector('.dg-row-drag-handle')!, 'dragstart');
+    fireDrag(cell(grid, 4), 'dragover', 1);
+    expect(rejected(grid)).toBe(true);
+
+    vi.spyOn(grid.querySelector('.rows-viewport')!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 300, 400),
+    );
+    fireDrag(cell(grid, 2), 'dragover', 395);
+
+    expect(rejected(grid)).toBe(false);
+    await vi.waitFor(() => expect(grid.classList.contains('tbw-grid--auto-scrolling')).toBe(true));
+    fireDrag(grid.querySelector('.rows')!, 'dragend');
+  });
+
+  it('refuses the hover when the shown rows are not source rows', async () => {
+    class OwnRows extends BaseGridPlugin {
+      readonly name = 'own-rows';
+      override processRows(rows: readonly unknown[]) {
+        return rows.map((row) => ({ ...(row as Item) }));
+      }
+    }
+    const { grid, selection, moves } = await mountSelection(items(...'0123'), [new OwnRows()]);
+    selection.selectRows([0, 1]);
+
+    expect(await dragTo(grid, 0, 3)).toBe(true);
+
+    expect(moves).toEqual([]);
+  });
+
+  it('"Send to" asks canDrag about the row whose menu was opened, as a drag does', async () => {
+    const peer = await mountPeer('Peer', []);
+    const canDrag = vi.fn(() => true);
+    const { grid, selection } = await mountSelection(items(...'0123'), [], { dropZone: 'z', canDrag });
+    selection.selectRows([1, 2]);
+    openMenu(grid, 2);
+    canDrag.mockClear();
+
+    menuItem('Send to Peer')!.click();
+    await waitUpgrade(peer);
+
+    expect(canDrag.mock.calls).toEqual([[expect.objectContaining({ name: '2' }), 2]]);
+    expect(display(peer)).toEqual(['1', '2']);
+  });
+
+  it('animates every row from the position it had before the block moved', async () => {
+    const { grid, selection } = await mountSelection(items(...'012345'), [], { animation: 'flip' });
+    selection.selectRows([1, 2]);
+    const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const index = this.querySelector('.cell')?.getAttribute('data-row');
+      return new DOMRect(0, this.classList.contains('data-grid-row') ? Number(index) * 10 : 0, 100, 10);
+    });
+    fireDrag(cell(grid, 1).querySelector('.dg-row-drag-handle')!, 'dragstart');
+    fireDrag(cell(grid, 4), 'drop', 49);
+    // Queued after the plugin's own frame callback, so it sees the inverted transforms.
+    await new Promise(requestAnimationFrame);
+    const offsets = Array.from(grid.querySelectorAll<HTMLElement>('.data-grid-row'), (row) => row.style.transform);
+    rects.mockRestore();
+
+    // 0 3 4 1 2 5
+    expect(offsets).toEqual(['', ...Array(2).fill('translateY(20px)'), ...Array(2).fill('translateY(-20px)'), '']);
+  });
+
+  it('does not show a rejection while a single row hovers over itself', async () => {
+    const { grid, moves } = await mountSelection(items(...'012'));
+
+    expect(await dragTo(grid, 1, 1)).toBe(false);
+
+    expect(moves).toEqual([]);
   });
 });

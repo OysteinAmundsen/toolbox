@@ -13,6 +13,7 @@ import {
   resolveDefaultExpanded,
   resolveGroupFields,
   toggleGroupExpansion,
+  vetoRowMove,
 } from './grouping-rows';
 import type { GroupDefinition, GroupingRowsConfig, RenderRow } from './types';
 
@@ -785,5 +786,26 @@ describe('getGroupPath', () => {
 
   it('returns empty array for empty groups', () => {
     expect(getGroupPath([], 'anything')).toEqual([]);
+  });
+});
+
+describe('vetoRowMove', () => {
+  it('reads the rows once for a whole selection, not once per selected row (#794)', () => {
+    let reads = 0;
+    const rows = Array.from({ length: 200 }, (_, i) => ({
+      get __isGroupRow() {
+        reads++;
+        return i === 0 || i === 150;
+      },
+    }));
+    const move = (fromIndex: number, toIndex: number) =>
+      vetoRowMove({ type: 'rows:resolve-move', context: { op: 'move', fromIndex, toIndex } }, rows, () => undefined);
+
+    for (let i = 1; i <= 100; i++) expect(move(i, 149)).toBeUndefined();
+    expect(move(1, 150)).toBe(false);
+    expect(move(151, 149)).toBe(false);
+    expect(move(199, 151)).toBeUndefined();
+
+    expect(reads).toBe(rows.length);
   });
 });

@@ -1216,6 +1216,79 @@ describe('RowDragDropPlugin', () => {
       expect(grid.dispatchEvent).toHaveBeenCalled();
     });
 
+    it('moves a selected block together and reports its original display indices', () => {
+      const canDrag = vi.fn((row: unknown) => {
+        if (typeof row !== 'object' || row === null || !('id' in row)) return false;
+        return row.id !== 1;
+      });
+      const canDrop = vi.fn((_payload: unknown, _targetIndex: number) => true);
+      plugin.detach();
+      plugin = new RowDragDropPlugin({ animation: false, canDrag, canDrop });
+      plugin.attach(grid as any);
+
+      const rows = Array.from({ length: 11 }, (_, id) => ({ id }));
+      grid.rows = rows;
+      grid.sourceRows = rows;
+      Object.assign(grid, { _rows: rows });
+      for (let i = 3; i < rows.length; i++) {
+        const row = document.createElement('div');
+        row.className = 'data-grid-row';
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.setAttribute('data-row', String(i));
+        row.appendChild(cell);
+        const handle = document.createElement('div');
+        handle.className = 'dg-row-drag-handle';
+        row.appendChild(handle);
+        gridEl.appendChild(row);
+      }
+      grid.getPluginByName = (name: string) =>
+        name === 'selection' ? { getSelectedRowIndices: () => [1, 2, 3] } : undefined;
+      const moves: RowMoveDetail<{ id: number }>[] = [];
+      grid.dispatchEvent = vi.fn((event: Event) => {
+        if (event.type === 'row-move') {
+          moves.push((event as CustomEvent<RowMoveDetail<{ id: number }>>).detail);
+        }
+        return true;
+      });
+
+      const dataTransfer = {
+        effectAllowed: '',
+        types: [TBW_ROW_DRAG_MIME],
+        setData: vi.fn(),
+        setDragImage: vi.fn(),
+        getData: vi.fn(() => ''),
+      };
+      const startEvent = new Event('dragstart', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(startEvent, 'dataTransfer', { value: dataTransfer });
+      gridEl.querySelectorAll('.dg-row-drag-handle')[2].dispatchEvent(startEvent);
+      expect(canDrag).toHaveBeenCalledTimes(1);
+      expect(canDrag).toHaveBeenCalledWith(rows[2], 2);
+
+      const target = gridEl.querySelectorAll('.data-grid-row')[8];
+      target.getBoundingClientRect = () => ({ top: 80, bottom: 100, height: 20 }) as DOMRect;
+      const overEvent = new Event('dragover', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(overEvent, 'clientY', { value: 99 });
+      Object.defineProperty(overEvent, 'dataTransfer', { value: dataTransfer });
+      target.querySelector('.cell')!.dispatchEvent(overEvent);
+
+      const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as any;
+      Object.defineProperty(dropEvent, 'clientY', { value: 99 });
+      Object.defineProperty(dropEvent, 'dataTransfer', { value: dataTransfer });
+      target.querySelector('.cell')!.dispatchEvent(dropEvent);
+
+      expect(grid.rows.map(({ id }) => id)).toEqual([0, 4, 5, 6, 7, 8, 1, 2, 3, 9, 10]);
+      expect(moves).toHaveLength(1);
+      expect(moves[0].fromIndices).toEqual([1, 2, 3]);
+      expect(moves[0].fromIndex).toBe(1);
+      expect(moves[0].toIndex).toBe(6);
+      expect(canDrop.mock.calls.map(([, targetIndex]) => targetIndex)).toEqual([6, 6]);
+      expect(canDrop).toHaveBeenCalledWith(
+        expect.objectContaining({ rows: rows.slice(1, 4), rowIndices: [1, 2, 3] }),
+        6,
+      );
+    });
+
     it('finalizes an intra-grid drop when the detached source omits dragend', () => {
       const handle = gridEl.querySelector('.dg-row-drag-handle')!;
       const types: string[] = [];

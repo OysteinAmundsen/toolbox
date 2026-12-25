@@ -18,29 +18,97 @@ export type ResolveMove = (query: RowMoveQuery) => RowMoveResolution | false | u
  * A move ready to apply; `structural` = resolved by a row-model plugin (Tree),
  * not the identity splice. `display` = the displayed order after a flat move.
  */
-export type PlannedMove = RowMoveResolution & { structural: boolean; display?: unknown[] };
+export type PlannedMove = RowMoveResolution & {
+  structural: boolean;
+  display?: unknown[];
+  /** Block moves only: the moved rows' original display indices, ascending. */
+  fromIndices?: number[];
+  /** Block moves only: the original display index of each row in `display`. */
+  order?: number[];
+};
 
 /** `planMove` target index for "after every row" — a drop below the last row. */
 export const END_OF_ROWS = -1;
 
 export interface IntraDropPosition {
   fromIndex: number;
+  /** Insertion index counted without the dragged rows: where the first one lands in a flat row model. */
   targetIndex: number;
   overIndex: number;
   position: RowMovePosition;
 }
 
-export function resolveIntraDropPosition(
-  rowIndices: readonly number[],
-  drop: DropPosition,
-): IntraDropPosition {
-  const fromIndex = rowIndices[0];
+export function resolveIntraDropPosition(rowIndices: readonly number[], drop: DropPosition): IntraDropPosition {
   return {
-    fromIndex,
-    targetIndex: rowIndices.length === 1 && drop.insertIndex > fromIndex ? drop.insertIndex - 1 : drop.insertIndex,
+    fromIndex: rowIndices.reduce((first, index) => Math.min(first, index), Infinity),
+    targetIndex: drop.insertIndex - rowIndices.filter((index) => index < drop.insertIndex).length,
     overIndex: drop.overIndex ?? END_OF_ROWS,
     position: drop.overIndex !== null && drop.isBefore ? 'before' : 'after',
   };
+}
+
+/**
+ * Whether `drop` leaves the rows at `rowIndices` where they are: onto one of
+ * them, or — for a block — against its own edge. A single row next to its own
+ * slot is left to the row model: in a tree that spot can mean another parent.
+ */
+export function isNoopIntraDrop(rowIndices: readonly number[], drop: IntraDropPosition): boolean {
+  if (rowIndices.includes(drop.overIndex)) return true;
+  if (rowIndices.length < 2) return false;
+  const last = rowIndices.reduce((max, index) => Math.max(max, index), -1);
+  return last - drop.fromIndex + 1 === rowIndices.length && drop.targetIndex === drop.fromIndex;
+}
+
+/**
+ * Plan moving the display rows at `indices` together, in display order, next to
+ * the row they were dropped on. The row model is asked about every row; any
+ * answer refuses the block, since a resolution (Tree) covers one row's move only.
+ */
+export function planBlockMove<R>(
+  source: readonly R[],
+  display: readonly R[],
+  indices: readonly number[],
+  drop: IntraDropPosition,
+  canMove: (row: R) => boolean,
+  resolve: ResolveMove,
+  validateOnly: boolean,
+): PlannedMove | null {
+  if (isNoopIntraDrop(indices, drop)) return null;
+  const { overIndex, position, targetIndex } = drop;
+  const atEnd = overIndex === END_OF_ROWS;
+  const target = atEnd ? null : display[overIndex];
+  if (target === undefined) return null;
+  const toIndex = atEnd ? display.length - 1 : overIndex;
+  // Rows outside the source (group headers, server-side rows) can't be placed by identity.
+  const inSource = new Set(source);
+  if (target !== null && !inSource.has(target)) return null;
+  const allowed = indices.every((fromIndex) => {
+    const row = display[fromIndex];
+    return (
+      inSource.has(row) &&
+      canMove(row) &&
+      resolve({ op: 'move', row, fromIndex, target, toIndex, position }) === undefined
+    );
+  });
+  if (!allowed) return null;
+  if (validateOnly) return { rows: [], structural: false };
+
+  const fromIndices = [...indices].sort((a, b) => a - b);
+  const block = fromIndices.map((i) => display[i]);
+  const picked = new Set(fromIndices);
+  const staying = [...display.keys()].filter((i) => !picked.has(i));
+  const rest = sourceWithout(source, display, block, fromIndices, () => undefined);
+  if (!rest) return null;
+  // Anchor on the hovered row, not the next one shown: that may be a group
+  // header, or follow source rows that are hidden or belong to another group.
+  const shown = staying.map((i) => display[i]);
+  const anchor = atEnd ? rest.length - 1 : sourceIndexOf(rest, shown, staying.indexOf(overIndex));
+  if (anchor < 0) return null;
+  const at = position === 'after' ? anchor + 1 : anchor;
+  const rows = [...rest.slice(0, at), ...block, ...rest.slice(at)];
+  if (rows.every((row, i) => row === source[i])) return null;
+  const order = [...staying.slice(0, targetIndex), ...fromIndices, ...staying.slice(targetIndex)];
+  return { rows, structural: false, display: order.map((i) => display[i]), fromIndices, order };
 }
 
 /** Index in `after` of the same occurrence as `before[index]` (k-th equal row ↔ k-th equal row); -1 if gone. */

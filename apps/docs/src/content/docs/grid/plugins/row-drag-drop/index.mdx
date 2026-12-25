@@ -298,6 +298,9 @@ siblings. Parent rows and child rows can both be dragged:
   top-level row they were dropped on. A parent sent to another grid takes its
   subtree with it; if a selected child of it is sent too, it arrives once,
   inside its parent.
+- Within the grid, one row moves at a time. Dropping a multi-row selection is
+  rejected, unless it is one row plus its own descendants — they travel with it.
+  Sending a selection to another grid is not limited.
 - While the tree is sorted, rows can't be reordered — the sort would undo it.
 
 In the demo below, drag **Photos** below **Notes.txt** to move the folder with
@@ -353,6 +356,10 @@ of options and defaults. Three of them decide the plugin's overall shape:
 
 Use `canDrag` and `canDrop` to veto individual drags and drops; both are called synchronously,
 so keep them cheap.
+For intra-grid drops, `canDrop` receives the insertion index counted without the dragged rows — the
+same index during hover and at drop time. In a flat grid, that is where the first dragged row lands.
+In a [Tree](../tree/), a row moves with its subtree, so its final display index can differ. For
+cross-grid drops, `canDrop` receives the insertion index in the target grid.
 
 ## Events
 
@@ -363,6 +370,12 @@ so keep them cheap.
 | `row-drag-end`    | [`RowDragEndDetail`](./interfaces/rowdragenddetail/)                | No         | The drag ends, regardless of whether a drop succeeded.        |
 | `row-drop`        | [`RowDropDetail`](./interfaces/rowdropdetail/)                      | Yes        | Rows are dropped on this grid from another grid.              |
 | `row-transfer`    | [`RowTransferDetail`](./interfaces/rowtransferdetail/)              | No         | Successful cross-grid transfer (fired on **both** grids).     |
+
+When a selected block is dragged within the grid, one `row-move` event is
+emitted. `detail.fromIndices` lists the original display indices of all moved
+rows; `detail.fromIndex`, `detail.toIndex`, and `detail.row` describe the
+first row in the block. `detail.rows` contains the complete source rows array
+in the new order.
 
 ## Keyboard Shortcuts
 

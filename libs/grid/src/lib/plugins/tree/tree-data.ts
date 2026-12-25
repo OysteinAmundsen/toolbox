@@ -4,6 +4,8 @@
  * Pure functions for tree flattening, expansion, and traversal.
  */
 
+import type { HierarchyNode } from '../hierarchy';
+import { hasChildRows } from './tree-detect';
 import type { FlattenedTreeRow, TreeConfig, TreeRow } from './types';
 
 /**
@@ -42,9 +44,10 @@ function appendFlattenedRows(
 ): void {
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
+    if (!row) continue;
     const key = generateRowKey(row, i, parentKey);
     const children = row[childrenField];
-    const hasChildren = Array.isArray(children) && children.length > 0;
+    const hasChildren = hasChildRows(children);
     const isExpanded = expandedKeys.has(key);
 
     result.push({
@@ -94,10 +97,11 @@ export function expandAll(
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
+    if (!row) continue;
     const key = generateRowKey(row, i, parentKey);
     const children = row[childrenField];
 
-    if (Array.isArray(children) && children.length > 0) {
+    if (hasChildRows(children)) {
       keys.add(key);
       const childKeys = expandAll(children as TreeRow[], config, key, depth + 1);
       for (const k of childKeys) keys.add(k);
@@ -158,6 +162,7 @@ export function getPathToKey(
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
+    if (!row) continue;
     const key = generateRowKey(row, i, parentKey);
 
     if (key === targetKey) {
@@ -165,7 +170,7 @@ export function getPathToKey(
     }
 
     const children = row[childrenField];
-    if (Array.isArray(children) && children.length > 0) {
+    if (hasChildRows(children)) {
       const childPath = getPathToKey(children as TreeRow[], targetKey, config, key, depth + 1);
       if (childPath) {
         return [key, ...childPath];
@@ -195,4 +200,22 @@ export function expandToKey(
     newExpanded.add(path[i]);
   }
   return newExpanded;
+}
+
+/**
+ * Hierarchy nodes for a children array; a slot cleared by `updateRow(id, { 'children.0': null })`
+ * holds no row. `onShifted` gets each row whose node index differs from its source index.
+ */
+export function toNodes(
+  children: readonly (TreeRow | null | undefined)[],
+  onShifted: (row: TreeRow, sourceIndex: number) => void,
+): HierarchyNode[] {
+  const nodes: HierarchyNode[] = [];
+  for (let i = 0; i < children.length; i++) {
+    const row = children[i];
+    if (!row) continue;
+    if (nodes.length < i) onShifted(row, i);
+    nodes.push({ row });
+  }
+  return nodes;
 }

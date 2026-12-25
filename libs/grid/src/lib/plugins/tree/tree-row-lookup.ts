@@ -245,6 +245,9 @@ export function collapsedViewRoots(view: CollapsedView, anchors: TreeRowIndex, v
   return roots;
 }
 
+/** Canonical array index segment (`00`/`01` are plain keys, like `writeCellField`). */
+const ARRAY_INDEX = /^(0|[1-9]\d*)$/;
+
 /** Context of the `rows:resolve-sync-owner` query. */
 export interface TreeSyncOwnerContext {
   /** Row whose `field` is being written. */
@@ -261,7 +264,7 @@ export interface TreeSyncOwner {
   row: TreeRow;
   /** Path segments below `row`; empty when the write replaces that row object. */
   path: string[];
-  /** Whether the write replaces Tree rows (a whole row, or rows inside a children value). */
+  /** Whether the write replaces Tree rows (a whole row, a children value, its `length` or one of its slots). */
   structural: boolean;
 }
 
@@ -270,7 +273,8 @@ export interface TreeSyncOwner {
  * path (live children arrays by identity) so reordered or metadata objects are never
  * mistaken for rows and the cost is independent of subtree size. A literal own dotted
  * key is a plain field (`writeCellField` precedence).
- * Must run BEFORE the write so a changed row ID still names the pre-write row.
+ * For `row`/`path`, must run BEFORE the write so a changed row ID still names the pre-write row;
+ * `structural` may also be read right after it.
  */
 export function resolveSyncOwner(
   { row, field, values }: TreeSyncOwnerContext,
@@ -287,8 +291,7 @@ export function resolveSyncOwner(
   // and never reach `getRowId`. ID-less nodes are traversed but cannot own the write.
   for (let index = 0; index + 1 < path.length && path[index] === childrenField; index += 2) {
     const children = node[childrenField];
-    const child =
-      Array.isArray(children) && /^(0|[1-9]\d*)$/.test(path[index + 1]) ? children[+path[index + 1]] : undefined;
+    const child = Array.isArray(children) && ARRAY_INDEX.test(path[index + 1]) ? children[+path[index + 1]] : undefined;
     if (!child || typeof child !== 'object') break;
     // A terminal slot write of a non-row (null/undefined removal) replaces nothing in place:
     // it is a structural write on the containing node.
@@ -303,25 +306,12 @@ export function resolveSyncOwner(
   }
   const rest = path.slice(depth);
   // Classified against the deepest traversed node (ID-less groups included). A direct
-  // children-field write (or a `length` truncation of it) is structural even when the
+  // children-field write (or a `length` / slot write into it) is structural even when the
   // values hold no rows: the baseline may still hold rows the write drops.
   const tail = path.slice(nodeDepth);
   const structural =
     !tail.length ||
     (tail[0] === childrenField &&
-      (tail.length === 1 ||
-        tail[1] === 'length' ||
-        values.some(
-          (value) =>
-            !!value &&
-            typeof value === 'object' &&
-            collectTreeRows(
-              [{ [childrenField]: Array.isArray(value) ? value : [value] }],
-              childrenField,
-              getRowId,
-              undefined,
-              false,
-            ).size > 0,
-        )));
+      (tail.length === 1 || tail[1] === 'length' || (tail.length === 2 && ARRAY_INDEX.test(tail[1]))));
   return { row: owner, path: rest, structural };
 }

@@ -2992,7 +2992,8 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
    * VIRTUALIZATION refresh — it does **not** re-run the row pipeline, so
    * changing a filtered/sorted/paged field will not move the row into or out
    * of view until the next ROWS-phase refresh (e.g. re-applying the filter or
-   * reassigning `rows`).
+   * reassigning `rows`). Exception: with TreePlugin, replacing child rows does
+   * re-run it.
    *
    * @group Data Management
    * @param id - Row identifier (from getRowId)
@@ -3025,7 +3026,8 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
    * not currently in the processed view, the emitted `cell-change.rowIndex` is
    * `-1`. These updates do **not** re-run the row pipeline (sort/filter/paging),
    * so a changed field won't move the row into or out of view until the next
-   * ROWS-phase refresh.
+   * ROWS-phase refresh. Exception: with TreePlugin, replacing child rows does
+   * re-run it.
    *
    * @group Data Management
    * @param updates - Array of { id, changes } objects

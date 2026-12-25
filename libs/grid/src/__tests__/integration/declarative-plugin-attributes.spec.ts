@@ -11,7 +11,9 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import '../../lib/core/grid';
+import { EditingPlugin } from '../../lib/plugins/editing';
 import { PinnedColumnsPlugin } from '../../lib/plugins/pinned-columns';
+import { PivotPlugin } from '../../lib/plugins/pivot';
 import { ShellPlugin } from '../../lib/plugins/shell';
 import { VisibilityPlugin } from '../../lib/plugins/visibility';
 import { nextFrame, waitUpgrade } from '../../../test/helpers';
@@ -137,6 +139,105 @@ describe('declarative plugin attributes (issue #272)', () => {
         c.getAttribute('data-field'),
       );
       expect(fields).toEqual(['a', 'b']);
+    });
+  });
+
+  describe('attributes survive a rebuild of the columns from their sources (#825)', () => {
+    const column = (field: string) => grid.effectiveConfig.columns.find((c: any) => c.field === field);
+    let editing: EditingPlugin;
+    let pinned: PinnedColumnsPlugin;
+
+    beforeEach(async () => {
+      // Declare the columns before connecting: innerHTML on a connected grid wipes its rendered DOM.
+      grid.remove();
+      grid = document.createElement('tbw-grid');
+      grid.innerHTML = `
+        <tbw-grid-column field="id"></tbw-grid-column>
+        <tbw-grid-column field="name" editable pinned="left">
+          <tbw-grid-column-editor><input class="custom-editor" /></tbw-grid-column-editor>
+        </tbw-grid-column>
+      `;
+      editing = new EditingPlugin();
+      pinned = new PinnedColumnsPlugin();
+      grid.gridConfig = { plugins: [editing, pinned] };
+      grid.rows = [{ id: 1, name: 'Alice' }];
+      document.body.appendChild(grid);
+      await waitUpgrade(grid);
+      expect(column('name')).toMatchObject({ editable: true, pinned: 'left' });
+    });
+
+    const rebuilds: [string, () => void][] = [
+      [
+        'a late framework adapter',
+        () => ((grid.__frameworkAdapter = { canHandle: () => false }), grid.refreshColumns()),
+      ],
+      ['gridConfig re-assignment', () => (grid.gridConfig = { plugins: [editing, pinned] })],
+      ['columns assignment', () => (grid.columns = [{ field: 'name' }, { field: 'id' }])],
+      ['resetColumnState()', () => grid.resetColumnState()],
+    ];
+
+    it.each(rebuilds)('keeps `editable`, the editor template and `pinned` after %s', async (_name, rebuild) => {
+      rebuild();
+      await nextFrame(2);
+
+      expect(column('name')).toMatchObject({ editable: true, pinned: 'left' });
+      expect(column('id').editable).toBeUndefined();
+      editing.beginBulkEdit(0);
+      expect(grid.querySelectorAll('.cell.editing')).toHaveLength(1);
+      expect(grid.querySelector('.cell.editing .custom-editor')).not.toBeNull();
+    });
+
+    it('lets a config value supplied by the rebuild win over the attributes', async () => {
+      grid.columns = [{ field: 'name', editable: false, pinned: 'right' }];
+      await nextFrame(2);
+      expect(column('name')).toMatchObject({ editable: false, pinned: 'right' });
+    });
+
+    it.each(['auto', 'merge'])(
+      'keeps runtime overrides when columns are fed back (columnInference: %s)',
+      async (mode) => {
+        grid.columnInference = mode;
+        await nextFrame(2);
+        delete column('name').editable;
+        pinned.setPinPosition('name', undefined);
+        await nextFrame(2);
+        expect(column('name').pinned).toBeUndefined();
+        expect(column('name').editable).toBeUndefined();
+
+        grid.gridConfig = { plugins: [editing, pinned] };
+        await nextFrame(2);
+        expect(column('name').pinned).toBeUndefined();
+        expect(column('name').editable).toBeUndefined();
+      },
+    );
+
+    it('keeps an unpin when a pin change during a pivot drops the column from `grid.columns`', async () => {
+      const pivot = new PivotPlugin({
+        active: false,
+        rowGroupFields: ['id'],
+        valueFields: [{ field: 'name', aggFunc: 'count' }],
+      });
+      grid.gridConfig = { plugins: [editing, pinned, pivot] };
+      await nextFrame(2);
+      pinned.setPinPosition('name', undefined);
+      await nextFrame(2);
+      pivot.enablePivot();
+      await nextFrame(2);
+      pinned.setPinPosition('__pivotLabel', 'left');
+      await nextFrame(2);
+      pivot.disablePivot();
+      await nextFrame(2);
+
+      expect(column('name').pinned).toBeUndefined();
+      expect(column('name').editable).toBe(true);
+    });
+
+    it('honors an unpin made after the rebuild but before its render', async () => {
+      grid.gridConfig = { plugins: [editing, pinned] };
+      await Promise.resolve();
+      pinned.setPinPosition('name', undefined);
+      await nextFrame(2);
+      expect(column('name').pinned).toBeUndefined();
     });
   });
 });

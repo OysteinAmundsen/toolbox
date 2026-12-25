@@ -17,6 +17,7 @@ import type {
 import { BaseGridPlugin } from '../../core/plugin/base-plugin';
 import type { ColumnConfig, ColumnInternal } from '../../core/types';
 import type { ContextMenuParams, HeaderContextMenuItem } from '../context-menu/types';
+import { claimSeedElement } from '../shared/attribute-seed';
 import { dataFieldSelector } from '../shared/data-field-selector';
 import { gridIconHTML } from '../shared/grid-icon';
 import { applyCellStickyOffset, PINNED_OFFSETS_CHANGE, type StickyOffsets } from '../shared/pin-order';
@@ -196,12 +197,15 @@ export class PinnedColumnsPlugin extends BaseGridPlugin<PinnedColumnsConfig> {
     base: readonly ColumnConfig[];
   } | null = null;
   /**
-   * Light-DOM elements whose `pinned` attribute has already seeded a column.
-   * The attribute supplies the INITIAL pin only — seeding once guarantees a
-   * later runtime unpin (which clears `col.pinned`) is not re-applied on the
-   * next `processColumns` pass (issue #272).
+   * Marks columns whose `pinned` attribute was already read (see `claimSeedElement`).
+   * Replaced in `detach()` so a re-attached instance re-seeds.
    */
-  #seededFromAttr = new WeakSet<HTMLElement>();
+  #seedOwner = {};
+  /**
+   * Fields unpinned through `setPinPosition`. Their attribute is never seeded again, even when the
+   * column itself was rebuilt without its claim (e.g. dropped from `grid.columns` during a pivot, #825).
+   */
+  #unpinnedFields = new Set<string>();
   /** `getStickyOffsets` response, built once per offset change instead of per query. */
   #offsetsSnapshot: StickyOffsets | null = null;
   /** Pending frame that re-measures offsets after an in-place column resize (#676). */
@@ -235,9 +239,8 @@ export class PinnedColumnsPlugin extends BaseGridPlugin<PinnedColumnsConfig> {
     this.#columnOrders.clear();
     this.#columnStateOrderColumns = null;
     this.#pendingColumns = null;
-    // Reset seeded elements so a re-attached instance re-seeds from the same
-    // light-DOM `pinned` attributes instead of permanently ignoring them (#272).
-    this.#seededFromAttr = new WeakSet<HTMLElement>();
+    this.#seedOwner = {};
+    this.#unpinnedFields.clear();
   }
   // #endregion
 
@@ -257,17 +260,15 @@ export class PinnedColumnsPlugin extends BaseGridPlugin<PinnedColumnsConfig> {
 
   /**
    * Seed `col.pinned` from the declarative `pinned` attribute on the originating
-   * light-DOM element (issue #272). Each element seeds a column at most once: after
-   * the first pass the element is recorded, so a later runtime unpin (which clears
-   * `col.pinned`) is never overridden by re-reading the attribute. The
+   * light-DOM element (issue #272). Each column is seeded at most once, so a later
+   * runtime unpin (which clears `col.pinned`) is never overridden by re-reading the
+   * attribute; a column rebuilt from its sources is seeded again (#825). The
    * `pinned != null` guard lets a programmatic config value win on that first pass.
    */
   #seedFromAttributes(cols: readonly ColumnConfig[]): void {
     for (const col of cols) {
-      const el = (col as ColumnInternal).__element;
-      if (!el || this.#seededFromAttr.has(el)) continue;
-      this.#seededFromAttr.add(el);
-      if (col.pinned != null) continue;
+      const el = claimSeedElement(col, '__pinnedSeed', this.#seedOwner);
+      if (!el || col.pinned != null || this.#unpinnedFields.has(col.field)) continue;
       const pinned = el.getAttribute('pinned');
       if (pinned === 'left' || pinned === 'right' || pinned === 'start' || pinned === 'end') {
         col.pinned = pinned;
@@ -822,12 +823,14 @@ export class PinnedColumnsPlugin extends BaseGridPlugin<PinnedColumnsConfig> {
     const col = currentColumns[currentIndex] as ColumnConfig & { pinned?: PinnedPosition };
     if (position) {
       this.#pinnedFields.add(field);
+      this.#unpinnedFields.delete(field);
       col.pinned = position;
       // processColumns moves it to the edge on the next render
       this.#assignColumns([...currentColumns]);
     } else {
       // UNPINNING: restore column to its original position
       this.#pinnedFields.delete(field);
+      this.#unpinnedFields.add(field);
       delete col.pinned;
       // Drop the deprecated `meta.pinned` fallback too, or `getColumnPinned` keeps the pin (#624).
       // Copy `meta` first: it may be the user's config object.

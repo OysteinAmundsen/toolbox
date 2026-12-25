@@ -1606,3 +1606,34 @@ describe('DataGrid cell loading renderer lifecycle', () => {
     });
   });
 });
+
+describe('DataGrid declarative <GridColumn editable>', () => {
+  it('keeps columns editable after the adapter attaches and refreshes them (#825)', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const rows = [{ id: 1, name: 'Alpha' }];
+
+    await act(async () => {
+      root.render(
+        <DataGrid<Row> rows={rows} editing="dblclick">
+          <GridColumn field="id" />
+          <GridColumn field="name" editable />
+        </DataGrid>,
+      );
+    });
+    const grid = container.querySelector('tbw-grid') as DataGridElement<Row>;
+    // The mount effect's refreshColumns() runs in the first frame, its render in the next one.
+    await act(async () => {
+      await grid.ready();
+      for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    act(() => grid.getPlugin(EditingPlugin)?.beginBulkEdit(0));
+    const editing = [...grid.querySelectorAll('.cell.editing')].map((cell) => cell.getAttribute('data-field'));
+    expect(editing).toEqual(['name']);
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+});

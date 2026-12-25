@@ -30,7 +30,7 @@ grid.gridConfig = {
 | `button`           | `boolean`                   | `false`       | Show print button in toolbar                          |
 | `orientation`      | `'portrait' \| 'landscape'` | `'landscape'` | Page orientation                                      |
 | `warnThreshold`    | `number`                    | `500`         | Confirm dialog when rows exceed this (0 = no warning) |
-| `maxRows`          | `number`                    | `0`           | Hard limit on printed rows (0 = unlimited)            |
+| `maxRows`          | `number`                    | `0`           | Print only the first N displayed rows (0 = unlimited) |
 | `includeTitle`     | `boolean`                   | `true`        | Include grid title in print output                    |
 | `includeTimestamp` | `boolean`                   | `true`        | Include timestamp in footer                           |
 | `title`            | `string`                    | `''`          | Custom print title (overrides shell title)            |

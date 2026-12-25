@@ -3,8 +3,15 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../../index';
+import { nextFrame, waitUpgrade } from '../../../../test/helpers';
+import type { DataGridElement } from '../../core/grid';
+import type { BaseGridPlugin } from '../../core/plugin/base-plugin';
+import type { ColumnConfig } from '../../core/types';
+import { EditingPlugin } from '../editing/editing-plugin';
+import { GroupingRowsPlugin } from '../grouping-rows/grouping-rows-plugin';
+import { MasterDetailPlugin } from '../master-detail/master-detail-plugin';
+import { SelectionPlugin } from '../selection/selection-plugin';
 import { PrintPlugin } from './print-plugin';
-import { nextFrame } from '../../../../test/helpers';
 
 // Helper to create and wait for grid
 async function createGrid(config?: any) {
@@ -287,6 +294,459 @@ describe('PrintPlugin', () => {
       expect(eventDetail.rowCount).toBe(2);
       expect(eventDetail.limitApplied).toBe(true);
       expect(eventDetail.originalRowCount).toBe(3);
+    });
+  });
+
+  describe('maxRows output (#864)', () => {
+    type Row = { id: number; name: string };
+    const rowsOf = (count: number): Row[] => Array.from({ length: count }, (_, id) => ({ id, name: `row-${id}` }));
+    const bodyRows = (grid: DataGridElement<Row>) => Array.from(grid.querySelectorAll<HTMLElement>('.data-grid-row'));
+    const printedRows = (grid: DataGridElement<Row>) =>
+      bodyRows(grid).filter((r) => !r.hasAttribute('data-print-hide'));
+    const text = (rows: HTMLElement[]) => rows.map((r) => r.querySelector('.cell')?.textContent);
+
+    const editableColumns: ColumnConfig<Row>[] = [{ field: 'id' }, { field: 'name', editable: true }];
+
+    async function mount(rows: Row[], plugins: BaseGridPlugin[], columns?: ColumnConfig<Row>[]) {
+      const grid = document.createElement('tbw-grid') as DataGridElement<Row>;
+      grid.gridConfig = {
+        columns: columns ?? [{ field: 'id' }, { field: 'name' }],
+        getRowId: (row) => String(row.id),
+        plugins,
+      };
+      grid.rows = rows;
+      document.body.appendChild(grid);
+      await waitUpgrade(grid);
+      return grid;
+    }
+
+    /** Run `whileOpen` while the print dialog is open, then close it. */
+    async function printWith(plugin: PrintPlugin, whileOpen: () => void | Promise<void>) {
+      Object.defineProperty(window, 'print', {
+        value: () => void Promise.resolve(whileOpen()).then(() => window.dispatchEvent(new Event('afterprint'))),
+        writable: true,
+        configurable: true,
+      });
+      await plugin.print();
+      await nextFrame(2);
+    }
+
+    it('renders only the first displayed rows and leaves rows, selection and events untouched', async () => {
+      const source = rowsOf(200);
+      const selection = new SelectionPlugin({ mode: 'row' });
+      const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+      const grid = await mount(source, [selection, print]);
+      grid.sort('id', 'desc');
+      await nextFrame(2);
+      selection.selectRows([0, 1]);
+      const onEvent = vi.fn();
+      grid.addEventListener('data-change', onEvent);
+      grid.addEventListener('selection-change', onEvent);
+
+      let printed: unknown[] = [];
+      let modelSize = 0;
+      await printWith(print, () => {
+        printed = text(bodyRows(grid));
+        modelSize = grid.rows.length;
+      });
+
+      expect(printed).toEqual(['199', '198', '197']);
+      expect(modelSize).toBe(200);
+      expect(grid.sourceRows).toBe(source);
+      expect(selection.getSelectedRowIndices()).toEqual([0, 1]);
+      expect(onEvent).not.toHaveBeenCalled();
+    });
+
+    it('stays capped when columns are hidden or rows arrive while printing, and restores every row', async () => {
+      const print = new PrintPlugin({ maxRows: 5, warnThreshold: 0 });
+      const grid = await mount(rowsOf(10), [print], [{ field: 'id' }, { field: 'name', printHidden: true }]);
+
+      let printed: unknown[] = [];
+      await printWith(print, async () => {
+        grid.rows = rowsOf(200);
+        await nextFrame(2);
+        printed = text(bodyRows(grid));
+      });
+      expect(printed).toEqual(['0', '1', '2', '3', '4']);
+
+      grid.rows = rowsOf(10);
+      await nextFrame(2);
+      expect(bodyRows(grid)).toHaveLength(10);
+    });
+
+    it('caps rows that arrive after printing started with fewer rows than the limit', async () => {
+      const print = new PrintPlugin({ maxRows: 5, warnThreshold: 0 });
+      const grid = await mount(rowsOf(2), [print]);
+
+      let printed: unknown[] = [];
+      await printWith(print, async () => {
+        grid.rows = rowsOf(50);
+        await nextFrame(2);
+        printed = text(bodyRows(grid));
+      });
+
+      expect(printed).toEqual(['0', '1', '2', '3', '4']);
+    });
+
+    it.each([
+      { maxRows: 2.5, expected: ['0', '1'] },
+      { maxRows: 0.5, expected: [] },
+    ])('truncates a fractional limit: %o', async ({ maxRows, expected }) => {
+      const print = new PrintPlugin({ maxRows, warnThreshold: 0 });
+      const grid = await mount(rowsOf(10), [print]);
+      const completed: unknown[] = [];
+      grid.on('print-complete', ({ success, rowCount }) => completed.push({ success, rowCount }));
+
+      let printed: unknown[] | null = null;
+      await printWith(print, () => {
+        printed = text(bodyRows(grid));
+      });
+
+      expect(printed).toEqual(expected);
+      expect(completed).toEqual([{ success: true, rowCount: expected.length }]);
+      expect(bodyRows(grid)).toHaveLength(10);
+    });
+
+    it('counts group headers as rows', async () => {
+      const grouping = new GroupingRowsPlugin({ groupOn: (row: Row) => row.name });
+      const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+      const grid = await mount(rowsOf(10), [grouping, print]);
+
+      let headers = 0;
+      await printWith(print, () => {
+        headers = grid.querySelectorAll('.group-row').length;
+      });
+
+      expect(headers).toBe(3);
+      expect(grid.querySelectorAll('.group-row')).toHaveLength(10);
+    });
+
+    it('leaves out detail panels of rows past the limit and restores them', async () => {
+      const detail = new MasterDetailPlugin({ detailRenderer: (row) => `<span>${row['name']}</span>` });
+      const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+      const grid = await mount(rowsOf(8), [detail, print]);
+      detail.expand(1);
+      detail.expand(5);
+      await nextFrame(2);
+      const details = () => Array.from(grid.querySelectorAll('.master-detail-row'), (el) => el.textContent);
+
+      let printed: unknown[] = [];
+      await printWith(print, () => {
+        printed = details();
+      });
+
+      expect(printed).toEqual(['row-1']);
+      expect(details()).toEqual(['row-1', 'row-5']);
+    });
+
+    it('keeps an uncommitted row-mode draft past the limit without printing its row', async () => {
+      const editing = new EditingPlugin({ editOn: 'dblclick' });
+      const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+      const grid = await mount(rowsOf(10), [editing, print], editableColumns);
+      editing.beginBulkEdit(7);
+      await nextFrame(2);
+      const input = bodyRows(grid)[7].querySelector('input') as HTMLInputElement;
+      input.value = 'draft';
+
+      let printed: unknown[] = [];
+      let mounted = false;
+      let found: unknown[] = [];
+      await printWith(print, () => {
+        printed = text(printedRows(grid));
+        mounted = input.isConnected;
+        found = [1, 5, 7].map((index) => grid.findRenderedRowElement(index)?.querySelector('.cell')?.textContent);
+      });
+
+      expect(printed).toEqual(['0', '1', '2']);
+      expect(mounted).toBe(true);
+      expect(found).toEqual(['1', undefined, '7']);
+      expect(editing.activeEditRow).toBe(7);
+      expect(text(bodyRows(grid))).toEqual(rowsOf(10).map((row) => String(row.id)));
+      expect(bodyRows(grid)[7].querySelector('input')).toBe(input);
+      expect(input.value).toBe('draft');
+      expect(printedRows(grid)).toHaveLength(10);
+      expect(grid.sourceRows[7].name).toBe('row-7');
+    });
+
+    it.each([
+      { scrolledTo: 0, edited: 7, rows: 10 },
+      { scrolledTo: 40, edited: 41, rows: 100 },
+    ])('commits the focused grid-mode editor before its row is dropped: %o', async ({ scrolledTo, edited, rows }) => {
+      const editing = new EditingPlugin({ mode: 'grid' });
+      const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+      const grid = await mount(rowsOf(rows), [editing, print], editableColumns);
+      const scroller = grid._virtualization.container as HTMLElement;
+      scroller.scrollTop = scrolledTo * grid._virtualization.rowHeight;
+      scroller.dispatchEvent(new Event('scroll'));
+      await nextFrame(2);
+      const input = bodyRows(grid)[edited - scrolledTo].querySelector('input') as HTMLInputElement;
+      input.focus();
+      input.value = 'draft';
+
+      await printWith(print, () => undefined);
+
+      expect(grid.sourceRows[edited].name).toBe('draft');
+    });
+
+    it.each([
+      { when: 'while printing', action: 'commitActiveRowEdit', expected: 'draft' },
+      { when: 'on print-complete', action: 'commitActiveRowEdit', expected: 'draft' },
+      { when: 'on print-complete', action: 'cancelActiveRowEdit', expected: 'row-7' },
+    ] as const)('honours $action of a parked row $when', async ({ when, action, expected }) => {
+      // No blur handler: only EditingPlugin's own read of the row's inputs can pick the value up
+      const editor: ColumnConfig<Row>['editor'] = () => document.createElement('input');
+      const editing = new EditingPlugin({ editOn: 'dblclick' });
+      const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+      const grid = await mount(
+        rowsOf(10),
+        [editing, print],
+        [{ field: 'id' }, { field: 'name', editable: true, editor }],
+      );
+      editing.beginBulkEdit(7);
+      await nextFrame(2);
+      const input = bodyRows(grid)[7].querySelector('input') as HTMLInputElement;
+      input.value = 'draft';
+      const committed: unknown[] = [];
+      grid.on('row-commit', ({ newValue }) => committed.push(newValue.name));
+      if (when === 'on print-complete') grid.on('print-complete', () => editing[action]());
+
+      await printWith(print, () => {
+        if (when === 'while printing') editing[action]();
+      });
+
+      expect(grid.sourceRows[7].name).toBe(expected);
+      expect(committed).toEqual(action === 'commitActiveRowEdit' ? ['draft'] : []);
+      expect(editing.activeEditRow).toBe(-1);
+      expect(grid.querySelectorAll('.data-grid-row input')).toHaveLength(0);
+      expect(bodyRows(grid)[7].textContent).toContain(expected);
+      expect(grid._rowPool).toEqual(bodyRows(grid));
+    });
+
+    it.each(['commitActiveRowEdit', 'cancelActiveRowEdit'] as const)(
+      'parks the next edited row after %s closed a parked one',
+      async (close) => {
+        const editing = new EditingPlugin({ editOn: 'dblclick' });
+        const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+        const grid = await mount(rowsOf(10), [editing, print], editableColumns);
+        editing.beginBulkEdit(5);
+        await nextFrame(2);
+
+        let input: HTMLInputElement | null = null;
+        let mountedAfterClose = 0;
+        await printWith(print, async () => {
+          editing[close]();
+          await nextFrame(2);
+          mountedAfterClose = bodyRows(grid).length;
+          editing.beginBulkEdit(1);
+          await nextFrame(2);
+          input = bodyRows(grid)[1].querySelector('input') as HTMLInputElement;
+          input.value = 'draft';
+          grid.sort('id', 'desc');
+          await nextFrame(2);
+        });
+
+        expect(mountedAfterClose).toBe(3);
+        expect(input).not.toBeNull();
+        expect(bodyRows(grid)[8].querySelector('input')).toBe(input);
+        expect(bodyRows(grid)[8].querySelector('input')?.value).toBe('draft');
+        expect(editing.activeEditRow).toBe(8);
+        expect(grid.querySelectorAll('.data-grid-row input')).toHaveLength(1);
+        expect(grid._rowPool).toEqual(bodyRows(grid));
+      },
+    );
+
+    it('ends the edit normally when the parked row is removed while printing', async () => {
+      const editing = new EditingPlugin({ editOn: 'dblclick' });
+      const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+      const grid = await mount(rowsOf(10), [editing, print], editableColumns);
+      editing.beginBulkEdit(8);
+      await nextFrame(2);
+
+      let mounted: HTMLElement[] = [];
+      await printWith(print, async () => {
+        grid.rows = rowsOf(8);
+        await nextFrame(2);
+        mounted = bodyRows(grid);
+      });
+
+      expect(text(mounted)).toEqual(['0', '1', '2']);
+      expect(editing.activeEditRow).toBe(-1);
+      expect(text(bodyRows(grid))).toEqual(rowsOf(8).map((row) => String(row.id)));
+      expect(grid.querySelectorAll('.data-grid-row input')).toHaveLength(0);
+    });
+
+    it('commits a focused editor inside a shadow root before its row is dropped', async () => {
+      const editing = new EditingPlugin({ mode: 'grid' });
+      const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+      const editor: ColumnConfig<Row>['editor'] = (ctx) => {
+        const host = document.createElement('div');
+        const input = document.createElement('input');
+        input.addEventListener('blur', () => ctx.commit(input.value));
+        host.className = 'shadow-editor';
+        host.attachShadow({ mode: 'open' }).append(input);
+        return host;
+      };
+      const grid = await mount(
+        rowsOf(10),
+        [editing, print],
+        [{ field: 'id' }, { field: 'name', editable: true, editor }],
+      );
+      const host = bodyRows(grid)[7].querySelector('.shadow-editor') as HTMLElement;
+      const input = host.shadowRoot?.querySelector('input') as HTMLInputElement;
+      input.focus();
+      input.value = 'draft';
+
+      await printWith(print, () => undefined);
+
+      expect(grid.sourceRows[7].name).toBe('draft');
+    });
+
+    it('commits the focused draft before hiding print columns rebuilds the body', async () => {
+      const editing = new EditingPlugin({ editOn: 'dblclick' });
+      const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+      const grid = await mount(rowsOf(10), [editing, print], [{ field: 'id', printHidden: true }, editableColumns[1]]);
+      editing.beginBulkEdit(7);
+      await nextFrame(2);
+      const input = bodyRows(grid)[7].querySelector('input') as HTMLInputElement;
+      input.focus();
+      input.value = 'draft';
+
+      await printWith(print, () => undefined);
+
+      expect(editing.activeEditRow).toBe(7);
+      expect(bodyRows(grid)[7].querySelector('input')?.value).toBe('draft');
+    });
+
+    it.each(['editing-first', 'print-first'])(
+      'keeps the draft when a sort prints the edited row (%s)',
+      async (order) => {
+        const editing = new EditingPlugin({ editOn: 'dblclick' });
+        const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+        const plugins = order === 'editing-first' ? [editing, print] : [print, editing];
+        const grid = await mount(rowsOf(10), plugins, editableColumns);
+        editing.beginBulkEdit(8);
+        await nextFrame(2);
+        const input = bodyRows(grid)[8].querySelector('input') as HTMLInputElement;
+        input.value = 'draft';
+
+        let printed: unknown[] = [];
+        let inputsWhilePrinting: HTMLInputElement[] = [];
+        await printWith(print, async () => {
+          grid.sort('id', 'desc');
+          await nextFrame(2);
+          printed = text(printedRows(grid));
+          inputsWhilePrinting = Array.from(grid.querySelectorAll<HTMLInputElement>('.data-grid-row input'));
+        });
+
+        expect(printed).toEqual(['9', '8', '7']);
+        expect(inputsWhilePrinting).toEqual([input]);
+        expect(text(bodyRows(grid))).toEqual(['9', '8', '7', '6', '5', '4', '3', '2', '1', '0']);
+        expect(grid._rowPool).toEqual(bodyRows(grid));
+        expect(bodyRows(grid)[1].querySelector('input')).toBe(input);
+        expect(input.value).toBe('draft');
+        expect(editing.activeEditRow).toBe(1);
+      },
+    );
+
+    it('keeps the draft when sorts move the edited row out of the printed range and back', async () => {
+      const editing = new EditingPlugin({ editOn: 'dblclick' });
+      const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+      const grid = await mount(rowsOf(10), [editing, print], editableColumns);
+      editing.beginBulkEdit(1);
+      await nextFrame(2);
+      const input = bodyRows(grid)[1].querySelector('input') as HTMLInputElement;
+      input.value = 'draft';
+
+      const steps: unknown[] = [];
+      await printWith(print, async () => {
+        for (const direction of ['desc', 'asc', 'desc'] as const) {
+          grid.sort('id', direction);
+          await nextFrame(2);
+          steps.push([text(printedRows(grid)), input.isConnected]);
+        }
+      });
+
+      expect(steps).toEqual([
+        [['9', '8', '7'], true],
+        [['0', '1', '2'], true],
+        [['9', '8', '7'], true],
+      ]);
+      expect(editing.activeEditRow).toBe(8);
+      expect(grid._rowPool).toEqual(bodyRows(grid));
+      expect(bodyRows(grid)[8].querySelector('input')).toBe(input);
+      expect(input.value).toBe('draft');
+    });
+
+    it('still pushes API updates into the editor of a row sorted into the printed range', async () => {
+      const editing = new EditingPlugin({ editOn: 'dblclick' });
+      const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+      const grid = await mount(rowsOf(10), [editing, print], editableColumns);
+      editing.beginBulkEdit(8);
+      await nextFrame(2);
+      const input = bodyRows(grid)[8].querySelector('input') as HTMLInputElement;
+
+      await printWith(print, async () => {
+        grid.sort('id', 'desc');
+        await nextFrame(2);
+      });
+      grid.updateRow('8', { name: 'from-api' });
+      await nextFrame(2);
+
+      expect(bodyRows(grid)[1].querySelector('input')).toBe(input);
+      expect(input.value).toBe('from-api');
+    });
+
+    it('restores a row edited in a scrolled window that a sort moves within that window', async () => {
+      const editing = new EditingPlugin({ editOn: 'dblclick' });
+      const print = new PrintPlugin({ maxRows: 6, warnThreshold: 0 });
+      const grid = await mount(rowsOf(83), [editing, print], editableColumns);
+      const scroller = grid._virtualization.container as HTMLElement;
+      scroller.scrollTop = 40 * grid._virtualization.rowHeight;
+      scroller.dispatchEvent(new Event('scroll'));
+      await nextFrame(2);
+      expect(text(bodyRows(grid))).toEqual(['40', '41', '42']);
+      editing.beginBulkEdit(40);
+      await nextFrame(2);
+      const input = bodyRows(grid)[0].querySelector('input') as HTMLInputElement;
+      input.value = 'draft';
+
+      let printed: unknown[] = [];
+      await printWith(print, async () => {
+        grid.sort('id', 'desc');
+        await nextFrame(2);
+        printed = text(printedRows(grid));
+      });
+
+      expect(printed).toEqual(['82', '81', '80', '79', '78', '77']);
+      expect(text(bodyRows(grid))).toEqual(['42', '41', '40']);
+      expect(bodyRows(grid)[2].querySelector('input')).toBe(input);
+      expect(input.value).toBe('draft');
+    });
+
+    it('keeps pool and DOM order in sync when the body is rebuilt while the edit row is parked', async () => {
+      const editing = new EditingPlugin({ editOn: 'dblclick' });
+      const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+      const grid = await mount(rowsOf(10), [editing, print], [...editableColumns, { field: 'extra' as 'id' }]);
+      editing.beginBulkEdit(8);
+      await nextFrame(2);
+
+      let detached = false;
+      let printed: unknown[] = [];
+      await printWith(print, async () => {
+        const parked = grid.querySelector('.data-grid-row[data-print-hide]');
+        grid.setColumnVisible('extra', false);
+        await nextFrame(2);
+        detached = parked?.isConnected === false;
+        grid.sort('id', 'desc');
+        await nextFrame(2);
+        printed = text(bodyRows(grid));
+      });
+
+      expect(detached).toBe(true);
+      expect(printed).toEqual(['9', '8', '7']);
+      expect(text(bodyRows(grid))).toEqual(['9', '8', '7', '6', '5', '4', '3', '2', '1', '0']);
+      expect(grid._rowPool).toEqual(bodyRows(grid));
+      expect(editing.activeEditRow).toBe(1);
     });
   });
 

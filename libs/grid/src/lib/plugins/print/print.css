@@ -77,8 +77,16 @@
   tbw-grid .expander-cell,
   tbw-grid .tree-toggle,
   tbw-grid .context-menu,
-  tbw-grid .faux-vscroll {
+  tbw-grid .faux-vscroll,
+  tbw-grid .tbw-sticky-rows {
     display: none !important;
+  }
+
+  /* `!important` reverses layer order, so the first layer outranks ResponsivePlugin's card-mode `display`. */
+  @layer tbw-base {
+    tbw-grid .data-grid-row[data-print-hide] {
+      display: none !important;
+    }
   }
 
   /* Print header with title and timestamp */

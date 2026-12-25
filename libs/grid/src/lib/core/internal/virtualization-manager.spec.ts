@@ -170,3 +170,27 @@ describe('VirtualizationManager scroll mapping after row count changes (#681)', 
     expect(manager.state.positionCache?.map(({ height }) => height)).toEqual([40, 28, 28, 52, 28]);
   });
 });
+
+describe('VirtualizationManager limitRows (#864)', () => {
+  it('caps the rendered rows, not the row count', () => {
+    const render = vi.fn<InternalGrid['_renderVisibleRows']>();
+    const updateAriaCounts = vi.fn<InternalGrid['_updateAriaCounts']>();
+    const grid: Partial<InternalGrid> = {
+      _bodyEl: document.createElement('div'),
+      _rows: new Array(1_000),
+      _renderVisibleRows: render,
+      _updateAriaCounts: updateAriaCounts,
+    };
+    const manager = new VirtualizationManager(grid as InternalGrid, {
+      bypassThreshold: Infinity,
+      limitRows: (totalRows) => Math.min(totalRows, 100),
+    });
+
+    manager.refreshVirtualWindow(false, true);
+    expect(render.mock.lastCall?.slice(0, 2)).toEqual([0, 100]);
+    expect(manager.state.end).toBe(100);
+    expect(updateAriaCounts).toHaveBeenLastCalledWith(1_000);
+    // A scroll frame must not report a changed window, or plugins re-run onScrollRender every frame.
+    expect(manager.refreshVirtualWindow(false, true)).toBe(false);
+  });
+});

@@ -2730,11 +2730,8 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
    */
   findRenderedRowElement(rowIndex: number): HTMLElement | null {
     const s = this._virtualization;
-    const poolIndex = rowIndex - s.start;
-    if (poolIndex >= 0 && poolIndex < this._rowPool.length && poolIndex < s.end - s.start) {
-      return this._rowPool[poolIndex];
-    }
-    return null;
+    if (s.parkedRow && s.parkedRow.__rowDataRef === this._rows[rowIndex]) return s.parkedRow;
+    return (rowIndex < s.end && this._rowPool[rowIndex - s.start]) || null;
   }
 
   /**

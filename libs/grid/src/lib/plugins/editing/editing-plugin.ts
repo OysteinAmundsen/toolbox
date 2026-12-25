@@ -39,6 +39,7 @@ import type {
   TypeDefault,
   UpdateSource,
 } from '../../core/types';
+import { claimSeedElement } from '../shared/attribute-seed';
 import { isEditorKeyTarget, isInsideOpenAriaOverlay } from '../shared/form-field-target';
 import { isStructuralToggleTarget } from '../shared/structural-toggle';
 import styles from './editing.css?inline';
@@ -306,13 +307,11 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   #editingCells = new Set<string>();
 
   /**
-   * Light-DOM elements whose declarative attributes have already been read.
-   * The `editable` attribute (and `<tbw-grid-column-editor>` template) supply
-   * the INITIAL state only — seeding once guarantees a later runtime/config
-   * change to a falsy value is not re-applied on the next `processColumns`
-   * pass (issue #272). Reset in `detach()` so a re-attached instance re-seeds.
+   * Marks columns whose declarative `editable` attribute and `<tbw-grid-column-editor>`
+   * template were already read (see `claimSeedElement`). Replaced in `detach()` so a
+   * re-attached instance re-seeds.
    */
-  #seededFromAttr = new WeakSet<HTMLElement>();
+  #seedOwner = {};
 
   /**
    * Value-change callbacks for active editors.
@@ -851,7 +850,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     this.#gridModeTabYielded = false;
     this.#gridModeCellSnapshot = null;
     this.#singleCellEdit = false;
-    this.#seededFromAttr = new WeakSet<HTMLElement>();
+    this.#seedOwner = {};
     super.detach();
   }
 
@@ -1455,22 +1454,17 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
     return columns.map((col) => {
       // Read editing-owned attributes from the originating light-DOM element.
-      // Each element is seeded at most once: the attribute supplies the INITIAL
+      // Each column is seeded at most once: the attribute supplies the INITIAL
       // value only, so config and later runtime changes always win and are not
       // overridden by re-reading the attribute on subsequent passes (#272).
-      const el = (col as ColumnInternal<T>).__element;
-      if (el && !this.#seededFromAttr.has(el)) {
-        this.#seededFromAttr.add(el);
-        // `col.editable == null` lets a programmatic config value (including an
-        // explicit `editable: false`) win over the attribute on this first pass.
-        if (col.editable == null && el.hasAttribute('editable')) {
-          col.editable = el.getAttribute('editable') !== 'false';
-        }
-        const internalCol = col as ColumnInternal<T>;
-        if (!internalCol.__editorTemplate) {
-          const editorTpl = el.querySelector('tbw-grid-column-editor');
-          if (editorTpl) internalCol.__editorTemplate = editorTpl as HTMLElement;
-        }
+      const el = claimSeedElement(col, '__editingSeed', this.#seedOwner);
+      if (el) {
+        // `??=` lets a programmatic config value (including an explicit
+        // `editable: false`) win over the attribute on this first pass.
+        const editable = el.getAttribute('editable');
+        if (editable != null) col.editable ??= editable !== 'false';
+        (col as ColumnInternal<T>).__editorTemplate ??=
+          el.querySelector<HTMLElement>('tbw-grid-column-editor') ?? undefined;
       }
 
       if (!col.type || !hasTypeDefaults) return col;

@@ -127,7 +127,13 @@ export interface RowDragDropConfig<T = unknown> {
    * Validation callback invoked during `dragover` (same-window) and at drop
    * time to decide whether a drop should be accepted at `targetIndex`.
    *
-   * For intra-grid drops, `payload.sourceGridId` equals this grid's id.
+   * For intra-grid drops, `targetIndex` is the insertion index in the displayed
+   * rows, counted without the dragged row(s) (`payload.rowIndices`). It is the
+   * same during `dragover` and at drop time. In a flat grid that is where the
+   * first dragged row lands; Tree places a row with its subtree, so the final
+   * display index can differ. For cross-grid drops, it is the insertion index in
+   * the target grid.
+   * `payload.sourceGridId` equals this grid's id for intra-grid drops.
    *
    * @returns `false` to reject the drop.
    */
@@ -166,24 +172,28 @@ export interface RowDragDropConfig<T = unknown> {
 }
 
 /**
- * Event detail emitted when a row is moved within a single grid.
+ * Event detail emitted when rows are moved within a single grid.
  *
  * The `row-move` event fires only for intra-grid moves. Cross-grid moves emit
- * `row-transfer` instead.
+ * `row-transfer` instead. For a multi-row drag, `fromIndices` contains every
+ * moved row's original display index, while `row`, `fromIndex`, and `toIndex`
+ * describe the first row in the moved block.
  * @since 2.4.0
  */
 export interface RowMoveDetail<T = unknown> {
-  /** The row that was moved. */
+  /** The first row moved; for a multi-row drag, the first row in the selected block. */
   row: T;
   /**
-   * The original index of the row in the displayed rows. When a structural
-   * plugin such as Tree resolved the move ({@link RowMoveDetail.fromParent} is
-   * set), the index within the old parent's children instead.
+   * The original index of the row in the displayed rows. For a multi-row drag,
+   * this is the first row's index; when a structural plugin such as Tree
+   * resolved the move ({@link RowMoveDetail.fromParent} is set), it is the
+   * index within the old parent's children instead.
    */
   fromIndex: number;
   /**
-   * The new index of the row in the displayed rows. When a structural plugin
-   * such as Tree resolved the move, the index within the new parent's children.
+   * The new index of the row in the displayed rows. For a multi-row drag, this
+   * is the first row's new index; when a structural plugin such as Tree
+   * resolved the move, it is the index within the new parent's children.
    */
   toIndex: number;
   /**
@@ -194,6 +204,12 @@ export interface RowMoveDetail<T = unknown> {
   rows: T[];
   /** How the move was initiated. */
   source: 'keyboard' | 'drag';
+  /**
+   * Original display indices of every row in a multi-row drag, in their
+   * original order. Not set for single-row moves.
+   * @since 3.14.2
+   */
+  fromIndices?: number[];
   /**
    * Parent of the row before the move (`null` = top level), as it was before
    * the move. Only set when a structural plugin such as Tree resolved the move.
@@ -294,7 +310,9 @@ export interface PendingMove {
 declare module '../../core/types' {
   interface DataGridEventMap<TRow = unknown> {
     /**
-     * Fired when a row is reordered within a single grid (drag or keyboard).
+     * Fired when rows are reordered within a single grid (drag or keyboard).
+     * For multi-row drags, `detail.fromIndices` lists every moved row's
+     * original display index; `fromIndex` and `toIndex` describe the first row.
      * Cancelable — call `preventDefault()` to revert the move.
      * Cross-grid drops emit `row-transfer` / `row-drop` instead.
      * @group Row Drag-Drop Events

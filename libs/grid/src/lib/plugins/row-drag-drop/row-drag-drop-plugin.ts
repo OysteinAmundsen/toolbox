@@ -51,7 +51,6 @@ import {
   TBW_ROW_DRAG_MIME,
   clearCurrentDragSession,
   computeDropPosition,
-  createAutoScroller,
   decodePayload,
   encodePayload,
   findMatchingZoneMime,
@@ -70,13 +69,22 @@ import {
   registerRemoteTransferListener,
   unregisterRemoteTransferListener,
 } from './cross-window-channel';
-import { getRowIndex, ownRows } from './row-drag-drop-dom';
+import {
+  applyDropPositionClasses,
+  clearDragClasses,
+  clearDropTargetClasses,
+  createGridAutoScroller,
+  getRowIndex,
+  ownRows,
+} from './row-drag-drop-dom';
 import styles from './row-drag-drop.css?inline';
 import { setRowDragImage } from './row-drag-image';
-import type { PlannedMove, ResolveMove } from './row-order';
+import type { IntraDropPosition, PlannedMove, ResolveMove } from './row-order';
 import {
   END_OF_ROWS,
+  isNoopIntraDrop,
   moveAt,
+  planBlockMove,
   relocate,
   resolveIntraDropPosition,
   shiftedIndex,
@@ -503,22 +511,21 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
 
   /**
    * Row-level vetoes for moving the displayed row at `fromIndex` towards
-   * `toIndex`: the `canMoveRow` query, `canDrag` and `canDrop`.
+   * `toIndex`: the `canMoveRow` query, `canDrag` and `canDrop`. `dragged` =
+   * display indices of a drag's rows; `canDrag` already judged the grabbed one at dragstart.
    */
-  private canPickUp(fromIndex: number, toIndex: number): boolean {
+  private canPickUp(fromIndex: number, toIndex: number, dragged?: number[]): boolean {
     // A sort re-applies on the next rebuild and would undo the new order (MultiSort vetoes via the query).
     if (this.awaitingRender || this.internalGrid._sortState) return false;
     const rows = this.displayRows;
     if (fromIndex < 0 || fromIndex >= rows.length) return false;
     if (toIndex < 0 || toIndex >= rows.length) return false;
 
-    // Plugin query veto (e.g. GroupingRows group headers)
     const row = rows[fromIndex];
-    const queryResults = this.grid?.query?.<boolean>('canMoveRow', row);
-    if (Array.isArray(queryResults) && queryResults.includes(false)) return false;
+    if (!this.isMovable(row)) return false;
 
     // canDrag veto (dragstart side)
-    if (this.config.canDrag && !this.config.canDrag(row, fromIndex)) return false;
+    if (!dragged && this.config.canDrag && !this.config.canDrag(row, fromIndex)) return false;
 
     // canDrop callback (intra-grid synthesised payload)
     if (this.config.canDrop) {
@@ -526,8 +533,8 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
         sessionId: 'intra',
         sourceGridId: this.gridId,
         dropZone: this.config.dropZone ?? '',
-        rows: [row],
-        rowIndices: [fromIndex],
+        rows: dragged?.map((i) => rows[i]) ?? [row],
+        rowIndices: dragged ?? [fromIndex],
         operation: 'move',
       };
       if (!this.config.canDrop(payload, toIndex)) return false;
@@ -535,6 +542,12 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
 
     return true;
   }
+
+  /** Plugin query veto (e.g. GroupingRows group headers). */
+  private readonly isMovable = (row: T): boolean => {
+    const answers = this.grid?.query?.<boolean>('canMoveRow', row);
+    return !Array.isArray(answers) || !answers.includes(false);
+  };
 
   /**
    * Ask row-model plugins (Tree, GroupingRows) to resolve `query`:
@@ -596,6 +609,13 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
     return { rows: next, structural: false, display: moveAt(rows, fromIndex, atEnd ? rows.length - 1 : toIndex, pos) };
   }
 
+  /** Plan dropping the dragged row, or the selected block, at `drop`. */
+  private planDrop(indices: readonly number[], drop: IntraDropPosition, validateOnly = false): PlannedMove | null {
+    if (indices.length < 2) return this.planMove(drop.fromIndex, drop.overIndex, drop.position, undefined, validateOnly);
+    const source = this.sourceRows as T[];
+    return planBlockMove(source, this.displayRows, indices, drop, this.isMovable, this.resolveStructure, validateOnly);
+  }
+
   /** Emit the cancelable `row-move` for `plan` and apply it. `false` when cancelled. */
   private commitMove(plan: PlannedMove, fromIndex: number, toIndex: number, source: 'keyboard' | 'drag'): boolean {
     const before = this.displayRows;
@@ -606,6 +626,7 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
       rows: plan.rows as T[],
       source,
     };
+    if (plan.fromIndices) detail.fromIndices = plan.fromIndices;
     if (plan.fromParent !== undefined) detail.fromParent = plan.fromParent as T | null;
     if (plan.toParent !== undefined) detail.toParent = plan.toParent as T | null;
     if (this.emitCancelable('row-move', detail)) return false;
@@ -616,7 +637,7 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
       this.grid.rows = plan.rows;
       requestAnimationFrame(() => {
         void this.gridElement.offsetHeight;
-        this.animateFLIP(oldPositions, fromIndex, toIndex);
+        this.animateFLIP(oldPositions, (i) => plan.order?.[i] ?? shiftedIndex(i, toIndex, fromIndex));
       });
     } else {
       this.grid.rows = plan.rows;
@@ -736,8 +757,8 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
       return;
     }
 
-    // canDrag veto on the originating row
-    if (this.config.canDrag && !this.config.canDrag(rows[0], rowIndex)) {
+    // canDrag veto on the originating row, which need not be the selection's first
+    if (this.config.canDrag && !this.config.canDrag(this.displayRows[rowIndex], rowIndex)) {
       de.preventDefault();
       return;
     }
@@ -824,7 +845,7 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
     // and the last own row keeps its indicator until told otherwise.
     if (!this.isOwnTarget(de)) {
       this.gridElement.classList.remove('tbw-grid--drop-target-active', 'tbw-grid--drop-target-rejected');
-      this.clearDropTargetClasses();
+      clearDropTargetClasses(this.internalGrid?._bodyEl);
       this.autoScroller?.stop();
       return;
     }
@@ -849,45 +870,50 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
     const rows = this.internalGrid._rows ?? [];
     const pos = computeDropPosition(rowEl, de.clientY, (el) => getRowIndex(this.gridElement, el), rows.length);
 
-    // Same-row no-op for intra-grid
-    if (isIntra && pos.overIndex !== null && pos.overIndex === this.draggedIndices[0]) {
+    // Hovering the dragged rows themselves is a no-op, not a rejection. A selection
+    // can fill the viewport, so its rows must still auto-scroll.
+    const drop = isIntra ? resolveIntraDropPosition(this.draggedIndices, pos) : null;
+    if (drop && isNoopIntraDrop(this.draggedIndices, drop)) {
       this.dropRowIndex = null;
       this.dropTarget = null;
-      this.clearDropTargetClasses();
+      clearDropTargetClasses(this.internalGrid?._bodyEl);
+      this.gridElement.classList.remove('tbw-grid--drop-target-active', 'tbw-grid--drop-target-rejected');
+      this.autoScrollTo(de.clientY);
       return;
     }
 
     // canDrop check (same-window only — payload visible), plus the row model's
     // rules for an intra-grid move (e.g. Tree's sibling / reparent rules). Both
     // classes toggle on every hover, so an allowed spot clears an earlier rejection.
-    const structuralOk = !isIntra || this.dropAllowed(pos.overIndex ?? END_OF_ROWS, pos.isBefore);
+    const targetIndex = drop?.targetIndex ?? pos.insertIndex; // the index `onDrop` asks about
     const accepted =
-      structuralOk && (!session || !this.config.canDrop || this.config.canDrop(session.payload, pos.insertIndex));
+      (!drop || this.dropAllowed(drop)) &&
+      (!session || !this.config.canDrop || this.config.canDrop(session.payload, targetIndex));
     this.gridElement.classList.toggle('tbw-grid--drop-target-active', accepted);
     this.gridElement.classList.toggle('tbw-grid--drop-target-rejected', !accepted);
     if (!accepted) {
       this.dropRowIndex = null;
       this.dropTarget = null;
-      this.clearDropTargetClasses();
+      clearDropTargetClasses(this.internalGrid?._bodyEl);
       return;
     }
 
     this.dropRowIndex = pos.insertIndex;
     this.dropTarget = pos.overIndex === null ? null : { index: pos.overIndex, before: pos.isBefore };
-    this.applyDropPositionClasses(rowEl, pos.isBefore);
+    applyDropPositionClasses(this.internalGrid?._bodyEl, rowEl, pos.isBefore);
 
-    // Auto-scroll the target viewport
-    if (this.config.autoScroll !== false) {
-      if (!this.autoScroller) {
-        const viewport = this.gridElement.querySelector<HTMLElement>('.rows-viewport');
-        if (viewport) {
-          const scrollTarget = this.internalGrid._virtualization?.container ?? viewport;
-          const opts = typeof this.config.autoScroll === 'object' ? this.config.autoScroll : undefined;
-          this.autoScroller = createAutoScroller(viewport, opts, (active) => this.gridElement.classList.toggle('tbw-grid--auto-scrolling', active), scrollTarget);
-        }
-      }
-      this.autoScroller?.onPointerMove(de.clientY);
-    }
+    this.autoScrollTo(de.clientY);
+  }
+
+  /** Auto-scroll the target viewport while the pointer is near its edge. */
+  private autoScrollTo(clientY: number): void {
+    if (this.config.autoScroll === false) return;
+    this.autoScroller ??= createGridAutoScroller(
+      this.gridElement,
+      this.internalGrid._virtualization?.container,
+      this.config.autoScroll,
+    );
+    this.autoScroller?.onPointerMove(clientY);
   }
 
   private onDragLeave(de: DragEvent): void {
@@ -910,7 +936,7 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
     de.preventDefault();
     this.autoScroller?.stop();
     this.gridElement.classList.remove('tbw-grid--drop-target-active', 'tbw-grid--drop-target-rejected');
-    this.clearDropTargetClasses();
+    clearDropTargetClasses(this.internalGrid?._bodyEl);
 
     // Resolve payload — prefer same-window session, fall back to dataTransfer JSON
     const session = takeCurrentDragSession<T>();
@@ -949,9 +975,10 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
         // Intra-grid path — emit `row-move`. The row under the pointer and its
         // half decide the move: "after the last child of A" and "before B" share
         // an insert index but mean different parents in a tree.
-        const drop = resolveIntraDropPosition(payload.rowIndices, pos);
-        if (!this.canPickUp(drop.fromIndex, drop.targetIndex)) return;
-        const plan = this.planMove(drop.fromIndex, drop.overIndex, drop.position);
+        const { rowIndices } = payload;
+        const drop = resolveIntraDropPosition(rowIndices, pos);
+        if (!this.canPickUp(drop.fromIndex, drop.targetIndex, rowIndices)) return;
+        const plan = this.planDrop(rowIndices, drop);
         if (plan) this.commitMove(plan, drop.fromIndex, drop.targetIndex, 'drag');
         return;
       }
@@ -1099,7 +1126,7 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
     const awaitsRemote =
       preserveRemoteAck && !this.dragAccepted && !!this.config.dropZone && (this.config.operation ?? 'move') === 'move';
     this.unackedDrag = awaitsRemote ? this.dragSelection(this.dragSessionId) : null;
-    this.clearDragClasses();
+    clearDragClasses(this.internalGrid?._bodyEl);
     this.resetDragState();
   }
 
@@ -1197,7 +1224,7 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
 
     const { rows, indices } = this.resolveDraggedRows(rowIndex);
     if (rows.length === 0) return;
-    if (this.config.canDrag && !this.config.canDrag(rows[0], rowIndex)) return;
+    if (this.config.canDrag && !this.config.canDrag(this.displayRows[rowIndex], rowIndex)) return;
 
     const operation = this.config.operation ?? 'move';
     if (this.emitCancelable('row-drag-start', { rows, indices, operation, dropZone } as RowDragStartDetail<T>)) return;
@@ -1286,26 +1313,6 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
     return { rows: [originRow], indices: [originIndex] };
   }
 
-  private applyDropPositionClasses(rowEl: HTMLElement | null, isBefore: boolean): void {
-    this.clearDropTargetClasses();
-    if (!rowEl) return;
-    rowEl.classList.add('drop-target');
-    rowEl.classList.toggle('drop-before', isBefore);
-    rowEl.classList.toggle('drop-after', !isBefore);
-  }
-
-  private clearDropTargetClasses(): void {
-    for (const row of ownRows(this.internalGrid?._bodyEl, '.data-grid-row.drop-target')) {
-      row.classList.remove('drop-target', 'drop-before', 'drop-after');
-    }
-  }
-
-  private clearDragClasses(): void {
-    for (const row of ownRows(this.internalGrid?._bodyEl)) {
-      row.classList.remove(GridClasses.DRAGGING, 'drop-target', 'drop-before', 'drop-after');
-    }
-  }
-
   private resetDragState(): void {
     this.isDragging = false;
     this.dragDisplay = this.draggedRows = [];
@@ -1316,13 +1323,14 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
     this.pendingMove = null;
   }
 
-  /** Whether the row model accepts dropping the dragged row before/after display row `index` (memoised per spot). */
-  private dropAllowed(index: number, before: boolean): boolean {
+  /** Whether the row model accepts dropping the dragged rows at `drop` (memoised per spot). */
+  private dropAllowed(drop: IntraDropPosition): boolean {
+    const { overIndex: index, position } = drop;
+    const before = position === 'before';
     const memo = this.dropCheck;
     if (memo && memo.index === index && memo.before === before) return memo.ok;
-    // The first row actually dragged (`pick` may have narrowed the selection to the pressed row's parent) — as `onDrop` moves.
-    const from = this.draggedIndices[0] ?? null;
-    const ok = from !== null && this.planMove(from, index, before ? 'before' : 'after', undefined, true) !== null;
+    // `draggedIndices` are the rows actually dragged (`pick` may have narrowed the selection) — as `onDrop` moves.
+    const ok = this.planDrop(this.draggedIndices, drop, true) !== null;
     this.dropCheck = { index, before, ok };
     return ok;
   }
@@ -1436,18 +1444,17 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
     return positions;
   }
 
-  private animateFLIP(oldPositions: Map<number, number>, fromIndex: number, toIndex: number): void {
+  /** `previousIndex` maps a row's new display index to the one it had before the move. */
+  private animateFLIP(oldPositions: Map<number, number>, previousIndex: (index: number) => number): void {
     const gridEl = this.gridElement;
     if (!gridEl || oldPositions.size === 0) return;
 
-    const minIndex = Math.min(fromIndex, toIndex);
-    const maxIndex = Math.max(fromIndex, toIndex);
     const rowsToAnimate: { el: HTMLElement; deltaY: number }[] = [];
 
     for (const rowEl of ownRows(this.internalGrid?._bodyEl)) {
       const newRowIndex = getRowIndex(this.gridElement, rowEl);
-      if (newRowIndex < 0 || newRowIndex < minIndex || newRowIndex > maxIndex) continue;
-      const oldTop = oldPositions.get(shiftedIndex(newRowIndex, toIndex, fromIndex)); // where it was before the move
+      if (newRowIndex < 0) continue;
+      const oldTop = oldPositions.get(previousIndex(newRowIndex));
       if (oldTop === undefined) continue;
       const newTop = rowEl.getBoundingClientRect().top;
       const deltaY = oldTop - newTop;

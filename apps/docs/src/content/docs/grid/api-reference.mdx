@@ -954,6 +954,11 @@ Five events support `preventDefault()` to reject the action:
 
 `cell-activate` fires **first**, before any plugin handles the interaction, and for **both** pointer clicks and keyboard activation (Enter) — its `detail.trigger` is `'pointer'` or `'keyboard'`. Because it covers the keyboard path and is cancelable, prefer it over `cell-click` (pointer-only) for click-to-open / activate-to-edit patterns that must stay keyboard-accessible.
 
+When a selected block is dragged within the grid, one `row-move` event describes the move. Its
+[`RowMoveDetail`](/grid/plugins/row-drag-drop/interfaces/rowmovedetail/) includes `fromIndices` for
+the original display index of every moved row; `fromIndex`, `toIndex`, and `row` describe the
+first row in the block.
+
 ### Scroll & Render Recipes
 
 The `tbw-scroll` event fires (rAF-batched) on every viewport scroll; the `render` event fires once per render flush after all plugin `afterRender` hooks complete. Cookbook patterns — infinite scroll, sticky progress indicators, lazy cell hydration, post-`addRow` focus, phase-gated render handlers — live in [Recipes: Scroll & render driven UI](/grid/recipes/scroll-and-render/).

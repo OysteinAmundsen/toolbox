@@ -28,7 +28,8 @@ grid.gridConfig = {
 - **Move / copy** — `operation: 'move'` removes rows from the source on a
   successful cross-grid drop, `'copy'` keeps them.
 - **Multi-row** — when the SelectionPlugin is loaded and the dragged row is
-  part of a multi-row selection, all selected rows are dragged together.
+  part of a multi-row selection, all selected rows are dragged together for
+  flat intra-grid reorders and cross-grid transfers.
   This is automatic — there is no `selection` config option.
 - **Cross-window** — uses HTML5 `dataTransfer` so dragging into a different
   browser window works via JSON serialisation.
@@ -43,7 +44,9 @@ grid.gridConfig = {
   siblings (`TreeConfig.canReparent` allows parent changes); GroupingRowsPlugin
   keeps a row inside its group. Both answer the `rows:resolve-move` plugin
   query, so this plugin never depends on them. With Tree, `row-move` adds
-  `fromParent`/`toParent`, and `rows` holds the new top-level rows.
+  `fromParent`/`toParent`, and `rows` holds the new top-level rows. Intra-grid
+  Tree moves carry one row and its subtree: a selection is rejected unless it
+  is one row plus its own descendants.
 
 ## Accessibility
 
@@ -66,7 +69,10 @@ real drag. The handle is `role="button"` named _"Drag to reorder, or activate fo
 
 `RowReorderConfig.canMove` has no direct replacement: use `canDrag(row, index)`
 for the dragstart-side veto and `canDrop(payload, targetIndex)` for the
-drop-side veto.
+drop-side veto. For intra-grid drops, `targetIndex` is the insertion index
+counted without the dragged rows; the same index is supplied during hover and at
+drop time. With Tree, a row moves with its subtree, so its final display index
+can differ.
 
 See the [docs page](https://toolboxjs.com/grid/plugins/row-drag-drop/) for a
 live two-grid demo and the full configuration reference.

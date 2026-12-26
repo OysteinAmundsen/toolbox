@@ -163,7 +163,7 @@ function readMultiSelectValue(select: HTMLSelectElement, column?: AnyColumn): un
   let blankSelected = false;
   // Filter `options` rather than read `selectedOptions`: happy-dom caches that collection
   // and misses programmatic `option.selected` writes (e.g. setInputValue's external push).
-  for (const o of Array.from(select.options)) {
+  for (const o of [...select.options]) {
     if (!o.selected) continue;
     if (optionValues.has(o)) {
       values.push(optionValues.get(o));
@@ -222,7 +222,7 @@ function createSelectEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HT
       } else if (column.nullable && select.value === NULLABLE_BLANK_VALUE) {
         ctx.commit(null);
       } else {
-        const selected = Array.from(select.options).find((option) => option.selected);
+        const selected = [...select.options].find((option) => option.selected);
         const next = selected && optionValues.has(selected) ? optionValues.get(selected) : select.value;
         if (isSameEditorValue(resolveLiveEditorValue(ctx), next)) return;
         ctx.commit(next);
@@ -408,7 +408,7 @@ function readTextControlValue(
     return null;
   }
   if (input instanceof HTMLSelectElement) {
-    const selected = Array.from(input.options).find((option) => option.selected);
+    const selected = [...input.options].find((option) => option.selected);
     if (selected && optionValues.has(selected)) {
       const next = optionValues.get(selected);
       if (originalValue === next) return originalValue;
@@ -490,10 +490,10 @@ function isBlankSentinel(o: HTMLOptionElement, nullable: boolean): boolean {
 function writeSelectValue(select: HTMLSelectElement, value: unknown, nullable: boolean): void {
   if (select.multiple) {
     writeMultiSelectValue(select, value, nullable);
-  } else if (value == null && Array.from(select.options).some((o) => isBlankSentinel(o, nullable))) {
+  } else if (value == null && [...select.options].some((o) => isBlankSentinel(o, nullable))) {
     select.value = NULLABLE_BLANK_VALUE;
   } else {
-    const configured = Array.from(select.options).find((option) =>
+    const configured = [...select.options].find((option) =>
       optionValues.has(option) && optionValues.get(option) === value);
     if (configured) {
       select.selectedIndex = configured.index;
@@ -510,7 +510,7 @@ function writeSelectValue(select: HTMLSelectElement, value: unknown, nullable: b
  */
 function writeMultiSelectValue(select: HTMLSelectElement, value: unknown, nullable: boolean): void {
   const values = Array.isArray(value) ? value : value == null ? [] : [value];
-  for (const o of Array.from(select.options)) {
+  for (const o of [...select.options]) {
     if (optionValues.has(o)) {
       const configured = optionValues.get(o);
       o.selected = values.some((v) => v === configured);

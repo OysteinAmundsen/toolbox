@@ -13,6 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextFrame, waitUpgrade, withDispatchPath } from '../../../../test/helpers';
 import type { DataGridElement } from '../../core/grid';
+import { type AfterRowRenderContext, BaseGridPlugin, type PluginQuery } from '../../core/plugin/base-plugin';
 import { ShellPlugin } from '../shell/shell-plugin';
 import { UndoRedoPlugin } from '../undo-redo/undo-redo-plugin';
 import { VisibilityPlugin } from '../visibility/visibility-plugin';
@@ -5309,6 +5310,20 @@ describe('EditingPlugin', () => {
   });
   // #endregion
 
+  it('isRowChanged(index) reports edited rows and is false for unknown or ID-less rows', async () => {
+    grid.gridConfig = {
+      columns: [{ field: 'name', editable: true }],
+      plugins: [new EditingPlugin({ editOn: 'click' })],
+    };
+    grid.rows = [{ id: 1, name: 'Alice' }, { id: 2, name: 'Bob' }, { name: 'No ID' }];
+    await waitUpgrade(grid);
+    const plugin = grid.getPluginByName('editing');
+
+    grid.updateRow('2', { name: 'Robert' });
+
+    expect([0, 1, 2, 99].map((index) => plugin.isRowChanged(index))).toEqual([false, true, false, false]);
+  });
+
   // #region Invalid cells
   describe('invalid cells', () => {
     async function setupWithInvalidCell() {
@@ -5360,6 +5375,583 @@ describe('EditingPlugin', () => {
 
       expect(cell.title).toBe('Name is required');
       expect(cell.hasAttribute('data-tbw-truncated')).toBe(false);
+    });
+
+    describe('markers follow the row, not the pooled cell (#757)', () => {
+      const settle = async () => {
+        await nextFrame(3);
+        await new Promise((r) => setTimeout(r, 20));
+      };
+
+      async function setupRows(count: number, nameColumn: Record<string, unknown> = {}) {
+        grid.gridConfig = {
+          getRowId: (row: any) => row.id,
+          columns: [{ field: 'id' }, { field: 'name', editable: true, ...nameColumn }],
+          plugins: [new EditingPlugin({ editOn: 'click' })],
+        };
+        grid.rows = Array.from({ length: count }, (_, i) => ({ id: `r${i}`, name: `N${i}` }));
+        await waitUpgrade(grid);
+        await settle();
+        return grid.getPluginByName('editing');
+      }
+
+      /** `rowId:title` of every rendered row with a marked cell. */
+      const markedRows = () =>
+        grid._rowPool
+          .filter((el: HTMLElement) => el.querySelector('[data-invalid="true"][aria-invalid="true"]'))
+          .map((el: any) => `${el.__rowDataRef.id}:${el.querySelector('[data-invalid]').title}`);
+
+      const scrollToRow = async (index: number) => {
+        const scroller = grid._virtualization.container as HTMLElement;
+        scroller.scrollTop = index * grid._virtualization.rowHeight;
+        scroller.dispatchEvent(new Event('scroll'));
+        await settle();
+      };
+
+      it('when a virtual scroll recycles its element', async () => {
+        const plugin = await setupRows(500);
+        plugin.setInvalid('r1', 'name', 'bad');
+        plugin.setInvalid('r301', 'name', 'also bad'); // not rendered yet
+        expect(markedRows()).toEqual(['r1:bad']);
+
+        await scrollToRow(200);
+        expect(markedRows()).toEqual([]);
+        expect(grid.querySelectorAll('.data-grid-row [title]').length).toBe(0);
+
+        await scrollToRow(300);
+        expect(markedRows()).toEqual(['r301:also bad']);
+
+        await scrollToRow(0);
+        expect(markedRows()).toEqual(['r1:bad']);
+      });
+
+      it('when keyboard navigation moves the window, which runs no scroll or render hook', async () => {
+        const plugin = await setupRows(500);
+        plugin.setInvalid('r1', 'name', 'bad');
+
+        // What `ensureCellVisible` does; happy-dom has no layout, so real keys do not scroll.
+        grid._virtualization.container.scrollTop = 200 * grid._virtualization.rowHeight;
+        grid.refreshVirtualWindow(false);
+
+        expect(grid._virtualization.start).toBeGreaterThan(1);
+        expect(markedRows()).toEqual([]);
+      });
+
+      it.each<[string, () => unknown]>([
+        ['a sort', () => grid.sort('name', 'desc')],
+        ['insertRow', () => grid.insertRow(0, { id: 'new', name: 'New' }, false)],
+        ['a rows reassignment', () => (grid.rows = [...grid.rows].reverse())],
+      ])('after %s', async (_name, act) => {
+        const plugin = await setupRows(6);
+        plugin.setInvalid('r1', 'name', 'bad');
+
+        await act();
+        await settle();
+        expect(markedRows()).toEqual(['r1:bad']);
+
+        plugin.clearInvalid('r1', 'name');
+        expect(markedRows()).toEqual([]);
+      });
+
+      it('on external-view cells, which core leaves untouched when it re-binds their row', async () => {
+        const plugin = await setupRows(6, {
+          externalView: { component: {}, mount: () => undefined },
+        });
+        plugin.setInvalid('r1', 'name', 'bad');
+
+        grid.rows = [...grid.rows].reverse();
+        await settle();
+
+        expect(markedRows()).toEqual(['r1:bad']);
+      });
+
+      it.each([
+        { cells: 'recreates', order: 'before' },
+        { cells: 'recreates', order: 'after' },
+        { cells: 'reuses', order: 'before' },
+        { cells: 'reuses', order: 'after' },
+      ])('on custom rows whose plugin $cells its cells, registered $order Editing', async ({ cells, order }) => {
+        class CustomRowPlugin extends BaseGridPlugin {
+          readonly name = 'customRows';
+          override renderRow(row: { name: string }, rowEl: HTMLElement): boolean {
+            if (cells === 'recreates' || !rowEl.children.length) {
+              const cell = document.createElement('div');
+              cell.className = 'cell';
+              cell.dataset['field'] = 'name';
+              rowEl.replaceChildren(cell);
+            }
+            rowEl.children[0].textContent = row.name;
+            return true;
+          }
+        }
+        await setupRows(500);
+        const plugin = new EditingPlugin({ editOn: 'click' });
+        const custom = new CustomRowPlugin();
+        grid.gridConfig = { ...grid.gridConfig, plugins: order === 'before' ? [custom, plugin] : [plugin, custom] };
+        await settle();
+        plugin.setInvalid('r1', 'name', 'bad');
+        expect(markedRows()).toEqual(['r1:bad']);
+
+        await scrollToRow(200);
+        expect(markedRows()).toEqual([]);
+
+        await scrollToRow(0);
+        expect(markedRows()).toEqual(['r1:bad']);
+
+        grid.sort('name', 'desc');
+        await settle();
+        expect(markedRows()).toEqual([]);
+        grid.sort(null);
+        await settle();
+        expect(markedRows()).toEqual(['r1:bad']);
+      });
+
+      it('on wrapped cells of a custom row, leaving a nested grid in that row alone', async () => {
+        const nested = document.createElement('tbw-grid') as any;
+        nested.gridConfig = { columns: [{ field: 'name' }] };
+        nested.rows = [{ id: 'n0', name: 'Nested' }];
+        class WrappedRowPlugin extends BaseGridPlugin {
+          readonly name = 'wrappedRows';
+          override renderRow(row: { id: string; name: string }, rowEl: HTMLElement): boolean {
+            rowEl.innerHTML = '<div class="wrapper"><div class="cell" data-field="name" data-col="0"></div></div>';
+            rowEl.querySelector('.cell')!.textContent = row.name;
+            if (row.id === 'r1') rowEl.append(nested);
+            return true;
+          }
+        }
+        await setupRows(3);
+        const plugin = new EditingPlugin({ editOn: 'click' });
+        grid.gridConfig = { ...grid.gridConfig, plugins: [new WrappedRowPlugin(), plugin] };
+        await settle();
+        await waitUpgrade(nested);
+        const marks = () =>
+          [...grid.querySelectorAll('[aria-invalid]')].map(
+            (cell: any) => `${cell.textContent} in ${cell.parentElement.className}`,
+          );
+
+        plugin.setInvalid('r1', 'name', 'bad');
+        expect(nested.querySelectorAll('.cell[data-field="name"]').length).toBeGreaterThan(1); // header and body
+        expect(marks()).toEqual(['N1 in wrapper']);
+
+        grid.rows = [...grid.rows];
+        await settle();
+        expect(marks()).toEqual(['N1 in wrapper']);
+
+        plugin.clearInvalid('r1', 'name');
+        expect(marks()).toEqual([]);
+      });
+
+      it("without dropping the title a renderer set for the element's next row", async () => {
+        const plugin = await setupRows(6, {
+          renderer: ({ value, cellEl }: any) => {
+            cellEl.title = `title of ${value}`;
+            return String(value);
+          },
+        });
+        plugin.setInvalid('r1', 'name', 'bad');
+
+        grid.rows = [...grid.rows].reverse();
+        await settle();
+
+        const titles = grid._rowPool.map((el: HTMLElement) => (el.children[1] as HTMLElement).title);
+        expect(titles).toEqual(['title of N5', 'title of N4', 'title of N3', 'title of N2', 'bad', 'title of N0']);
+      });
+
+      it.each<[string, Record<string, unknown>]>([
+        ['', {}],
+        [' and getRowId changes', { getRowId: (row: any) => `new-${row.id}` }],
+      ])('and are removed with the plugin, even when grid mode keeps the cells%s', async (_name, next) => {
+        await setupRows(3);
+        const gridMode = () => ({ ...grid.gridConfig, plugins: [new EditingPlugin({ mode: 'grid' })] });
+        grid.gridConfig = gridMode();
+        await settle();
+        grid.getPluginByName('editing').setInvalid('r1', 'name', 'bad');
+        expect(markedRows()).toEqual(['r1:bad']);
+
+        grid.gridConfig = { ...gridMode(), ...next };
+        await settle();
+
+        expect(markedRows()).toEqual([]);
+      });
+
+      it('when a later plugin validates in afterRowRender, before the row is in the DOM', async () => {
+        class ValidatorPlugin extends BaseGridPlugin {
+          readonly name = 'validator';
+          override afterRowRender({ row }: AfterRowRenderContext): void {
+            const { id } = row as { id: string };
+            if (id === 'r1') grid.getPluginByName('editing').setInvalid(id, 'name', 'bad');
+          }
+        }
+        grid.gridConfig = {
+          getRowId: (row: any) => row.id,
+          columns: [{ field: 'id' }, { field: 'name', editable: true }],
+          plugins: [new EditingPlugin({ editOn: 'click' }), new ValidatorPlugin()],
+        };
+        const rendered: string[][] = [];
+        grid.on('render', () => rendered.push(markedRows()));
+        grid.rows = [{ id: 'r0' }, { id: 'r1' }];
+        await waitUpgrade(grid);
+
+        expect(rendered.find((rows) => rows.length)).toEqual(['r1:bad']);
+        expect(rendered.at(-1)).toEqual(['r1:bad']);
+      });
+
+      describe('when an edit changes the row ID', () => {
+        async function setupIdEdit() {
+          const plugin = await setupRows(3);
+          grid.gridConfig = {
+            ...grid.gridConfig,
+            columns: [
+              { field: 'id', editable: true },
+              { field: 'name', editable: true },
+            ],
+          };
+          await settle();
+          grid.on('cell-commit', (detail: any) => detail.value === 'dup' && detail.setInvalid('taken'));
+          return plugin;
+        }
+
+        it('and clear once the ID validates', async () => {
+          const plugin = await setupIdEdit();
+
+          grid.updateRow('r1', { id: 'dup' });
+          await settle();
+          expect(markedRows()).toEqual(['dup:taken']);
+          expect(plugin.isCellInvalid('dup', 'id')).toBe(true);
+          expect(plugin.hasInvalidCells('r1')).toBe(false);
+
+          grid.updateRow('dup', { id: 'r9' });
+          await settle();
+          expect(markedRows()).toEqual([]);
+        });
+
+        async function setupHiddenId(plugins: BaseGridPlugin[] = []) {
+          await setupRows(3);
+          const plugin = new EditingPlugin({ editOn: 'click' });
+          grid.gridConfig = {
+            ...grid.gridConfig,
+            columns: [{ field: 'name', editable: true }],
+            plugins: [plugin, ...plugins],
+          };
+          await settle();
+          plugin.setInvalid('r1', 'name', 'bad');
+          return plugin;
+        }
+
+        it.each<[string, string, () => unknown]>([
+          ['an empty string', '', () => grid.updateRow('r1', { id: '' })],
+          ['a new ID without an ID column', 'r9', () => grid.updateRow('r1', { id: 'r9' })],
+          [
+            'a new ID in a transaction',
+            'r9',
+            () => grid.applyTransaction({ update: [{ id: 'r1', changes: { id: 'r9' } }] }),
+          ],
+        ])('to %s', async (_name, id, act) => {
+          const plugin = await setupHiddenId();
+
+          await act();
+          await settle();
+
+          expect(markedRows()).toEqual([`${id}:bad`]);
+          expect(plugin.hasInvalidCells('r1')).toBe(false);
+        });
+
+        it('but not when another plugin vetoes the change', async () => {
+          class VetoPlugin extends BaseGridPlugin {
+            static override readonly manifest = {
+              queries: [{ type: 'commitCellValue', description: 'Rejects every change' }],
+            };
+            readonly name = 'veto';
+            override handleQuery(query: PluginQuery): unknown {
+              return query.type === 'commitCellValue' ? false : undefined;
+            }
+          }
+          const plugin = await setupHiddenId([new VetoPlugin()]);
+
+          grid.updateRow('r1', { id: 'r9' });
+          await settle();
+
+          expect(grid.rows[1].id).toBe('r1');
+          expect(markedRows()).toEqual(['r1:bad']);
+          expect(plugin.isCellInvalid('r1', 'name')).toBe(true);
+        });
+
+        it('but not when a row with the same ID changes in a nested grid', async () => {
+          const plugin = await setupHiddenId();
+          const nested = document.createElement('tbw-grid') as any;
+          nested.gridConfig = { getRowId: (row: any) => row.id, columns: [{ field: 'name' }] };
+          nested.rows = [{ id: 'r1', name: 'Nested' }];
+          grid._rowPool[0].children[0].append(nested);
+          await waitUpgrade(nested);
+
+          nested.updateRow('r1', { id: 'r9' });
+          await settle();
+
+          expect(plugin.isCellInvalid('r1', 'name')).toBe(true);
+          expect(plugin.hasInvalidCells('r9')).toBe(false);
+        });
+
+        it.each([
+          ['a column', { name: 'unrelated' }],
+          ['a field without a column', { note: 'unrelated' }],
+        ])(
+          'without taking the entries of a row that got an abandoned ID later, on a write to %s',
+          async (_name, changes) => {
+            const plugin = await setupIdEdit();
+            plugin.setInvalid('r1', 'name', 'bad');
+            grid.updateRow('r1', { id: 'r2x' });
+            plugin.clearAllInvalid();
+            grid.updateRow('r2x', { id: 'r3' });
+            await grid.insertRow(3, { id: 'r2x', name: 'B' }, false);
+            plugin.setInvalid('r2x', 'name', 'bad');
+
+            grid.updateRow('r3', changes);
+            await settle();
+
+            expect(plugin.hasInvalidCells('r3')).toBe(false);
+            expect(markedRows()).toEqual(['r2x:bad']);
+          },
+        );
+
+        it('one field of a composite ID at a time', async () => {
+          await setupHiddenId();
+          grid.rows = [{ id: 'a', part: '1', name: 'A' }];
+          grid.gridConfig = { ...grid.gridConfig, getRowId: (row: any) => `${row.id}-${row.part ?? ''}` };
+          await settle();
+          grid.getPluginByName('editing').setInvalid('a-1', 'name', 'bad');
+
+          grid.updateRow('a-1', { id: 'b', part: '2' });
+          await settle();
+
+          expect(grid.getPluginByName('editing').isCellInvalid('b-2', 'name')).toBe(true);
+          expect(markedRows()).toEqual(['b:bad']);
+        });
+
+        it('through a moment without an ID', async () => {
+          const plugin = await setupIdEdit();
+          plugin.setInvalid('r1', 'name', 'bad');
+          const row = grid.rows[1];
+
+          grid.updateRow('r1', { id: undefined });
+          await settle();
+          expect(markedRows()).toEqual(['undefined:bad']);
+          plugin.beginCellEdit(1, 'id');
+          await settle();
+          const input = grid._rowPool[1].querySelector('.cell[data-field="id"] input') as HTMLInputElement;
+          input.value = 'r9';
+          input.dispatchEvent(new FocusEvent('blur'));
+          plugin.commitActiveRowEdit();
+          await settle();
+
+          expect(row.id).toBe('r9');
+          expect(markedRows()).toEqual(['r9:bad']);
+        });
+
+        it.each([
+          { value: 'fine', expected: [] },
+          { value: 'dup', expected: [':taken'] },
+        ])('and later commits still validate a row whose ID became an empty string: $value', async (step) => {
+          const plugin = await setupIdEdit();
+          plugin.setInvalid('r1', 'name', 'bad');
+          grid.updateRow('r1', { id: '' });
+
+          grid.updateRow('', { name: step.value });
+          await settle();
+
+          expect(markedRows()).toEqual(step.expected);
+        });
+
+        it.each([
+          { verdict: 'valid', expected: [] },
+          { verdict: 'invalid', expected: ['r9:still bad'] },
+        ])('from a cell-commit handler that finds the value $verdict', async ({ verdict, expected }) => {
+          const plugin = await setupIdEdit();
+          plugin.setInvalid('r1', 'name', 'bad');
+          grid.on('cell-commit', (detail: any) => {
+            if (detail.field !== 'name') return;
+            detail.updateRow({ id: 'r9' });
+            if (verdict === 'invalid') detail.setInvalid('still bad');
+          });
+
+          grid.updateRow('r1', { name: 'changed' });
+          await settle();
+
+          expect(markedRows()).toEqual(expected);
+          expect(plugin.hasInvalidCells('r1')).toBe(false);
+        });
+
+        it('and leave nothing under an ID that a custom editor commits and then cancels', async () => {
+          const plugin = await setupRows(3);
+          let editorContext: any;
+          const editor = (ctx: any) => {
+            if (ctx.row.id === 'r1') editorContext = ctx;
+            return document.createElement('input');
+          };
+          grid.gridConfig = { ...grid.gridConfig, columns: [{ field: 'id', editable: true, editor }] };
+          await settle();
+          grid.on('cell-commit', (detail: any) => detail.setInvalid('taken'));
+          plugin.beginBulkEdit(1);
+          await settle();
+
+          editorContext.commit('dup');
+          expect(plugin.isCellInvalid('dup', 'id')).toBe(true);
+          editorContext.cancel();
+          plugin.cancelActiveRowEdit();
+          await settle();
+
+          expect(grid.rows[1].id).toBe('r1');
+          expect(plugin.hasInvalidCells('dup')).toBe(false);
+          expect(markedRows()).toEqual([]);
+        });
+        it.each<[string, (row: any) => void]>([
+          ['removed the ID', () => grid.updateRow('r1', { id: undefined })],
+          [
+            'changed and then removed the ID',
+            () => {
+              grid.updateRow('r1', { id: 'r9' });
+              grid.updateRow('r9', { id: undefined });
+            },
+          ],
+        ])('and clear for good when the row edit that %s is cancelled', async (_name, act) => {
+          const plugin = await setupIdEdit();
+          plugin.setInvalid('r1', 'name', 'bad');
+          plugin.setInvalid('r0', 'name', 'other');
+          plugin.beginBulkEdit(1);
+          await settle();
+
+          act(grid.rows[1]);
+          plugin.cancelActiveRowEdit();
+          grid.updateRow('r1', { name: 'later edit' });
+          await settle();
+
+          expect(grid.rows[1].id).toBe('r1');
+          expect(markedRows()).toEqual(['r0:other']);
+          expect(['r1', 'r9'].map((id) => plugin.hasInvalidCells(id))).toEqual([false, false]);
+        });
+
+        /** Commit `value` through the editor of `field` in the second row, whatever its ID is. */
+        async function commitInSecondRow(plugin: any, field: string, value: string) {
+          plugin.beginCellEdit(1, field);
+          await settle();
+          const input = grid._rowPool[1].querySelector(`.cell[data-field="${field}"] input`) as HTMLInputElement;
+          input.value = value;
+          input.dispatchEvent(new FocusEvent('blur'));
+          plugin.commitActiveRowEdit();
+          await settle();
+        }
+
+        it('without taking the entries of a row that reuses the ID while it has none', async () => {
+          const plugin = await setupIdEdit();
+          plugin.setInvalid('r0', 'name', 'other');
+          plugin.setInvalid('r1', 'name', 'bad');
+          grid.updateRow('r1', { id: undefined });
+          plugin.clearRowInvalid('r1');
+          await grid.insertRow(3, { id: 'r1', name: 'New' }, false);
+          plugin.setInvalid('r1', 'name', 'new');
+          await settle();
+
+          await commitInSecondRow(plugin, 'id', 'r9');
+
+          expect(grid.rows[1].id).toBe('r9');
+          expect(markedRows()).toEqual(['r0:other', 'r1:new']);
+        });
+
+        it.each([
+          { value: 'fine', expected: [] },
+          { value: 'dup', expected: ['r9:taken'] },
+        ])('and validate a commit made while the row has none: $value', async ({ value, expected }) => {
+          const plugin = await setupIdEdit();
+          plugin.setInvalid('r1', 'name', 'bad');
+          grid.updateRow('r1', { id: undefined });
+          await settle();
+
+          await commitInSecondRow(plugin, 'name', value);
+          await commitInSecondRow(plugin, 'id', 'r9');
+
+          expect(markedRows()).toEqual(expected);
+        });
+
+        it.each([
+          { verdict: 'valid', expected: [] },
+          { verdict: 'invalid', expected: ['r7:still bad'] },
+        ])(
+          'and validate a commit whose handler changes and then removes it: $verdict',
+          async ({ verdict, expected }) => {
+            const plugin = await setupIdEdit();
+            plugin.setInvalid('r1', 'name', 'bad');
+            const off = grid.on('cell-commit', (detail: any) => {
+              if (detail.field !== 'name') return;
+              grid.updateRow('r1', { id: 'r9' });
+              grid.updateRow('r9', { id: undefined });
+              if (verdict === 'invalid') detail.setInvalid('still bad');
+            });
+            grid.updateRow('r1', { name: 'changed' });
+            off();
+            await settle();
+
+            await commitInSecondRow(plugin, 'id', 'r7');
+
+            expect(markedRows()).toEqual(expected);
+          },
+        );
+
+        it('and keep an error first set by a handler that removed it', async () => {
+          const plugin = await setupIdEdit();
+          const off = grid.on('cell-commit', (detail: any) => {
+            if (detail.field !== 'name') return;
+            grid.updateRow('r1', { id: undefined });
+            detail.setInvalid('bad');
+          });
+          await commitInSecondRow(plugin, 'name', 'changed'); // no cell-change, unlike updateRow
+          off();
+
+          await commitInSecondRow(plugin, 'id', 'r9');
+
+          expect(markedRows()).toEqual(['r9:bad']);
+        });
+
+        it('from the current ID, not one the row had while it was valid', async () => {
+          const plugin = await setupHiddenId();
+          grid.updateRow('r2', { id: 'r2x' });
+          plugin.clearAllInvalid();
+          grid.updateRow('r2x', { id: 'r3' });
+          plugin.setInvalid('r3', 'name', 'bad');
+
+          grid.updateRow('r3', { id: 'r4' });
+          await settle();
+
+          expect(markedRows()).toEqual(['r4:bad']);
+        });
+        it('and forget the abandoned ID with a cancelled row edit', async () => {
+          const plugin = await setupIdEdit();
+          plugin.setInvalid('r0', 'name', 'other');
+          plugin.beginBulkEdit(1);
+          await settle();
+          grid.updateRow('r1', { id: 'r9' });
+          plugin.cancelActiveRowEdit();
+          await grid.insertRow(3, { id: 'r9', name: 'New' }, false);
+          plugin.setInvalid('r9', 'name', 'bad');
+
+          grid.updateRow('r1', { note: 'unrelated' });
+          await settle();
+
+          expect(markedRows()).toEqual(['r0:other', 'r9:bad']);
+        });
+
+        it('and clear when the row edit is cancelled', async () => {
+          const plugin = await setupIdEdit();
+          plugin.beginBulkEdit(1);
+          await settle();
+
+          grid.updateRow('r1', { id: 'dup' });
+          plugin.cancelActiveRowEdit();
+          await settle();
+
+          expect(grid.rows[1].id).toBe('r1');
+          expect(markedRows()).toEqual([]);
+          expect(plugin.hasInvalidCells('dup')).toBe(false);
+        });
+      });
     });
   });
   // #endregion

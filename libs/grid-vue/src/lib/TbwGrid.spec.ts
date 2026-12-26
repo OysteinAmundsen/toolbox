@@ -815,6 +815,8 @@ describe('TbwGrid smart row diffing', () => {
     });
 
     return {
+      gridEl,
+      rowsRef,
       updateRowsCalls,
       getRowsSetCount: () => rowsSetCount,
       setRows: async (r: DiffRow[]) => {
@@ -854,5 +856,38 @@ describe('TbwGrid smart row diffing', () => {
 
     expect(spies.updateRowsCalls.length).toBe(0);
     expect(spies.getRowsSetCount()).toBeGreaterThan(0);
+  });
+
+  it('does not watch row contents (#839)', async () => {
+    const spies = await mountWithSpies([{ id: 1, name: 'a' }]);
+
+    spies.rowsRef.value[0].name = 'A';
+    await nextTick();
+    expect(spies.getRowsSetCount()).toBe(0);
+
+    await spies.setRows([{ id: 3, name: 'c' }]);
+    expect(spies.getRowsSetCount()).toBe(1);
+  });
+
+  it('hands over the current array when a row is pushed after a value-only update (#839)', async () => {
+    const spies = await mountWithSpies([{ id: 1, name: 'a' }]);
+    await spies.setRows([{ id: 1, name: 'A' }]);
+    expect(spies.updateRowsCalls.length).toBe(1);
+
+    spies.rowsRef.value.push({ id: 2, name: 'b' });
+    await nextTick();
+
+    expect((spies.gridEl as DataGridElement<DiffRow>).sourceRows.map((row) => row.name)).toEqual(['A', 'b']);
+  });
+
+  it('renders rows pushed into an array that was empty on mount (#839)', async () => {
+    const spies = await mountWithSpies([]);
+
+    spies.rowsRef.value.push({ id: 1, name: 'first' }, { id: 2, name: 'second' });
+
+    await vi.waitFor(() => {
+      const rows = [...spies.gridEl.querySelectorAll('.data-grid-row')];
+      expect(rows.map((row) => row.textContent?.replace(/\s+/g, ''))).toEqual(['1first', '2second']);
+    });
   });
 });

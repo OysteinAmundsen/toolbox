@@ -12,7 +12,7 @@ import { EDITOR_MOUNT_ERROR, warnDiagnostic } from '../../../core/internal/diagn
 import { parkCellLoadingOverlay } from '../../../core/internal/loading';
 import { compileTemplate, scrubEditorMarkup } from '../../../core/internal/sanitize';
 import { getDeepActiveElement } from '../../../core/internal/utils';
-import { invalidateAccessorCache, readCellField, writeCellField } from '../../../core/internal/value-accessor';
+import { readCellField } from '../../../core/internal/value-accessor';
 import type {
   ColumnConfig,
   ColumnEditorContext,
@@ -61,6 +61,8 @@ export interface EditorInjectionDeps<T> {
    * their row moving to another index and this index can be stale (#572).
    */
   commitCellValue: (rowIndex: number, column: ColumnConfig<T>, newValue: unknown, rowData: T) => void;
+  /** Write a row field in place, with the plugin's bookkeeping but without a commit. */
+  writeField: (row: T, field: string, value: unknown) => void;
   /**
    * Exit editing for a row (commit or revert). `rowIndex` is honoured in grid mode
    * only — row mode always exits the active edit row (#572).
@@ -141,8 +143,7 @@ export function injectEditor<T>(
     if (isSafePropertyKey(column.field)) {
       grid.__sortEpoch = undefined;
       const { row } = resolveCurrentRow();
-      writeCellField(row, column.field, originalValue);
-      invalidateAccessorCache(row as object);
+      deps.writeField(row, column.field, originalValue);
     }
   };
 

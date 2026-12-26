@@ -10,25 +10,31 @@
  * @internal
  */
 
-/** Callback to sync the data-invalid attribute on a cell element in the DOM. */
-export type SyncInvalidAttributeFn = (rowId: string, field: string, invalid: boolean) => void;
+/**
+ * Callback to project the invalid state onto the DOM: the cells of row `rowId`, or of every row when
+ * omitted. Called once per change, however many cells it covers — each call visits a whole row.
+ */
+export type SyncInvalidRowsFn = (rowId?: string) => void;
 
 /**
  * Manages validation state for grid cells.
  *
  * Tracks which cells are marked invalid and their validation messages.
  * The DOM side-effect (adding/removing `data-invalid` attribute) is delegated
- * to the `syncAttribute` callback provided at construction time.
+ * to the `syncRows` callback provided at construction time.
  */
 export class CellValidationManager {
   /** Invalid cell tracking: Map<rowId, Map<field, message>> */
   readonly #cells = new Map<string, Map<string, string>>();
 
-  /** Callback to sync DOM attributes when validation state changes */
-  readonly #syncAttribute: SyncInvalidAttributeFn;
+  /** Row → the last ID it was seen with, and the entries stored under that ID at the time. */
+  readonly #lastIds = new WeakMap<object, { id: string; entries: Map<string, string> | undefined }>();
 
-  constructor(syncAttribute: SyncInvalidAttributeFn) {
-    this.#syncAttribute = syncAttribute;
+  /** Callback to sync DOM attributes when validation state changes */
+  readonly #syncRows: SyncInvalidRowsFn;
+
+  constructor(syncRows: SyncInvalidRowsFn) {
+    this.#syncRows = syncRows;
   }
 
   // #region Write Operations
@@ -47,7 +53,7 @@ export class CellValidationManager {
       this.#cells.set(rowId, rowInvalids);
     }
     rowInvalids.set(field, message);
-    this.#syncAttribute(rowId, field, true);
+    this.#syncRows(rowId);
   }
 
   /**
@@ -64,7 +70,7 @@ export class CellValidationManager {
         this.#cells.delete(rowId);
       }
     }
-    this.#syncAttribute(rowId, field, false);
+    this.#syncRows(rowId);
   }
 
   /**
@@ -74,27 +80,59 @@ export class CellValidationManager {
    */
   clearRowInvalid(rowId: string): void {
     const rowInvalids = this.#cells.get(rowId);
-    if (rowInvalids) {
-      const fields = Array.from(rowInvalids.keys());
-      this.#cells.delete(rowId);
-      fields.forEach((field) => this.#syncAttribute(rowId, field, false));
-    }
+    if (!rowInvalids) return;
+    rowInvalids.clear(); // `#lastIds` can keep the Map alive as long as the row
+    this.#cells.delete(rowId);
+    this.#syncRows(rowId);
   }
 
   /**
    * Clear all invalid cell states across all rows.
    */
   clearAllInvalid(): void {
-    const entries = Array.from(this.#cells.entries());
+    if (!this.hasAny) return;
+    this.#cells.forEach((rowInvalids) => rowInvalids.clear());
     this.#cells.clear();
-    entries.forEach(([rowId, fields]) => {
-      fields.forEach((_, field) => this.#syncAttribute(rowId, field, false));
-    });
+    this.#syncRows();
+  }
+
+  // #endregion
+
+  // #region Row Identity
+
+  /** Store the entries of row ID `from` under `to`, on top of any it has. */
+  moveRow(from: string, to: string): void {
+    const entries = this.#cells.get(from);
+    if (!entries) return;
+    this.#cells.delete(from);
+    const target = this.#cells.get(to);
+    if (target) entries.forEach((message, field) => target.set(field, message));
+    else this.#cells.set(to, entries);
+    this.#syncRows();
+  }
+
+  /** Remember the ID a row's entries are stored under, for when the row loses or changes its ID. */
+  rememberId(row: object, id: string): void {
+    this.#lastIds.set(row, { id, entries: this.#cells.get(id) });
+  }
+
+  /**
+   * The remembered ID, as long as the entries it had are still stored. Once they were cleared, the ID
+   * says nothing about this row any more: another row may use it and have entries of its own.
+   */
+  rememberedId(row: object): string | undefined {
+    const last = this.#lastIds.get(row);
+    return last?.entries && this.#cells.get(last.id) === last.entries ? last.id : undefined;
   }
 
   // #endregion
 
   // #region Read Operations
+
+  /** Whether any cell is marked invalid. */
+  get hasAny(): boolean {
+    return this.#cells.size > 0;
+  }
 
   /**
    * Check if a specific cell is marked as invalid.
@@ -125,8 +163,7 @@ export class CellValidationManager {
    * @returns True if the row has at least one invalid cell
    */
   hasInvalidCells(rowId: string): boolean {
-    const rowInvalids = this.#cells.get(rowId);
-    return rowInvalids ? rowInvalids.size > 0 : false;
+    return this.#cells.has(rowId); // `clearInvalid` drops a row's map with its last field
   }
 
   /**

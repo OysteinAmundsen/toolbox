@@ -40,10 +40,10 @@ describe('CellValidationManager', () => {
       expect(manager.getInvalidMessage('row1', 'age')).toBe('');
     });
 
-    it('should call syncAttribute with invalid=true', () => {
+    it('should sync the row', () => {
       manager.setInvalid('row1', 'name', 'Required');
 
-      expect(syncFn).toHaveBeenCalledWith('row1', 'name', true);
+      expect(syncFn).toHaveBeenCalledExactlyOnceWith('row1');
     });
 
     it('should allow multiple invalid cells on the same row', () => {
@@ -83,13 +83,13 @@ describe('CellValidationManager', () => {
       expect(manager.isCellInvalid('row1', 'name')).toBe(false);
     });
 
-    it('should call syncAttribute with invalid=false', () => {
+    it('should sync the row', () => {
       manager.setInvalid('row1', 'name', 'Required');
       syncFn.mockClear();
 
       manager.clearInvalid('row1', 'name');
 
-      expect(syncFn).toHaveBeenCalledWith('row1', 'name', false);
+      expect(syncFn).toHaveBeenCalledExactlyOnceWith('row1');
     });
 
     it('should remove the row entry when its last field is cleared', () => {
@@ -110,7 +110,7 @@ describe('CellValidationManager', () => {
 
     it('should not throw when clearing a cell that is not invalid', () => {
       expect(() => manager.clearInvalid('row1', 'name')).not.toThrow();
-      expect(syncFn).toHaveBeenCalledWith('row1', 'name', false);
+      expect(syncFn).toHaveBeenCalledWith('row1');
     });
   });
 
@@ -132,16 +132,14 @@ describe('CellValidationManager', () => {
       expect(manager.isCellInvalid('row1', 'age')).toBe(false);
     });
 
-    it('should call syncAttribute for each cleared field', () => {
+    it('should sync the row once, however many fields it clears', () => {
       manager.setInvalid('row1', 'name', 'Required');
       manager.setInvalid('row1', 'email', 'Invalid');
       syncFn.mockClear();
 
       manager.clearRowInvalid('row1');
 
-      expect(syncFn).toHaveBeenCalledWith('row1', 'name', false);
-      expect(syncFn).toHaveBeenCalledWith('row1', 'email', false);
-      expect(syncFn).toHaveBeenCalledTimes(2);
+      expect(syncFn).toHaveBeenCalledExactlyOnceWith('row1');
     });
 
     it('should not affect other rows', () => {
@@ -177,16 +175,14 @@ describe('CellValidationManager', () => {
       expect(manager.hasInvalidCells('row2')).toBe(false);
     });
 
-    it('should call syncAttribute for every cleared field', () => {
+    it('should sync all rows once, however many cells it clears', () => {
       manager.setInvalid('row1', 'name', 'A');
       manager.setInvalid('row2', 'email', 'B');
       syncFn.mockClear();
 
       manager.clearAllInvalid();
 
-      expect(syncFn).toHaveBeenCalledWith('row1', 'name', false);
-      expect(syncFn).toHaveBeenCalledWith('row2', 'email', false);
-      expect(syncFn).toHaveBeenCalledTimes(2);
+      expect(syncFn).toHaveBeenCalledExactlyOnceWith();
     });
 
     it('should be a no-op when no cells are invalid', () => {
@@ -201,6 +197,28 @@ describe('CellValidationManager', () => {
 
   // #region Read Operations
 
+  describe('moveRow', () => {
+    it('should move all entries, on top of any the target has, and sync once', () => {
+      manager.setInvalid('row1', 'name', 'A');
+      manager.setInvalid('row1', 'email', 'B');
+      manager.setInvalid('row2', 'name', 'old');
+      manager.setInvalid('row2', 'age', 'C');
+      syncFn.mockClear();
+
+      manager.moveRow('row1', 'row2');
+
+      expect(manager.hasInvalidCells('row1')).toBe(false);
+      expect(Object.fromEntries(manager.getInvalidFields('row2'))).toEqual({ name: 'A', email: 'B', age: 'C' });
+      expect(syncFn).toHaveBeenCalledExactlyOnceWith();
+    });
+
+    it('should be a no-op for a row with no invalid cells', () => {
+      manager.moveRow('row1', 'row2');
+
+      expect(manager.hasAny).toBe(false);
+      expect(syncFn).not.toHaveBeenCalled();
+    });
+  });
   describe('isCellInvalid', () => {
     it('should return false for a cell that was never marked', () => {
       expect(manager.isCellInvalid('row1', 'name')).toBe(false);

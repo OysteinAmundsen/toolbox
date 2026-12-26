@@ -1257,6 +1257,7 @@ then press Enter or click away to see the events:
 
 Use `setInvalid()` in the `cell-commit` event to mark cells as invalid without canceling the edit.
 Invalid cells are highlighted with a red outline and can be styled with CSS custom properties.
+The marking belongs to the row ID and field, so it stays with its row through scrolling, sorting, inserts and new `rows`. It goes away when you clear it, when a later commit to that cell passes without `setInvalid()`, or when the row edit is reverted.
 
 Use `preventDefault()` in the `row-commit` event to reject the entire row if validation fails,
 reverting all changes to the original values.

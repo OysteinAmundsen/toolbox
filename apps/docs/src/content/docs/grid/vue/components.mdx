@@ -97,6 +97,8 @@ under its native name, with the original `CustomEvent` as the payload — for ex
 
 - `inheritAttrs` is `false`; unregistered attributes are forwarded to the inner
   `<tbw-grid>`. Registered feature attributes are consumed by the feature bridge.
+- Treat `rows` as immutable: assign a new array to update the grid. Row contents aren't
+  watched, so don't rely on in-place changes such as `rows.value.push(row)` to render.
 - When `getRowId` is configured and `rows` is replaced with a new array reference, the
   component diffs by value and calls `updateRows()` with source `'sync'` so unchanged
   rows are not marked dirty.

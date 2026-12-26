@@ -867,49 +867,45 @@ onBeforeUnmount(() => {
 // heavier ROWS phase (which rebuilds the row model and re-applies sort/filter).
 // Mirrors the React and Angular adapters.
 //
-// When Vue detects a deep mutation (newRows === oldRows — same array reference),
-// the grid objects already share the reference so values are current; we still
-// need to trigger a re-render via the normal rows setter.
-watch(
-  () => props.rows,
-  (newRows, oldRows) => {
-    const grid = gridRef.value;
-    if (!grid) return;
+// Rows are immutable input: assign a new array to update the grid. This must not
+// be a deep watch, which would traverse every row and field (#839). `length` is
+// watched so in-place adds and removes still reach a grid that holds a different
+// array: one mounted with empty rows, or one patched through updateRows() below.
+watch([() => props.rows, () => props.rows?.length] as const, ([newRows], [oldRows]) => {
+  const grid = gridRef.value;
+  if (!grid) return;
 
-    // Deep in-place mutation: Vue fired the watcher but newRows/oldRows are the
-    // same reference. Grid row objects are shared, so just trigger a re-render.
-    if (newRows === oldRows) {
-      grid.rows = newRows;
-      prevRowsSnapshot = newRows;
-      return;
-    }
-
-    // New array reference: attempt value-only diff.
-    const getId = mergedConfig.value?.getRowId as ((row: TRow) => string) | undefined;
-    const diff = getId ? computeRowDiff(newRows, prevRowsSnapshot, getId) : null;
-
-    if (diff !== null) {
-      if (diff.length > 0) {
-        // 'sync' source: authoritative host data, not a user edit — editing
-        // plugin skips dirty marking / undo history for it.
-        try {
-          grid.updateRows(diff, 'sync');
-        } catch {
-          // getRowId changed alongside rows (grid still resolving ids with the
-          // previous resolver) or an id vanished — fall back to a full replace.
-          grid.rows = newRows;
-        }
-      }
-      prevRowsSnapshot = newRows;
-      return;
-    }
-
-    // Structural change (adds/removes/reorder), no getRowId, or initial load — full replace.
+  // Same reference, different length. Core ignores this if it already holds the array.
+  if (newRows === oldRows) {
     grid.rows = newRows;
     prevRowsSnapshot = newRows;
-  },
-  { deep: true },
-);
+    return;
+  }
+
+  // New array reference: attempt value-only diff.
+  const getId = mergedConfig.value?.getRowId as ((row: TRow) => string) | undefined;
+  const diff = getId ? computeRowDiff(newRows, prevRowsSnapshot, getId) : null;
+
+  if (diff !== null) {
+    if (diff.length > 0) {
+      // 'sync' source: authoritative host data, not a user edit — editing
+      // plugin skips dirty marking / undo history for it.
+      try {
+        grid.updateRows(diff, 'sync');
+      } catch {
+        // getRowId changed alongside rows (grid still resolving ids with the
+        // previous resolver) or an id vanished — fall back to a full replace.
+        grid.rows = newRows;
+      }
+    }
+    prevRowsSnapshot = newRows;
+    return;
+  }
+
+  // Structural change (adds/removes/reorder), no getRowId, or initial load — full replace.
+  grid.rows = newRows;
+  prevRowsSnapshot = newRows;
+});
 
 watch(
   mergedConfig,

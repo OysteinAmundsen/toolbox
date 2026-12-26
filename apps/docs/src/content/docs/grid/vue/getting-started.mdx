@@ -580,8 +580,16 @@ Structural changes — rows added, removed, or **reordered**, or an ID appearing
 
 When `employees.value` is replaced with the same count and same IDs, the adapter calls `updateRows()` instead — selection stays.
 
-:::tip[Mutable reactive updates]
-If you mutate row properties directly (e.g. `employees.value[0].status = 'inactive'`), Vue's deep watcher still fires the adapter, which falls through to a full `grid.rows` assignment to trigger a re-render. The diff path only runs when the array reference itself changes.
+The diff compares row objects by reference, so give each changed row a new object as well as a new array:
+
+```typescript
+employees.value = employees.value.map((row) =>
+  row.id === id ? { ...row, status: 'inactive' } : row,
+);
+```
+
+:::caution[Don't mutate rows in place]
+`TbwGrid` doesn't watch row contents, even with a deep `ref`. `employees.value[0].status = 'inactive'` doesn't trigger a render, and `employees.value.push(row)` only renders in some cases, such as the first fill of an array that was empty on mount. Assign a new array, or call `updateRow()` / `applyTransaction()` on the grid element.
 :::
 
 ## Performance Tips

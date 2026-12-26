@@ -5,7 +5,6 @@
  */
 
 import { GridClasses } from '../../core/constants';
-import { aggregatorRegistry } from '../../core/internal/aggregators';
 import { announce, getA11yMessage } from '../../core/internal/aria';
 import { clearRowForRebuild } from '../../core/internal/row-teardown';
 import { isEditorKeyTarget } from '../shared/form-field-target';
@@ -41,6 +40,8 @@ import {
   computeRootOwners,
   expandAllGroups,
   findGroupDefinition,
+  getGroupAggregate,
+  getGroupAggregateFields,
   getGroupKeys,
   getGroupPath,
   getGroupRowCount,
@@ -759,7 +760,7 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
 
     const byRow = new Map<unknown, HierarchyNode>();
     for (const node of nodes) byRow.set(node.row, node);
-    return this.#nest(grouped, context.depth, (row) => byRow.get(row) ?? { row }, getGroupRowCount);
+    return this.#nest(grouped, context.depth, (row) => byRow.get(row) ?? { row });
   }
 
   /** @internal Hierarchy contributor hook */
@@ -873,13 +874,14 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
 
   /**
    * Re-nest a flat group model (visible rows only) into hierarchy nodes,
-   * creating the synthetic group-header row objects.
+   * creating the synthetic group-header row objects. `definitionOf` supplies a pre-defined
+   * group's server values, which are preferred over the loaded rows.
    */
   #nest(
     flat: RenderRow[],
     baseDepth: number,
     dataNode: (row: unknown) => HierarchyNode,
-    rowCount: (item: GroupRowModelItem) => number,
+    definitionOf?: (item: GroupRowModelItem) => GroupDefinition | undefined,
   ): HierarchyNode[] {
     this.#anyGroup = true;
     const roots: HierarchyNode[] = [];
@@ -892,6 +894,7 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
         continue;
       }
       const groupItem: GroupRowModelItem = baseDepth === 0 ? item : { ...item, depth: baseDepth + item.depth };
+      const definition = definitionOf?.(item);
       const row = {
         __isGroupRow: true,
         __groupKey: item.key,
@@ -899,7 +902,8 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
         __groupDepth: groupItem.depth,
         __groupRows: item.rows,
         __groupExpanded: item.expanded,
-        __groupRowCount: rowCount(item),
+        __groupRowCount: definition?.rowCount ?? getGroupRowCount(item),
+        __groupAggregates: definition?.aggregates,
         // Cache key for variable row height support - survives expand/collapse
         __rowCacheKey: `group:${item.key}`,
       };
@@ -1106,12 +1110,11 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
       groupRows: this.groupRowsMap,
       loadingGroups: this.loadingGroups,
     });
-    // Prefer the server-reported row count over the loaded rows.
     const groupNodes = this.#nest(
       grouped,
       baseDepth,
       (row) => ({ row }),
-      (item) => findGroupDefinition(groups, item.key)?.rowCount ?? item.rows.length,
+      (item) => findGroupDefinition(groups, item.key),
     );
     return interleaveRootNodes(slots, groupNodes, this.#rootIndexOf);
   }
@@ -1154,7 +1157,6 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
   private renderFullWidthGroupRow(row: any, rowEl: HTMLElement, handleToggle: () => void): void {
     const config = this.config;
     const aggregators = config.aggregators ?? {};
-    const groupRows = row.__groupRows ?? [];
 
     // Full-width mode: single spanning cell with toggle + label + count + aggregates
     const cell = document.createElement('div');
@@ -1180,15 +1182,15 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
       cell.appendChild(count);
     }
 
-    // Render aggregates if configured
-    const aggregatorEntries = Object.entries(aggregators);
-    if (aggregatorEntries.length > 0) {
+    // Render configured and server-computed aggregates
+    const aggregateFields = getGroupAggregateFields(row, aggregators, this.columns);
+    if (aggregateFields.size > 0) {
       const aggregatesContainer = document.createElement('span');
       aggregatesContainer.className = 'group-aggregates';
 
-      for (const [field, aggRef] of aggregatorEntries) {
+      for (const field of aggregateFields) {
         const col = this.columns.find((c) => c.field === field);
-        const result = aggregatorRegistry.run(aggRef, groupRows, field, col);
+        const result = getGroupAggregate(row, field, aggregators[field], col);
         if (result != null) {
           const aggSpan = document.createElement('span');
           aggSpan.className = 'group-aggregate';
@@ -1213,7 +1215,6 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
     const aggregators = config.aggregators ?? {};
     // Cells line up with the body grid template, which only has tracks for rendered columns.
     const columns = this.visibleColumns;
-    const groupRows = row.__groupRows ?? [];
 
     // Get grid template from the grid element
     const bodyEl = this.gridElement?.querySelector('.body') as HTMLElement | null;
@@ -1246,9 +1247,10 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
         cell.appendChild(this.createToggleButton(row.__groupExpanded, handleToggle));
 
         const label = document.createElement('span');
+        // Only a configured aggregator replaces the label: a server value alone must not hide the group's name.
         const firstColAgg = aggregators[col.field];
         if (firstColAgg) {
-          const aggResult = aggregatorRegistry.run(firstColAgg, groupRows, col.field, col);
+          const aggResult = getGroupAggregate(row, col.field, firstColAgg, col);
           label.textContent = aggResult != null ? String(aggResult) : String(row.__groupValue);
         } else {
           label.textContent = this.getGroupLabelText(row.__groupValue, row.__groupDepth || 0, row.__groupKey);
@@ -1258,18 +1260,13 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
         if (config.showRowCount !== false) {
           const count = document.createElement('span');
           count.className = GridClasses.GROUP_COUNT;
-          count.textContent = ` (${groupRows.length})`;
+          count.textContent = ` (${row.__groupRowCount ?? row.__groupRows?.length ?? 0})`;
           cell.appendChild(count);
         }
       } else {
-        // Other columns: run aggregator if defined
-        const aggRef = aggregators[col.field];
-        if (aggRef) {
-          const result = aggregatorRegistry.run(aggRef, groupRows, col.field, col);
-          cell.textContent = result != null ? String(result) : '';
-        } else {
-          cell.textContent = '';
-        }
+        // Other columns: server-computed aggregate, else run the aggregator if defined
+        const result = getGroupAggregate(row, col.field, aggregators[col.field], col);
+        cell.textContent = result != null ? String(result) : '';
       }
 
       rowEl.appendChild(cell);
@@ -1397,7 +1394,7 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
     const expanded = this.expandedKeys.has(key);
     const groupName = group?.value != null ? String(group.value) : key;
     if (expanded) {
-      const rowCount = group?.rows?.length ?? 0;
+      const rowCount = findGroupDefinition(activeGroups, key)?.rowCount ?? group?.rows?.length ?? 0;
       announce(this.gridElement, getA11yMessage(this.gridElement, 'groupExpanded', groupName, rowCount));
     } else {
       announce(this.gridElement, getA11yMessage(this.gridElement, 'groupCollapsed', groupName));

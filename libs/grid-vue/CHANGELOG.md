@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.7.1](https://github.com/OysteinAmundsen/toolbox/compare/grid-vue-2.7.0...grid-vue-2.7.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **grid-vue:** resolve column slots by element, not by field name ([#837](https://github.com/OysteinAmundsen/toolbox/issues/837)) ([#1051](https://github.com/OysteinAmundsen/toolbox/issues/1051)) ([de1cfc6](https://github.com/OysteinAmundsen/toolbox/commit/de1cfc6d9dec46026b2cdb6e551f85a76a025774))
+* **grid-vue:** stop deep-watching rows ([#839](https://github.com/OysteinAmundsen/toolbox/issues/839)) ([#1073](https://github.com/OysteinAmundsen/toolbox/issues/1073)) ([dd64b1b](https://github.com/OysteinAmundsen/toolbox/commit/dd64b1b42a64093ff803c029b8777bf659d5578b))
+
 ## [2.7.0](https://github.com/OysteinAmundsen/toolbox/compare/grid-vue-2.6.8...grid-vue-2.7.0) (2026-12-04)
 
 

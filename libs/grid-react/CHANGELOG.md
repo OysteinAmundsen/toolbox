@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.6.11](https://github.com/OysteinAmundsen/toolbox/compare/grid-react-2.6.10...grid-react-2.6.11) (2026-12-26)
+
+
+### Bug Fixes
+
+* **editing/pinned-columns:** keep light-DOM editable and pinned when columns are rebuilt ([#825](https://github.com/OysteinAmundsen/toolbox/issues/825)) ([#1070](https://github.com/OysteinAmundsen/toolbox/issues/1070)) ([3cca7c2](https://github.com/OysteinAmundsen/toolbox/commit/3cca7c2d9c665a4a1b9fda0a3d2c5a7ec6ed2627))
+
 ## [2.6.10](https://github.com/OysteinAmundsen/toolbox/compare/grid-react-2.6.9...grid-react-2.6.10) (2026-12-16)
 
 

@@ -88,6 +88,10 @@ new GroupingRowsPlugin({
 });
 ```
 
+For pre-defined groups, `GroupDefinition.aggregates` supplies server-computed values
+(see [Imperative API](#imperative-api-without-serverside)). They need no `aggregators` entry, and win over one
+for the same field, since an aggregator only sees the rows loaded so far.
+
 ## Events
 
 ### `group-toggle`
@@ -248,7 +252,8 @@ const grouping = grid.getPluginByName('groupingRows');
 
 // Provide groups programmatically
 grouping.setGroups([
-  { key: 'engineering', value: 'Engineering', rowCount: 150 },
+  // rowCount and aggregates are shown in the header, before and after the rows are loaded
+  { key: 'engineering', value: 'Engineering', rowCount: 150, aggregates: { salary: 12750000 } },
   { key: 'sales', value: 'Sales', rowCount: 89 },
 ]);
 

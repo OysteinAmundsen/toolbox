@@ -52,7 +52,15 @@ export interface GroupDefinition {
   rowCount?: number;
   /** Nested child groups for multi-level grouping. */
   children?: GroupDefinition[];
-  /** Server-computed aggregate values keyed by field name. */
+  /**
+   * Server-computed aggregate values keyed by field name, shown in the group header for fields
+   * that have a column. Full-width headers also show a field without a column when `aggregators`
+   * has an entry for it. A value listed here wins over that entry, which only sees the rows
+   * loaded so far; `null` shows no value.
+   *
+   * With `fullWidth: false`, the first column shows the group label unless `aggregators` has an
+   * entry for that column.
+   */
   aggregates?: Record<string, unknown>;
 }
 
@@ -183,7 +191,10 @@ export interface GroupingRowsConfig {
   showRowCount?: boolean;
   /** Indent width per depth level in pixels (default: 20) */
   indentWidth?: number;
-  /** Aggregators for group row cells by field name */
+  /**
+   * Aggregators for group row cells by field name. Pre-defined groups use the server's
+   * {@link GroupDefinition.aggregates} value instead when it lists the field.
+   */
   aggregators?: AggregatorMap;
   /** Custom format function for group label */
   formatLabel?: (value: any, depth: number, key: string) => string;

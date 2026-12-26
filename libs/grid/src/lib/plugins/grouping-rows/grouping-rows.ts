@@ -6,6 +6,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { aggregatorRegistry, type AggregatorRef } from '../../core/internal/aggregators';
+import type { ColumnConfig } from '../../core/types';
 import type { HierarchyNode } from '../hierarchy';
 import type { RowMoveQuery, RowMoveStep } from '../shared/row-move';
 import type {
@@ -511,6 +513,42 @@ export function findGroupDefinition(groups: GroupDefinition[], key: string): Gro
     if (found) return found;
   }
   return undefined;
+}
+
+/** The parts of a synthetic group-header row its aggregates are read from. */
+interface GroupAggregateSource {
+  __groupRows?: any[];
+  /** `GroupDefinition.aggregates` of a pre-defined group. */
+  __groupAggregates?: Record<string, unknown>;
+}
+
+/**
+ * A group header's aggregate for `field`. A server-computed value wins over running `ref`: the
+ * loaded rows are only part of the group (none until it is first expanded). A server `null` means
+ * "no value" and is not recomputed.
+ */
+export function getGroupAggregate(
+  row: GroupAggregateSource,
+  field: string,
+  ref: AggregatorRef | undefined,
+  column: ColumnConfig | undefined,
+): unknown {
+  const server = row.__groupAggregates;
+  if (server && Object.prototype.hasOwnProperty.call(server, field)) return server[field];
+  return aggregatorRegistry.run(ref, row.__groupRows ?? [], field, column);
+}
+
+/**
+ * Fields a full-width group header lists: the configured aggregators, then server-computed
+ * aggregates of other grid columns (server fields without a column have no label to show).
+ */
+export function getGroupAggregateFields(
+  row: GroupAggregateSource,
+  aggregators: Record<string, AggregatorRef>,
+  columns: readonly ColumnConfig[],
+): Set<string> {
+  const server = Object.keys(row.__groupAggregates ?? {});
+  return new Set([...Object.keys(aggregators), ...server.filter((field) => columns.some((c) => c.field === field))]);
 }
 // #endregion
 

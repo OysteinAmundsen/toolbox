@@ -800,6 +800,23 @@ const groups: GroupDefinition[] = [
 ];
 ```
 
+### Server-Computed Totals
+
+A group's rows are usually not loaded until it is expanded, so an aggregator cannot compute its total. Send the values with the group definition instead:
+
+```ts
+const groups: GroupDefinition[] = [
+  { key: 'engineering', value: 'Engineering', rowCount: 150, aggregates: { salary: 12750000 } },
+  { key: 'sales', value: 'Sales', rowCount: 89, aggregates: { salary: 5340000 } },
+];
+```
+
+- `rowCount` is the count shown in the header. Without it, the header counts the rows loaded directly for that group. Rows of nested groups are not added up, so give a group with `children` its own `rowCount` and `aggregates`.
+- `aggregates` values are shown for every field that has a column, with or without an `aggregators` entry. Full-width headers also show a field without a column when `aggregators` has an entry for it; other fields without a column are ignored. A value listed here wins over the aggregator for that field, and `null` shows no value.
+- With `fullWidth: false`, the first column shows the group label. Add an `aggregators` entry for that column to show its aggregate instead.
+
+This works the same for definitions returned by a ServerSide `getRows()`, passed to `setGroups()`, or set in the `groups` option.
+
 ## Plugin Compatibility
 
 :::caution[Incompatible Plugins]

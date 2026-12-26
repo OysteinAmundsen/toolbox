@@ -119,7 +119,7 @@ related: [build-and-deploy, grid-core]
 - REJECTED (#449): a pure-CSS hover "peek" (`overflow: visible; width: max-content; z-index`) — zero JS, but it moves layout on EVERY truncated cell the pointer crosses. Fails the project's non-intrusive bar.
 - `--tbw-cell-white-space: normal` is the documented opt-in for consumers who want wrapping instead of any truncation; it composes with virtualization because of the row observer above.
 - SC 1.4.10: the grid table itself uses the SC's explicit **data-table exception** (two-dimensional layout). Nothing else does — see grid-plugins-shell.md › tool-panel width clamp. There are NO viewport `@media` queries anywhere in grid CSS; reflow of the table is the ResponsivePlugin's element-width-driven card mode.
-- INVARIANT (#449): `GridDataAttrs.TRUNCATED` (`data-tbw-truncated`) is a HANDOVER CONTRACT, not a private flag. Anything that writes a cell `title` must clear it, or core reclaims the title on the next hover. Only known other writer: `EditingPlugin.#syncInvalidCellAttribute` (validation messages).
+- INVARIANT (#449): `GridDataAttrs.TRUNCATED` (`data-tbw-truncated`) is a HANDOVER CONTRACT, not a private flag. Anything that writes a cell `title` must clear it, or core reclaims the title on the next hover. Only known other writer: `EditingPlugin.#syncInvalidCells` (validation messages).
 
 ## wcag-conformance-report (#449)
 

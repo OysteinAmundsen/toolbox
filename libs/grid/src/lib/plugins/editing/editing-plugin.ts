@@ -31,6 +31,7 @@ import type {
 import { BaseGridPlugin, type CellClickEvent, type GridElement } from '../../core/plugin/base-plugin';
 import type { CellEditablePredicate, CommitCellValueContext } from '../../core/plugin/types';
 import type {
+  CellChangeDetail,
   ColumnConfig,
   ColumnInternal,
   GridHost,
@@ -332,6 +333,9 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    */
   #validation!: CellValidationManager;
 
+  /** Rendered cells carrying the invalid markers → the message each one shows. */
+  readonly #invalidMarks = new WeakMap<Element, string>();
+
   /**
    * In grid mode, tracks whether an input field is currently focused.
    * When true: arrow keys work within input (edit mode).
@@ -398,6 +402,11 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     return this.grid;
   }
 
+  /** Private alias, so the option name is not repeated in the bundle. */
+  get #tracksDirty(): boolean | undefined {
+    return this.config.dirtyTracking;
+  }
+
   // #endregion
 
   // #region Lifecycle
@@ -410,9 +419,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     const internalGrid = this.#internalGrid;
 
     // Initialize cell validation manager with DOM sync callback
-    this.#validation = new CellValidationManager((rowId, field, invalid) => {
-      this.#syncInvalidCellAttribute(rowId, field, invalid);
-    });
+    this.#validation = new CellValidationManager((rowId) => this.#syncInvalidRows(rowId));
 
     // Initialize editor injection deps (cached for all #injectEditor calls)
     this.#editorDeps = {
@@ -425,6 +432,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       // Row mode: editors survive their row moving to another index (#572), so the index
       // they captured at injection can be stale — both callbacks target the active edit row.
       commitCellValue: (ri, col, val, row) => this.#commitCellValue(this.#editorRow(ri), col, val, row),
+      writeField: (row, field, value) => this.#writeField(row, field, value),
       exitRowEdit: (ri, revert) => {
         ri = this.#editorRow(ri);
         if (ri !== -1) this.#exitRowEdit(ri, revert);
@@ -511,36 +519,31 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
         if (this.#activeEditRow === -1) return;
         const rowEl = internalGrid.findRenderedRowElement?.(this.#activeEditRow);
         if (!rowEl) return;
-        const path = (e.composedPath && e.composedPath()) || [];
-        if (path.includes(rowEl)) return;
+        if (e.composedPath().includes(rowEl)) return;
 
         // Check if click is inside a registered external focus container
         // (e.g., overlays, datepickers, dropdowns at <body> level).
         // Only check targets OUTSIDE the grid — clicks on other rows inside
         // the grid should still commit the active edit row.
-        const target = e.target as Node | null;
-        if (target && !this.gridElement.contains(target) && this.grid.containsFocus?.(target)) {
-          return;
-        }
-
+        //
         // ARIA-expanded fallback (#251): when the click target lives inside
         // an overlay declared by an open combobox/listbox in the active edit
         // row (aria-expanded="true" + aria-controls=<id>), treat it as part
         // of the editor. Covers Downshift / Headless UI / MUI Autocomplete
         // panels that opt out of registerExternalFocusContainer.
-        if (target && !this.gridElement.contains(target)) {
-          const rowEl = internalGrid.findRenderedRowElement?.(this.#activeEditRow);
-          if (rowEl && isInsideOpenAriaOverlay(target, rowEl)) return;
+        const target = e.target as Node | null;
+        if (
+          target &&
+          !this.gridElement.contains(target) &&
+          (this.grid.containsFocus?.(target) || isInsideOpenAriaOverlay(target, rowEl))
+        ) {
+          return;
         }
 
         if (shouldPreventEditClose(this.config, e)) return;
 
         // Delay exit to allow pending change/commit events to fire
-        queueMicrotask(() => {
-          if (this.#activeEditRow !== -1) {
-            this.#exitRowEdit(this.#activeEditRow, false);
-          }
-        });
+        queueMicrotask(() => this.commitActiveRowEdit());
       },
       { signal },
     );
@@ -557,10 +560,8 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
           if (this.#activeEditRow === -1) return;
 
           const related = e.relatedTarget as Node | null;
-          // If focus is going to an external container, that's fine
-          if (related && this.grid.containsFocus?.(related)) return;
-          // If focus is going to another element inside the grid, allow it
-          if (related && this.gridElement.contains(related)) return;
+          // Focus going to an external container or another element inside the grid is fine
+          if (related && (this.grid.containsFocus?.(related) || this.gridElement.contains(related))) return;
 
           // Focus left the grid entirely — reclaim it
           queueMicrotask(() => {
@@ -579,23 +580,22 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     this.gridElement.addEventListener(
       'cell-change',
       (e: Event) => {
-        const detail = (e as CustomEvent).detail as {
-          rowIndex: number;
-          field: string;
-          newValue: unknown;
-          source: string;
-        };
+        if (!this.isOwnTarget(e)) return;
+        const detail = (e as CustomEvent<CellChangeDetail<T>>).detail;
+        // Core applied this one itself: a field without a column, or a transaction.
+        // `rowId` is the ID before the whole update, which may change the ID more than once.
+        if (this.#validation.hasAny) {
+          this.#followRowId(detail.row, this.#validation.rememberedId(detail.row as object) ?? detail.rowId);
+        }
         // Only push updates from cascade/api sources — not from the editor's own commit
         if (detail.source === 'user') return;
-        const key = `${detail.rowIndex}:${detail.field}`;
-        const cb = this.#editorValueCallbacks.get(key);
-        if (cb) cb(detail.newValue);
+        this.#editorValueCallbacks.get(`${detail.rowIndex}:${detail.field}`)?.(detail.newValue);
       },
       { signal },
     );
 
     // --- Dirty tracking: listen for undo/redo events to re-evaluate dirty state ---
-    if (this.config.dirtyTracking) {
+    if (this.#tracksDirty) {
       type HistoryEdit = { rowIndex: number; rowId?: string };
       const handleUndoRedo = (e: Event) => {
         const action = (e as CustomEvent).detail?.action as
@@ -648,7 +648,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
   /** Lazily snapshot a non-new row before a programmatic or interactive write. */
   #captureRowBaseline(row: T): void {
-    if (!this.config.dirtyTracking) return;
+    if (!this.#tracksDirty) return;
     const rowId = this.#safeGetRowId(row);
     if (rowId != null && !this.#dirty.newRowIds.has(rowId)) this.#captureBaselines([row]);
   }
@@ -837,19 +837,16 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     const internalGrid = this.#internalGrid;
     internalGrid._isGridEditMode = false;
     this.gridElement.classList.remove('tbw-grid-mode');
-    this.#activeEditRow = -1;
-    this.#activeEditRowId = undefined;
-    this.#activeEditRowRef = undefined;
-    this.#activeEditField = null;
+    this.#resetActiveEdit();
     this.#rowEditSnapshots.clear();
     this.#dirty.clear();
+    this.clearAllInvalid();
     this.#editingCells.clear();
     this.#editorValueCallbacks.clear();
     this.#gridModeInputFocused = false;
     this.#gridModeEditLocked = false;
     this.#gridModeTabYielded = false;
     this.#gridModeCellSnapshot = null;
-    this.#singleCellEdit = false;
     this.#seedOwner = {};
     super.detach();
   }
@@ -940,7 +937,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       // Resolve the baseline owner BEFORE writing so a synced ID change still finds it.
       // A hierarchy plugin may name the nested row that owns a dotted write (its baseline
       // is shared by every ancestor snapshot) plus the remaining path segments.
-      const rowId = this.config.dirtyTracking ? this.#safeGetRowId(rowData) : undefined;
+      const rowId = this.#tracksDirty ? this.#safeGetRowId(rowData) : undefined;
       const owner =
         rowId == null
           ? undefined
@@ -951,8 +948,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
             });
       let target: T = owner?.row ?? rowData;
       const targetId = owner ? this.#safeGetRowId(target) : rowId;
-      writeCellField(rowData, ctx.field, ctx.newValue);
-      invalidateAccessorCache(rowData as object);
+      this.#writeField(rowData, ctx.field, ctx.newValue);
       if (targetId != null) {
         const value = ctx.newValue;
         this.#dirty.rebaselineCell(targetId, owner?.path ?? ctx.field, value, owner?.structural, target);
@@ -979,10 +975,9 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       // Undo/redo re-application: apply the value but DO NOT record a fresh
       // history entry or mark the row changed — the undo stack owns this change.
       // Recompute dirty so the row's changed flag reflects its baseline.
-      writeCellField(rowData, ctx.field, ctx.newValue);
-      invalidateAccessorCache(rowData as object);
+      this.#writeField(rowData, ctx.field, ctx.newValue);
       const rowId = this.#safeGetRowId(rowData);
-      if (rowId && this.config.dirtyTracking) {
+      if (rowId && this.#tracksDirty) {
         const dirty = this.#dirty.isRowDirty(rowId, rowData);
         if (!dirty) this.#dirty.changedRowIds.delete(rowId);
         this.#emitDirtyChange(rowId, rowData, dirty ? 'modified' : 'pristine');
@@ -1367,7 +1362,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    */
   #readTypeParams(typeEl: HTMLElement): Record<string, unknown> {
     const params: Record<string, unknown> = {};
-    for (const attr of Array.from(typeEl.attributes)) {
+    for (const attr of [...typeEl.attributes]) {
       if (!attr.name.startsWith('data-')) continue;
       const key = attr.name
         .slice(5)
@@ -1394,7 +1389,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     const effectiveConfig = internalGrid.effectiveConfig;
     if (!effectiveConfig) return;
 
-    const typeElements = Array.from(host.children).filter((el) => el.tagName.toLowerCase() === 'tbw-grid-type');
+    const typeElements = [...host.children].filter((el) => el.tagName.toLowerCase() === 'tbw-grid-type');
     if (!typeElements.length) return;
 
     const adapter = internalGrid.__frameworkAdapter;
@@ -1520,7 +1515,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    */
   override processRows(rows: readonly T[]): T[] {
     // --- Dirty tracking: capture baselines (first-write-wins) ---
-    if (this.config.dirtyTracking) this.#captureBaselines(this.sourceRows);
+    if (this.#tracksDirty) this.#captureBaselines(this.sourceRows);
 
     // --- Editing stability: swap in the in-progress row ---
     if (this.#activeEditRow === -1 || this.#isGridMode) return rows as T[];
@@ -1568,6 +1563,9 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    */
   override afterRender(): void {
     const internalGrid = this.#internalGrid;
+
+    // Custom rows (a plugin's `renderRow`) get no `afterRowRender`.
+    if (this.#validation.hasAny) this.#syncInvalidRows();
 
     // --- Editing stability: verify active edit row index ---
     // processRows already moved the index against the final rows; this is the
@@ -1630,9 +1628,8 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
       // Cell is visible but not in editing mode - reinject editor
       const rowData = internalGrid._rows[rowIndex];
-      const column = internalGrid._visibleColumns[colIndex];
-      if (rowData && column) {
-        this.#injectEditor(rowData, rowIndex, column, colIndex, cellEl, true);
+      if (rowData) {
+        this.#injectEditor(rowData, rowIndex, internalGrid._visibleColumns[colIndex], colIndex, cellEl, true);
       }
     }
   }
@@ -1657,8 +1654,9 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       const row = Number(key.slice(0, sep));
       return row >= start && row < end && fields.has(key.slice(sep + 1));
     };
-    for (const key of callbacks.keys()) if (!rendered(key)) callbacks.delete(key);
-    for (const key of cells) if (!rendered(key)) cells.delete(key);
+    for (const byCell of [callbacks, cells]) {
+      for (const key of byCell.keys()) if (!rendered(key)) byCell.delete(key);
+    }
   }
 
   /**
@@ -1714,7 +1712,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   }
 
   /**
-   * Apply dirty-tracking CSS classes to each rendered row.
+   * Re-apply the invalid-cell markers, then the dirty-tracking CSS classes, to each rendered row.
    *
    * - `tbw-cell-dirty` on individual cells whose value differs from baseline
    *   (applied on cell-commit, visible during editing)
@@ -1722,12 +1720,13 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    *   committed (edit-close without cancel)
    * - `tbw-row-new` when a row was inserted via `insertRow()` with no baseline
    *
-   * Only active when `dirtyTracking: true`.
+   * The classes are only applied when `dirtyTracking: true`.
    *
    * @internal Plugin API
    */
   override afterRowRender(context: AfterRowRenderContext): void {
-    if (!this.config.dirtyTracking) return;
+    if (this.#validation.hasAny) this.#syncInvalidCells(context.rowElement, this.#invalidKey(context.row as T));
+    if (!this.#tracksDirty) return;
 
     const rowId = this.#safeGetRowId(context.row as T);
     if (rowId == null) return;
@@ -1744,21 +1743,16 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     // Only run the per-cell loop when the row has a baseline — avoids
     // querySelectorAll on the hot path for rows without dirty tracking state.
     if (hasBaseline) {
-      const cells = el.querySelectorAll('.cell[data-field]');
-      for (let i = 0; i < cells.length; i++) {
-        const cell = cells[i] as HTMLElement;
+      el.querySelectorAll('.cell[data-field]').forEach((cell) => {
         const field = cell.getAttribute('data-field');
         if (field) {
           cell.classList.toggle('tbw-cell-dirty', this.#dirty.isCellDirty(rowId, context.row as T, field));
         }
-      }
+      });
     } else {
       // Clean up stale tbw-cell-dirty classes on recycled row elements
       // that previously displayed a dirty row but now show a pristine one.
-      const dirtyCells = el.querySelectorAll('.tbw-cell-dirty');
-      for (let i = 0; i < dirtyCells.length; i++) {
-        dirtyCells[i].classList.remove('tbw-cell-dirty');
-      }
+      el.querySelectorAll('.tbw-cell-dirty').forEach((cell) => cell.classList.remove('tbw-cell-dirty'));
     }
   }
 
@@ -1827,15 +1821,8 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    * @param rowIndex - Row index to check (will be converted to ID internally)
    */
   isRowChanged(rowIndex: number): boolean {
-    const internalGrid = this.#internalGrid;
-    const row = internalGrid._rows[rowIndex];
-    if (!row) return false;
-    try {
-      const rowId = internalGrid.getRowId?.(row);
-      return rowId ? this.#dirty.isRowChanged(rowId) : false;
-    } catch {
-      return false;
-    }
+    const rowId = this.#safeGetRowId(this.#internalGrid._rows[rowIndex] as T | undefined);
+    return rowId ? this.#dirty.isRowChanged(rowId) : false;
   }
 
   /**
@@ -1850,7 +1837,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
   /** Check if a row differs from its baseline. Requires `dirtyTracking: true`. */
   isDirty(rowId: string): boolean {
-    if (!this.config.dirtyTracking) return false;
+    if (!this.#tracksDirty) return false;
     if (this.#dirty.newRowIds.has(rowId)) return true;
     const row = this.#internalGrid._getSourceRowEntry(rowId)?.row as T | undefined;
     if (!row) return false;
@@ -1897,7 +1884,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
   /** Whether any row in the grid is dirty. */
   get dirty(): boolean {
-    if (!this.config.dirtyTracking) return false;
+    if (!this.#tracksDirty) return false;
     return this.#dirty.hasAnyDirty(this.#createSourceRowResolver());
   }
 
@@ -1908,7 +1895,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
   /** Re-snapshot baseline from current data (call after a successful save). */
   markAsPristine(rowId: string): void {
-    if (!this.config.dirtyTracking) return;
+    if (!this.#tracksDirty) return;
     const row = this.#internalGrid._getSourceRowEntry(rowId)?.row as T | undefined;
     if (!row) return;
     this.#dirty.markPristine(rowId, row, this.#activeEditRowId, this.#activeEditRowRef);
@@ -1923,7 +1910,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
   /** Mark a row as new (auto-called by `insertRow()` when dirty tracking is on). */
   markAsNew(rowId: string): void {
-    if (!this.config.dirtyTracking) return;
+    if (!this.#tracksDirty) return;
     this.#dirty.markNew(rowId);
     const row = this.#internalGrid._getSourceRowEntry(rowId)?.row as T | undefined;
     // `original` is intentionally undefined for new rows — emit directly
@@ -1939,7 +1926,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
   /** Mark a row as dirty after an external mutation that bypassed the editing pipeline. */
   markAsDirty(rowId: string): void {
-    if (!this.config.dirtyTracking) return;
+    if (!this.#tracksDirty) return;
     const row = this.#internalGrid._getSourceRowEntry(rowId)?.row as T | undefined;
     if (!row) return;
     this.#dirty.markDirty(rowId);
@@ -1948,25 +1935,25 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
   /** Mark all tracked rows as pristine (call after a batch save). */
   markAllPristine(): void {
-    if (!this.config.dirtyTracking) return;
+    if (!this.#tracksDirty) return;
     this.#dirty.markAllPristine(this.#createSourceRowResolver(), this.#activeEditRowId, this.#activeEditRowRef);
   }
 
   /** Get a deep clone of the original (baseline) row data. Returns `undefined` for new rows. */
   getOriginalRow(rowId: string): T | undefined {
-    if (!this.config.dirtyTracking) return undefined;
+    if (!this.#tracksDirty) return undefined;
     return this.#dirty.getOriginalRow(rowId);
   }
 
   /** Lightweight check for whether a baseline exists (no cloning). */
   hasBaseline(rowId: string): boolean {
-    if (!this.config.dirtyTracking) return false;
+    if (!this.#tracksDirty) return false;
     return this.#dirty.hasBaseline(rowId);
   }
 
   /** Get all dirty rows with their original and current data. */
   getDirtyRows(): DirtyRowEntry<T>[] {
-    if (!this.config.dirtyTracking) return [];
+    if (!this.#tracksDirty) return [];
     return this.#dirty.getDirtyRows(this.#createSourceRowResolver());
   }
 
@@ -1974,7 +1961,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    * Get IDs of all dirty rows.
    */
   get dirtyRowIds(): string[] {
-    if (!this.config.dirtyTracking) return [];
+    if (!this.#tracksDirty) return [];
     return this.#dirty.getDirtyRowIds(this.#createSourceRowResolver());
   }
 
@@ -1985,7 +1972,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    * @param rowId - Row ID (from `getRowId`)
    */
   revertRow(rowId: string): void {
-    if (!this.config.dirtyTracking) return;
+    if (!this.#tracksDirty) return;
     const row = this.#internalGrid._getSourceRowEntry(rowId)?.row as T | undefined;
     if (!row) return;
     this.#internalGrid.__sortEpoch = undefined;
@@ -2001,7 +1988,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    * Revert all dirty rows to their baseline values and re-render.
    */
   revertAll(): void {
-    if (!this.config.dirtyTracking) return;
+    if (!this.#tracksDirty) return;
     const internalGrid = this.#internalGrid;
     internalGrid.__sortEpoch = undefined;
     const resolveRow = this.#createSourceRowResolver();
@@ -2052,7 +2039,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
   /** Clear the invalid state for a specific cell. */
   clearInvalid(rowId: string, field: string): void {
-    this.#validation.clearInvalid(rowId, field);
+    if (this.isCellInvalid(rowId, field)) this.#validation.clearInvalid(rowId, field);
   }
 
   /** Clear all invalid cells for a specific row. */
@@ -2162,7 +2149,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     this.#startRowEdit(rowIndex, rowData);
 
     // Enter edit mode on all editable cells
-    Array.from(rowEl.children).forEach((cell, i) => {
+    [...rowEl.children].forEach((cell, i) => {
       const col = internalGrid._visibleColumns[i];
       if (col && this.#isCellEditable(col as ColumnConfig<T>, rowData as T)) {
         const cellEl = cell as HTMLElement;
@@ -2281,6 +2268,29 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     this.#gridModeEditLocked = true;
   }
 
+  /** The ID the row's invalid entries are keyed by: its own, or its last one while it has none. */
+  #invalidKey(row: T): string | undefined {
+    return this.#safeGetRowId(row) ?? this.#validation.rememberedId(row as object);
+  }
+
+  /** Write a field in place; the row's invalid entries follow a write that changes its ID. */
+  #writeField(row: T, field: string, value: unknown): void {
+    const { hasAny } = this.#validation;
+    const previousId = hasAny ? this.#invalidKey(row) : undefined;
+    writeCellField(row, field, value);
+    invalidateAccessorCache(row as object);
+    if (hasAny) this.#followRowId(row, previousId);
+  }
+
+  /** Move the row's invalid entries from `previousId` to its current ID, if it has one. */
+  #followRowId(row: T, previousId: string | undefined): void {
+    const id = this.#safeGetRowId(row);
+    if (id != null && id !== previousId) {
+      this.getInvalidFields(previousId as string).forEach((message, field) => this.setInvalid(id, field, message));
+      this.clearRowInvalid(previousId as string);
+    }
+    this.#validation.rememberId(row as object, (id ?? previousId) as string);
+  }
   /**
    * Restore a row to its snapshot values and clear all per-row dirty
    * bookkeeping. Called both from the explicit-revert path and from the
@@ -2289,50 +2299,67 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
   #revertRowFromSnapshot(rowId: string | undefined, current: T, snapshot: T | undefined, rowIndex?: number): void {
     if (!snapshot) return;
     this.#internalGrid.__sortEpoch = undefined;
+    // The session may have changed the ID, and the entries with it.
+    this.clearRowInvalid(this.#invalidKey(current) as string);
+    this.clearRowInvalid(rowId as string);
     restoreRowSnapshot(current, snapshot);
     invalidateAccessorCache(current as object);
     if (rowId) {
       this.#dirty.changedRowIds.delete(rowId);
       this.#dirty.committedDirtyRowIds.delete(rowId);
-      this.clearRowInvalid(rowId);
     }
     this.emitPluginEvent('cell-edit-reverted', { rowId, rowIndex, row: current, scope: 'session' });
   }
 
+  /** Project the invalid state onto the rendered rows: all of them, or those that `rowId` may concern. */
+  #syncInvalidRows(rowId?: string): void {
+    const { _rowPool, _virtualization } = this.#internalGrid;
+    // Nothing invalid left: sweep every row, because `getRowId` or the row's ID may have changed
+    // since the marker was written.
+    const all = rowId == null || !this.#validation.hasAny;
+    // Print parks the edit row outside the pool.
+    _rowPool.concat(_virtualization.parkedRow ?? []).forEach((el) => {
+      const key = this.#invalidKey(el.__rowDataRef as T);
+      if (all || key == null || key === rowId) this.#syncInvalidCells(el, key);
+    });
+  }
+
   /**
-   * Sync the data-invalid attribute on a cell element.
-   * Used as the DOM callback for CellValidationManager.
+   * Project the invalid state of row `rowId` onto the cells of the element rendering it.
+   *
+   * Runs per rendered row (not in `afterCellRender`, which core skips for external views and cells
+   * holding an editor): pooled cells are re-bound to other rows, so the markers must follow the
+   * row, not the element (#757).
    */
-  #syncInvalidCellAttribute(rowId: string, field: string, invalid: boolean): void {
-    const internalGrid = this.#internalGrid;
-    const colIndex = internalGrid._visibleColumns?.findIndex((c) => c.field === field);
-    if (colIndex === -1 || colIndex === undefined) return;
-
-    // Find the row element by rowId
-    const rows = internalGrid._rows;
-    const rowIndex = rows?.findIndex((r) => this.#safeGetRowId(r as T) === rowId);
-    if (rowIndex === -1 || rowIndex === undefined) return;
-
-    const cellEl = this.#getCell(rowIndex, colIndex);
-    if (!cellEl) return;
-
-    if (invalid) {
-      cellEl.setAttribute('data-invalid', 'true');
+  #syncInvalidCells(rowEl: HTMLElement, rowId: string | undefined): void {
+    const marks = this.#invalidMarks;
+    // Descendants, not children: a custom row may wrap its cells.
+    rowEl.querySelectorAll<HTMLElement>('.cell').forEach((cell) => {
+      const shown = marks.get(cell);
+      // A missing ID or field matches no entry.
+      const message = this.#validation.getInvalidMessage(rowId as string, cell.dataset.field as string);
+      // The ownership check (a nested grid's cells match too) is left for the few cells that get here.
+      if ((shown ?? message) == null || !this.isOwnTarget(cell)) return;
+      // Only drop a title written here: a renderer may already have set its own for the new row.
+      if (shown !== message && cell.title === shown) cell.removeAttribute('title');
+      if (message == null) {
+        marks.delete(cell);
+        delete cell.dataset.invalid;
+        cell.removeAttribute('aria-invalid');
+        return;
+      }
+      marks.set(cell, message);
+      cell.dataset.invalid = 'true';
       // `data-invalid` is styling only; `aria-invalid` is what actually reaches a
       // screen reader (SC 3.3.1 Error Identification).
-      cellEl.setAttribute('aria-invalid', 'true');
-      const message = this.#validation.getInvalidMessage(rowId, field);
+      cell.setAttribute('aria-invalid', 'true');
       if (message) {
-        cellEl.setAttribute('title', message);
+        cell.title = message;
         // Hand the title over: core would otherwise reclaim it as its own
         // truncation tooltip on the next hover and overwrite the message.
-        cellEl.removeAttribute(GridDataAttrs.TRUNCATED);
+        cell.removeAttribute(GridDataAttrs.TRUNCATED);
       }
-    } else {
-      cellEl.removeAttribute('data-invalid');
-      cellEl.removeAttribute('aria-invalid');
-      cellEl.removeAttribute('title');
-    }
+    });
   }
 
   /**
@@ -2356,18 +2383,12 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     this.#activeEditRow = newIndex;
 
     // Migrate #editingCells keys ("rowIndex:field")
-    const migratedCells = new Set<string>();
     const prefix = `${oldIndex}:`;
-    for (const cellKey of this.#editingCells) {
-      if (cellKey.startsWith(prefix)) {
-        migratedCells.add(`${newIndex}:${cellKey.substring(prefix.length)}`);
-      } else {
-        migratedCells.add(cellKey);
+    for (const key of [...this.#editingCells]) {
+      if (key.startsWith(prefix)) {
+        this.#editingCells.delete(key);
+        this.#editingCells.add(`${newIndex}:${key.substring(prefix.length)}`);
       }
-    }
-    this.#editingCells.clear();
-    for (const key of migratedCells) {
-      this.#editingCells.add(key);
     }
 
     // Migrate #rowEditSnapshots key
@@ -2378,15 +2399,11 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     }
 
     // Migrate #editorValueCallbacks keys ("rowIndex:field")
-    const updates: [string, (newValue: unknown) => void][] = [];
-    for (const [key, cb] of this.#editorValueCallbacks) {
+    for (const [key, cb] of [...this.#editorValueCallbacks]) {
       if (key.startsWith(prefix)) {
-        updates.push([`${newIndex}:${key.substring(prefix.length)}`, cb]);
         this.#editorValueCallbacks.delete(key);
+        this.#editorValueCallbacks.set(`${newIndex}:${key.substring(prefix.length)}`, cb);
       }
-    }
-    for (const [key, cb] of updates) {
-      this.#editorValueCallbacks.set(key, cb);
     }
 
     // Sync the grid's rendering state so rows.ts checks the correct index
@@ -2428,8 +2445,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     const rowData = internalGrid._rows?.[snapshot.rowIndex];
     if (rowData) {
       internalGrid.__sortEpoch = undefined;
-      writeCellField(rowData, snapshot.field, snapshot.value);
-      invalidateAccessorCache(rowData as object);
+      this.#writeField(rowData as T, snapshot.field, snapshot.value);
       this.emitPluginEvent('cell-edit-reverted', {
         rowId: this.#safeGetRowId(rowData as T),
         rowIndex: snapshot.rowIndex,
@@ -2444,9 +2460,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     // reverted value instead of the user's typed text. This makes the
     // blur-commit a no-op (oldValue === newValue) and prevents it from
     // overwriting the revert.
-    const callbackKey = `${snapshot.rowIndex}:${snapshot.field}`;
-    const cb = this.#editorValueCallbacks.get(callbackKey);
-    if (cb) cb(snapshot.value);
+    this.#editorValueCallbacks.get(`${snapshot.rowIndex}:${snapshot.field}`)?.(snapshot.value);
 
     // Notify framework adapters to revert FormControls. colIndex is resolved now: a column window
     // move since the snapshot re-indexes the rendered columns (#640).
@@ -2465,7 +2479,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (rowData) {
       const rowId = this.#safeGetRowId(rowData as T);
       if (rowId) {
-        if (this.config.dirtyTracking) {
+        if (this.#tracksDirty) {
           // With dirty tracking, only remove if the row has no other dirty cells
           if (!this.#dirty.isRowDirty(rowId, rowData as T)) {
             this.#dirty.changedRowIds.delete(rowId);
@@ -2818,7 +2832,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     }
 
     // Mark row as committed-dirty if it has actual changes vs baseline
-    if (rowId && this.config.dirtyTracking) {
+    if (rowId && this.#tracksDirty) {
       if (this.#dirty.isRowDirty(rowId, current)) {
         this.#dirty.committedDirtyRowIds.add(rowId);
       } else {
@@ -2842,23 +2856,22 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    */
   #clearRowEditState(rowIndex: number): void {
     this.#rowEditSnapshots.delete(rowIndex);
+    this.#resetActiveEdit();
+    this.#syncGridEditState();
+
+    for (const byCell of [this.#editingCells, this.#editorValueCallbacks]) {
+      for (const cellKey of byCell.keys()) {
+        if (cellKey.startsWith(`${rowIndex}:`)) byCell.delete(cellKey);
+      }
+    }
+  }
+
+  #resetActiveEdit(): void {
     this.#activeEditRow = -1;
     this.#activeEditRowId = undefined;
     this.#activeEditRowRef = undefined;
     this.#activeEditField = null;
     this.#singleCellEdit = false;
-    this.#syncGridEditState();
-
-    for (const cellKey of this.#editingCells) {
-      if (cellKey.startsWith(`${rowIndex}:`)) {
-        this.#editingCells.delete(cellKey);
-      }
-    }
-    for (const callbackKey of this.#editorValueCallbacks.keys()) {
-      if (callbackKey.startsWith(`${rowIndex}:`)) {
-        this.#editorValueCallbacks.delete(callbackKey);
-      }
-    }
   }
 
   /**
@@ -2934,13 +2947,18 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     // Track whether setInvalid was called during event handling
     let invalidWasSet = false;
 
-    // Create setInvalid callback for validation (noop if row has no ID)
-    const setInvalid = rowId
-      ? (message?: string) => {
-          invalidWasSet = true;
-          this.setInvalid(rowId!, field, message ?? '');
-        }
-      : () => {}; // eslint-disable-line @typescript-eslint/no-empty-function
+    // Create setInvalid callback for validation (noop if row never had an ID)
+    const startKey = this.#invalidKey(rowData);
+    const setInvalid =
+      startKey != null
+        ? (message?: string) => {
+            invalidWasSet = true;
+            // Resolved again: the handler may have changed the row's ID by now.
+            const key = this.#invalidKey(rowData) ?? startKey;
+            this.setInvalid(key, field, message ?? '');
+            this.#validation.rememberId(rowData as object, key);
+          }
+        : () => {}; // eslint-disable-line @typescript-eslint/no-empty-function
 
     // Emit cancelable event BEFORE applying the value.
     //
@@ -2989,9 +3007,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
 
     // Clear any previous invalid state for this cell ONLY if setInvalid wasn't called
     // (if setInvalid was called, the handler wants it to remain invalid)
-    if (rowId && !invalidWasSet && this.isCellInvalid(rowId, field)) {
-      this.clearInvalid(rowId, field);
-    }
+    if (!invalidWasSet && this.#validation.hasAny) this.clearInvalid(this.#invalidKey(rowData) as string, field);
 
     // Apply the value and mark row as changed.
     // Whole-row invalidation (not per-`field`): `field` here is this column's
@@ -2999,15 +3015,14 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     // being cached under their own `column.field`. Per-field invalidation would
     // refresh only this column and leave those dependent columns stale.
     this.#internalGrid.__sortEpoch = undefined;
-    writeCellField(rowData, field, newValue);
-    invalidateAccessorCache(rowData as object);
+    this.#writeField(rowData, field, newValue);
     if (rowId) {
       this.#dirty.changedRowIds.add(rowId);
     }
     this.#syncGridEditState();
 
     // Emit dirty-change event if dirty tracking is enabled
-    if (this.config.dirtyTracking && rowId) {
+    if (this.#tracksDirty && rowId) {
       const dirty = this.#dirty.isRowDirty(rowId, rowData);
       this.#emitDirtyChange(rowId, rowData, dirty ? 'modified' : 'pristine');
     }
@@ -3022,10 +3037,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     });
 
     // Mark the row visually as changed (animation happens when row edit closes)
-    const rowEl = internalGrid.findRenderedRowElement?.(rowIndex);
-    if (rowEl) {
-      rowEl.classList.add('changed');
-    }
+    internalGrid.findRenderedRowElement?.(rowIndex)?.classList.add('changed');
   }
 
   /**
@@ -3054,9 +3066,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
         const colIdx = internalGrid._focusCol;
         const rowEl = internalGrid.findRenderedRowElement?.(rowIdx);
         if (rowEl) {
-          Array.from(internalGrid._bodyEl.querySelectorAll('.cell-focus')).forEach((el) =>
-            el.classList.remove('cell-focus'),
-          );
+          internalGrid._bodyEl.querySelectorAll('.cell-focus').forEach((el) => el.classList.remove('cell-focus'));
           const cell = rowEl.querySelector(`.cell[data-row="${rowIdx}"][data-col="${colIdx}"]`) as HTMLElement | null;
           if (cell) {
             cell.classList.add('cell-focus');

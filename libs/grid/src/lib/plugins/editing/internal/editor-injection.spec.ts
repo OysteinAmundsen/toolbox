@@ -16,6 +16,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setCellLoadingState } from '../../../core/internal/loading';
 import type { ColumnConfig, ColumnInternal } from '../../../core/types';
+import { writeCellField } from '../../../core/internal/value-accessor';
 import { injectEditor, type EditorInjectionDeps } from './editor-injection';
 
 // #region Helpers
@@ -38,6 +39,7 @@ function createDeps<T = Record<string, unknown>>(
     editorValueCallbacks: new Map(),
     isEditSessionActive: () => true,
     commitCellValue: vi.fn(),
+    writeField: (row, field, value) => writeCellField(row, field, value),
     exitRowEdit: vi.fn(),
     ...overrides,
   };

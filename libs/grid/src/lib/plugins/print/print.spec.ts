@@ -555,6 +555,44 @@ describe('PrintPlugin', () => {
       },
     );
 
+    it('clears the invalid marker of a parked row that validates while printing (#757)', async () => {
+      const editing = new EditingPlugin({ editOn: 'dblclick' });
+      const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+      const grid = await mount(rowsOf(10), [editing, print], editableColumns);
+      editing.setInvalid('8', 'name', 'bad');
+      editing.beginBulkEdit(8);
+      await nextFrame(2);
+      const marked = () => grid.querySelectorAll('.data-grid-row [aria-invalid]').length;
+      expect(marked()).toBe(1);
+
+      await printWith(print, () => editing.clearInvalid('8', 'name'));
+
+      expect(marked()).toBe(0);
+    });
+
+    it('clears the invalid marker of a parked row that lost its ID while another row stays invalid (#757)', async () => {
+      const editing = new EditingPlugin({ editOn: 'dblclick' });
+      const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });
+      const grid = await mount(rowsOf(10), [editing, print], editableColumns);
+      grid.gridConfig = { ...grid.gridConfig, getRowId: undefined }; // the `id` field, so a row can lose its ID
+      await nextFrame(2);
+      editing.setInvalid('0', 'name', 'other');
+      editing.setInvalid('8', 'name', 'bad');
+      editing.beginBulkEdit(8);
+      await nextFrame(2);
+      const titles = () =>
+        [...grid.querySelectorAll<HTMLElement>('.data-grid-row [aria-invalid]')].map((el) => el.title);
+      let whileParked: string[] = [];
+
+      await printWith(print, () => {
+        grid.updateRow('8', { id: undefined });
+        editing.clearInvalid('8', 'name');
+        whileParked = titles();
+      });
+
+      expect(whileParked).toEqual(['other']);
+    });
+
     it('ends the edit normally when the parked row is removed while printing', async () => {
       const editing = new EditingPlugin({ editOn: 'dblclick' });
       const print = new PrintPlugin({ maxRows: 3, warnThreshold: 0 });

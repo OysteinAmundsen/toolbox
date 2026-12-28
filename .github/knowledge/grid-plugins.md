@@ -62,7 +62,7 @@ related:
 | `afterCellRender` | per-cell     | cell styling, badges                     | void             |
 | `afterRowRender`  | per-row      | row styling, ARIA                        | void             |
 | `afterRender`     | STYLE        | full DOM queries, event listeners        | void             |
-| `onScrollRender`  | scroll-reuse | reapply visual state to recycled DOM     | void             |
+| `onScrollRender`  | window moved | reapply visual state to recycled DOM     | void             |
 
 - INVARIANT: `windowColumns` runs on a `_visibleColumns` cache miss. A window move re-windows WITHOUT `processColumns` (HEADER flush, PR #639), so cell-decoration state a plugin derives per window (GroupingColumns `group-end`, Pivot pin plan) must key on the `visibleColumns` array identity, never be written in `processColumns`. `processColumns` MUST be idempotent on its OWN output (each COLUMNS pass re-seeds `#baseColumns`): rebuild an injected column in place by field, keeping runtime state (RowDragDrop: pin, #603). Column-REPLACING plugins must cache their source columns in `orderColumns` (full list) to restore them (Pivot, #605).
 

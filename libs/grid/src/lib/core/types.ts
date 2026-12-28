@@ -472,6 +472,8 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
     hasAfterCellRenderHook(): boolean;
     afterRowRender(context: AfterRowRenderContext): void;
     hasAfterRowRenderHook(): boolean;
+    /** Let plugins repaint recycled rows after a non-force refresh moved the virtual window. */
+    onScrollRender(): void;
     /** Scroll-boundary offsets plugins paint over the scroll area (pinned columns, sticky rows). */
     getHorizontalScrollOffsets(
       rowEl?: HTMLElement,

@@ -5426,11 +5426,10 @@ describe('EditingPlugin', () => {
         expect(markedRows()).toEqual(['r1:bad']);
       });
 
-      it('when keyboard navigation moves the window, which runs no scroll or render hook', async () => {
+      it('when a non-force refresh moves the window and only the row hooks run', async () => {
         const plugin = await setupRows(500);
         plugin.setInvalid('r1', 'name', 'bad');
 
-        // What `ensureCellVisible` does; happy-dom has no layout, so real keys do not scroll.
         grid._virtualization.container.scrollTop = 200 * grid._virtualization.rowHeight;
         grid.refreshVirtualWindow(false);
 

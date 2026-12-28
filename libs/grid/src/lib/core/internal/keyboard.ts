@@ -24,7 +24,7 @@ function isFormField(el: HTMLElement | null): boolean {
 
 /** True while a row-scoped edit session is active. */
 function isRowEditing(grid: GridHost): boolean {
-  return grid._activeEditRows !== undefined && grid._activeEditRows !== -1;
+  return (grid._activeEditRows ?? -1) !== -1;
 }
 
 // #region Keyboard Handler
@@ -509,7 +509,7 @@ export function ensureCellVisible(grid: GridHost, options?: EnsureCellVisibleOpt
 
   const isEditing = isRowEditing(grid) || !!grid._isGridEditMode;
   // Skip refreshVirtualWindow when in edit mode to avoid wiping editors
-  if (!isEditing) grid.refreshVirtualWindow(false);
+  const windowChanged = !isEditing && grid.refreshVirtualWindow(false);
 
   clearCellFocus(grid._bodyEl);
   // Clear previous aria-selected markers on own rows/cells only — a nested grid
@@ -521,6 +521,10 @@ export function ensureCellVisible(grid: GridHost, options?: EnsureCellVisibleOpt
     .forEach((el) => {
       el.setAttribute('aria-selected', 'false');
     });
+
+  // The scroll event that follows finds the window up to date, so plugins must repaint recycled
+  // rows here: after the wipe above (it would undo Selection's marks), before the focus marker (#1077).
+  if (windowChanged) grid._pluginManager?.onScrollRender();
 
   const focused = findFocusedCell(grid);
   if (!focused) return;

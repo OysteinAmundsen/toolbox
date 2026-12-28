@@ -283,6 +283,19 @@ describe('changing fitMode at runtime (#1069)', () => {
       expect(template(grid)).toBe('1fr 1fr 1fr');
     });
 
+    it('stretches again after a resize in stretch mode and a reset in fixed mode', async () => {
+      const grid = await mount({ columns, fitMode: 'stretch' });
+      grid._resizeController.setColumnWidth(0, 222);
+      await setFitMode(grid, 'fixed');
+      expect(template(grid)).toBe('222px 80px 80px');
+
+      grid._resizeController.resetColumn(0);
+      expect(template(grid)).toBe('80px 80px 80px');
+
+      await setFitMode(grid, 'stretch');
+      expect(template(grid)).toBe('1fr 1fr 1fr');
+    });
+
     it('keeps a width the user chose, even one equal to the default', async () => {
       const grid = await mount({ columns, fitMode: 'fixed' });
       grid._resizeController.setColumnWidth(0, 80);

@@ -13,11 +13,9 @@ const FALLBACK_MIN_WIDTH = 40;
  */
 const DOUBLE_CLICK_WINDOW_MS = 300;
 
-/** Smallest width a column may be resized to, drag or click alike. */
-function minWidthFor(col: ColumnInternal | undefined): number {
-  return typeof col?.minWidth === 'number' && Number.isFinite(col.minWidth) && col.minWidth > 0
-    ? col.minWidth
-    : FALLBACK_MIN_WIDTH;
+/** Resolve a positive minimum for resizing or a fixed-mode reset. */
+function minWidthFor(col: ColumnInternal | undefined, fallback = FALLBACK_MIN_WIDTH): number {
+  return typeof col?.minWidth === 'number' && Number.isFinite(col.minWidth) && col.minWidth > 0 ? col.minWidth : fallback;
 }
 
 /**
@@ -316,10 +314,12 @@ export function createResizeController(grid: GridHost): ResizeController {
     const replayHeader = pendingTapTimer !== null || pendingTapReplayFrame !== null;
     cancelPendingTap();
 
-    // Reset to original configured width (or undefined for auto-sizing)
+    // A reset updates the template in place, without a config merge to restore fixed widths.
     col.__userResized = false;
     col.__renderedWidth = undefined;
-    col.width = col.__originalWidth;
+    col.width =
+      col.__originalWidth ??
+      (grid.effectiveConfig?.fitMode === 'fixed' ? (col.__defaultWidth = minWidthFor(col, 80)) : undefined);
 
     grid.updateTemplate?.();
     grid.requestStateChange?.();

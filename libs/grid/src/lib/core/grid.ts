@@ -592,26 +592,6 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
   declare __windowEpoch?: number;
   __didInitialAutoSize = false;
 
-  /** Light DOM columns cache - delegates to ConfigManager */
-  get __lightDomColumnsCache(): ColumnInternal[] | undefined {
-    return this.#configManager?.lightDomColumnsCache as ColumnInternal[] | undefined;
-  }
-  set __lightDomColumnsCache(value: ColumnInternal[] | undefined) {
-    if (this.#configManager) {
-      this.#configManager.lightDomColumnsCache = value as ColumnInternal<T>[] | undefined;
-    }
-  }
-
-  /** Original column nodes - delegates to ConfigManager */
-  get __originalColumnNodes(): HTMLElement[] | undefined {
-    return this.#configManager?.originalColumnNodes;
-  }
-  set __originalColumnNodes(value: HTMLElement[] | undefined) {
-    if (this.#configManager) {
-      this.#configManager.originalColumnNodes = value;
-    }
-  }
-
   declare __sortEpoch?: number;
 
   /**
@@ -2338,6 +2318,10 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
   /** @internal Process columns through plugins (COLUMNS phase). */
   _schedulerProcessColumns(): void {
     this.#processColumns();
+    this.#configManager.restoreGeneratedWidths();
+    this.#configManager.columnsReplaced = this.query<boolean>('columns:is-replaced', undefined).includes(true);
+    // A plugin just restored the columns it had replaced: apply the light-DOM change that waited (#1050).
+    if (this.#configManager.lightDomPending) this.#scheduler.requestPhase(RenderPhase.COLUMNS);
   }
 
   /** @internal Rebuild row model through plugins (ROWS phase). */

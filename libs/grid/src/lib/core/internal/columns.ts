@@ -2,6 +2,7 @@ import type { ColumnConfig, ColumnInternal, GridHost } from '../types';
 import { FitModeEnum } from '../types';
 import { parseColumnShorthand } from './column-shorthand';
 import { INVALID_COLUMN_WIDTH, warnDiagnostic } from './diagnostics';
+import { isOwnTarget } from './utils';
 
 // #region Light DOM Parsing
 /** Global DataGridElement class (may or may not be registered) */
@@ -32,10 +33,13 @@ function getOrderedAdapters(
 
 /**
  * Parse `<tbw-grid-column>` elements from the host light DOM into column config objects,
- * capturing template elements for later cloning / compilation.
+ * capturing template elements for later cloning / compilation. Columns of a grid nested in
+ * a cell or detail panel belong to that grid and are skipped.
  */
 export function parseLightDomColumns(host: HTMLElement): ColumnInternal[] {
-  const domColumns = Array.from(host.querySelectorAll('tbw-grid-column')) as HTMLElement[];
+  const domColumns = Array.from(host.querySelectorAll<HTMLElement>('tbw-grid-column')).filter((el) =>
+    isOwnTarget(host, el),
+  );
   return domColumns
     .map((el) => {
       const rawField = el.getAttribute('field') || '';
@@ -476,6 +480,62 @@ export function mergeColumns(
   const remainingFields = Object.keys(domMap);
   for (let i = 0; i < remainingFields.length; i++) merged.push(domMap[remainingFields[i]]);
   return merged;
+}
+
+/** The declared position (sequence and `order`) of the columns whose field is also in `others`. */
+export function declaredLayout(columns: readonly ColumnConfig[], others: readonly ColumnConfig[]): string {
+  const fields = new Set(others.map((c) => c.field));
+  return JSON.stringify(columns.filter((c) => fields.has(c.field)).map((c) => [c.field, c.order]));
+}
+
+/** Copy a width set at runtime. */
+export function carryColumnWidth(from: ColumnInternal, to: ColumnInternal): void {
+  if (from.__renderedWidth == null) return;
+  to.width = from.width;
+  to.__renderedWidth = from.__renderedWidth;
+  to.__userResized = from.__userResized;
+}
+
+/**
+ * Carry runtime state from `runtime` over to `next`, the columns rebuilt after a light-DOM change
+ * (#1050). `declared` are the sources `runtime` was built from: a width counts as runtime state
+ * while its declaration is unchanged, visibility once it was set at runtime (`__visibilitySet`).
+ *
+ * @param keepOrder - Also keep the runtime order. A new column then goes after every column it is
+ * declared after, wherever those were moved.
+ * @returns `next`, reordered when `keepOrder` is set
+ */
+export function carryColumnState<T>(
+  runtime: readonly ColumnInternal<T>[],
+  declared: readonly ColumnInternal<T>[],
+  next: ColumnInternal<T>[],
+  keepOrder: boolean,
+): ColumnInternal<T>[] {
+  const declaredByField = new Map(declared.map((c) => [c.field, c]));
+  const nextByField = new Map(next.map((c) => [c.field, c]));
+  const kept = new Set<ColumnInternal<T>>();
+  for (const prev of runtime) {
+    const was = declaredByField.get(prev.field);
+    const col = nextByField.get(prev.field);
+    if (!was || !col) continue; // plugin-generated, or removed
+    kept.add(col);
+    // In the runtime order pins sit at the edge, so a pin must not re-record its unpin slot from it.
+    if (keepOrder && was.order === col.order) delete col.__freshOrder;
+    if (was.width === col.width) carryColumnWidth(prev, col);
+    if (prev.__visibilitySet) {
+      col.hidden = prev.hidden;
+      col.__visibilitySet = true;
+    }
+  }
+  if (!keepOrder) return next;
+
+  const ordered = [...kept];
+  let index = 0;
+  for (const col of next) {
+    if (kept.has(col)) index = Math.max(index, ordered.indexOf(col) + 1);
+    else ordered.splice(index++, 0, col);
+  }
+  return ordered;
 }
 // #endregion
 

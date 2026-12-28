@@ -436,8 +436,6 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
   /** Latest window-only epoch; definition changes advance the render epoch past it. */
   __windowEpoch?: number;
   __didInitialAutoSize?: boolean;
-  __lightDomColumnsCache?: ColumnInternal[];
-  __originalColumnNodes?: HTMLElement[];
   /** Content invalidation awaiting a row render, independent of column-window epochs. @internal */
   __cellsDirty?: boolean;
   /** Cached header row count for virtualization. @internal */
@@ -1983,6 +1981,8 @@ export interface ColumnInternal<T = any> extends ColumnConfig<T> {
   __placedOrder?: number;
   /** The `order` applied to a newly supplied source definition in the current merge. */
   __freshOrder?: number;
+  /** `hidden` was set at runtime, so a light-DOM rebuild keeps it whatever is declared (#1050). */
+  __visibilitySet?: boolean;
   __viewTemplate?: HTMLElement;
   __editorTemplate?: HTMLElement;
   __headerTemplate?: HTMLElement;

@@ -242,6 +242,16 @@ Columns without an `order` attribute keep their relative order; columns with `or
 
 **Combining with `columnInference: 'merge'`** — The `order` attribute is most useful in `merge` mode. With inference enabled, the grid automatically displays all data fields, and you can use light-DOM `<tbw-grid-column>` elements to customize **only the columns you care about** — adding a custom `header`, overriding the `type`, adjusting `width`, and positioning via `order`, all without declaring the entire column set.
 
+#### Changing columns at runtime
+
+Adding, removing, replacing or moving a `<tbw-grid-column>`, or changing its `header`, `width`, `type`, `order` or `hidden` attribute, updates the grid automatically. In a framework that means a conditional column or a changed prop just works. After a change the grid does not watch, such as an edited view template, call `grid.refreshColumns()`.
+
+The user's column widths, visibility and order are kept. A new `width` replaces a dragged width, and moving the elements or changing `order` replaces a dragged order. A column the user showed or hid stays that way, whatever its `hidden` attribute says. If the user has reordered the columns, an added column goes after every column it is declared after.
+
+While the [Pivot plugin](/grid/plugins/pivot/) shows its generated columns, changes wait until pivoting is turned off.
+
+Columns you also define in `columns` or `gridConfig.columns` keep the values set there. Pinning a column at runtime writes the current columns to `grid.columns`, so from then on assign `grid.columns` to remove or re-label them.
+
 ### Configuration Reference
 
 The grid is configured through the `gridConfig` property (or individual shorthand properties).

@@ -28,6 +28,9 @@ import type {
 } from '../types';
 import {
   applyInitialOrder,
+  carryColumnState,
+  carryColumnWidth,
+  declaredLayout,
   mergeColumns,
   parseLightDomColumns,
   parseLightDomTypeDefaults,
@@ -134,7 +137,8 @@ export class ConfigManager<T = unknown> {
   // Light DOM cache
   #lightDomColumnsCache?: ColumnInternal<T>[];
   #lightDomTypeDefaultsCache?: Record<string, TypeDefault<T>>;
-  #originalColumnNodes?: HTMLElement[];
+  /** What the last light-DOM parse saw; see {@link parseLightDomColumns}. */
+  #lightDomSignature: unknown[] = [];
   // #endregion
 
   // #region Two-Layer Config Architecture
@@ -155,6 +159,16 @@ export class ConfigManager<T = unknown> {
 
   // #region State Tracking
   #sourcesChanged = true;
+  /** The light DOM changed since the last merge. Unlike `#sourcesChanged`, the rebuild keeps runtime column state. */
+  #lightDomChanged = false;
+  /** The light-DOM columns the last merge used. */
+  #mergedLightDom: readonly ColumnInternal<T>[] = [];
+  /** A plugin shows generated columns instead of the declared ones, as of the last column pass. */
+  columnsReplaced = false;
+  /** Column order was set at runtime since the last full rebuild (a plugin moving pins does not count). */
+  #reordered = false;
+  /** Plugin-generated columns dropped by a light-DOM rebuild; see {@link restoreGeneratedWidths}. */
+  #generated: ColumnInternal<T>[] = [];
   #lightDomObserver?: MutationObserver;
   #stateChangeTimeoutId?: ReturnType<typeof setTimeout>;
   #lightDomDebounceTimer?: ReturnType<typeof setTimeout>;
@@ -197,26 +211,6 @@ export class ConfigManager<T = unknown> {
     this.#effectiveConfig.columns = value as ColumnConfig<T>[];
   }
 
-  /** Get light DOM columns cache */
-  get lightDomColumnsCache(): ColumnInternal<T>[] | undefined {
-    return this.#lightDomColumnsCache;
-  }
-
-  /** Set light DOM columns cache */
-  set lightDomColumnsCache(value: ColumnInternal<T>[] | undefined) {
-    this.#lightDomColumnsCache = value;
-  }
-
-  /** Get original column nodes */
-  get originalColumnNodes(): HTMLElement[] | undefined {
-    return this.#originalColumnNodes;
-  }
-
-  /** Set original column nodes */
-  set originalColumnNodes(value: HTMLElement[] | undefined) {
-    this.#originalColumnNodes = value;
-  }
-
   /** Get initial column state */
   get initialColumnState(): GridColumnState | undefined {
     return this.#initialColumnState;
@@ -233,6 +227,26 @@ export class ConfigManager<T = unknown> {
    */
   get inferencePending(): boolean {
     return this.#inferencePending;
+  }
+
+  /**
+   * True when a light-DOM change waits for a merge that can apply it: {@link merge} holds it back
+   * while a plugin replaces the columns, because their runtime state is not there to carry over.
+   */
+  get lightDomPending(): boolean {
+    return this.#lightDomChanged && !this.columnsReplaced;
+  }
+
+  /**
+   * After a light-DOM rebuild, plugins regenerate their utility columns at their own place. Call
+   * once they have, to give those columns the width they had been resized to.
+   */
+  restoreGeneratedWidths(): void {
+    for (const from of this.#generated) {
+      const to = this.columns.find((c) => c.field === from.field);
+      if (to) carryColumnWidth(from, to);
+    }
+    this.#generated = [];
   }
 
   /** Take (and clear) the column states deferred while inference was pending. */
@@ -322,6 +336,7 @@ export class ConfigManager<T = unknown> {
    * 2. Clone → #effectiveConfig (mutable, runtime changes)
    *
    * When sources change, both layers are rebuilt.
+   * When only the light DOM changed, runtime width, visibility and order are carried over (#1050).
    * When sources haven't changed AND columns exist, this is a no-op.
    * Runtime mutations only affect effectiveConfig.
    * resetState() clones originalConfig back to effectiveConfig.
@@ -339,9 +354,11 @@ export class ConfigManager<T = unknown> {
     // Only rebuild when sources have actually changed.
     // Exception: always rebuild if we don't have columns yet (inference may be needed)
     const hasColumns = (this.#effectiveConfig.columns?.length ?? 0) > 0;
-    if (!this.#sourcesChanged && hasColumns) {
+    if (!this.#sourcesChanged && !this.lightDomPending && hasColumns) {
       return; // effectiveConfig is already valid
     }
+    const runtime = !this.#sourcesChanged && hasColumns ? this.columns : undefined;
+    const declared = this.#originalConfig.columns ?? [];
 
     // Build config from all sources
     const base = this.#collectAllSources();
@@ -349,6 +366,13 @@ export class ConfigManager<T = unknown> {
     // Mark sources as processed
     if (this.#sourcesChanged && !adapterOnly) this.#deferredStates = [];
     this.#sourcesChanged = false;
+    this.#lightDomChanged = false;
+    const lightDom = this.#lightDomColumnsCache ?? [];
+    this.#reordered =
+      !!runtime &&
+      this.#reordered &&
+      declaredLayout(this.#mergedLightDom, lightDom) === declaredLayout(lightDom, this.#mergedLightDom);
+    this.#mergedLightDom = lightDom;
 
     // Freeze as the new original config (immutable reference point)
     this.#originalConfig = base;
@@ -361,6 +385,12 @@ export class ConfigManager<T = unknown> {
 
     // Clone to effective config (mutable copy for runtime changes)
     this.#effectiveConfig = this.#cloneConfig(this.#originalConfig);
+    if (runtime) {
+      this.#generated.push(...runtime.filter((c) => !declared.some((d) => d.field === c.field)));
+      this.columns = carryColumnState(runtime, declared as ColumnInternal<T>[], this.columns, this.#reordered);
+    } else {
+      this.#generated = [];
+    }
 
     // Apply post-merge operations to effectiveConfig
     this.#applyPostMergeOperations();
@@ -693,6 +723,7 @@ export class ConfigManager<T = unknown> {
       }
 
       if (s.visible !== undefined) {
+        if (!col.hidden !== s.visible) updated.__visibilitySet = true;
         updated.hidden = !s.visible;
       }
 
@@ -705,6 +736,7 @@ export class ConfigManager<T = unknown> {
       const orderB = stateMap.get(b.field)?.order ?? Infinity;
       return orderA - orderB;
     });
+    if (updatedColumns.some((c, i) => c.field !== allColumns[i].field)) this.#reordered = true;
     this.columns = updatedColumns;
   }
 
@@ -719,6 +751,7 @@ export class ConfigManager<T = unknown> {
     // Clear initial state
     this.#initialColumnState = undefined;
     this.#deferredStates = [];
+    this.#reordered = false;
 
     // Reset sort state
     restoreSort(this.#grid, null);
@@ -802,6 +835,7 @@ export class ConfigManager<T = unknown> {
     if (wasHidden === !visible) return false; // No change
 
     col.hidden = !visible;
+    col.__visibilitySet = true;
 
     this.#grid._emit('column-visibility', {
       field,
@@ -838,7 +872,10 @@ export class ConfigManager<T = unknown> {
     const allCols = this.columns;
     if (!allCols.some((c) => c.hidden)) return;
 
-    allCols.forEach((c) => (c.hidden = false));
+    for (const c of allCols) {
+      if (c.hidden) c.__visibilitySet = true;
+      c.hidden = false;
+    }
 
     this.#grid._emit('column-visibility', {
       visibleColumns: allCols.map((c) => c.field),
@@ -897,6 +934,7 @@ export class ConfigManager<T = unknown> {
     }
 
     this.columns = reordered;
+    this.#reordered = true;
 
     // Invalidate the grid's visible-columns cache. The columns setter above
     // updates effectiveConfig.columns (shared with the grid), but the grid
@@ -916,44 +954,60 @@ export class ConfigManager<T = unknown> {
 
   // #region Light DOM Observer
   /**
-   * Parse light DOM columns from host element.
+   * Parse light DOM columns from host element. A no-op while both caches are filled.
+   *
+   * The next {@link merge} rebuilds the columns only when the parse saw something new: adapters
+   * call `refreshColumns()` on every mount, usually with nothing changed. Renderers count by
+   * presence, because adapters return a new closure per parse; template wrappers count by
+   * identity, because adapters key their templates on them.
    */
   parseLightDomColumns(host: HTMLElement): void {
-    if (!this.#lightDomColumnsCache) {
-      this.#originalColumnNodes = Array.from(host.querySelectorAll('tbw-grid-column')) as HTMLElement[];
-      this.#lightDomColumnsCache = this.#originalColumnNodes.length ? parseLightDomColumns(host) : [];
-    }
+    if (this.#lightDomColumnsCache && this.#lightDomTypeDefaultsCache) return;
 
-    if (!this.#lightDomTypeDefaultsCache) {
-      const defs = parseLightDomTypeDefaults(host);
-      const typeDefaults: Record<string, TypeDefault<T>> = {};
+    const columns = (this.#lightDomColumnsCache ??= parseLightDomColumns(host) as ColumnInternal<T>[]);
 
-      for (const def of defs) {
-        const typeDefault: TypeDefault<T> = {};
-        let hasAnyDefault = false;
+    const defs = parseLightDomTypeDefaults(host);
+    const typeDefaults: Record<string, TypeDefault<T>> = {};
 
-        if (def.viewRenderer) {
-          typeDefault.renderer = def.viewRenderer as TypeDefault<T>['renderer'];
-          hasAnyDefault = true;
-        } else if (def.viewTemplate) {
-          const viewTemplate = compileTemplate(def.viewTemplate.innerHTML);
-          typeDefault.renderer = (ctx) =>
-            viewTemplate({
-              row: ctx.row as T,
-              value: ctx.value,
-              field: ctx.field,
-              column: ctx.column as ColumnInternal<T>,
-              typeDefault: def.params,
-            });
-          hasAnyDefault = true;
-        }
+    for (const def of defs) {
+      const typeDefault: TypeDefault<T> = {};
+      let hasAnyDefault = false;
 
-        if (!hasAnyDefault) continue;
-
-        typeDefaults[def.name] = typeDefault;
+      if (def.viewRenderer) {
+        typeDefault.renderer = def.viewRenderer as TypeDefault<T>['renderer'];
+        hasAnyDefault = true;
+      } else if (def.viewTemplate) {
+        const viewTemplate = compileTemplate(def.viewTemplate.innerHTML);
+        typeDefault.renderer = (ctx) =>
+          viewTemplate({
+            row: ctx.row as T,
+            value: ctx.value,
+            field: ctx.field,
+            column: ctx.column as ColumnInternal<T>,
+            typeDefault: def.params,
+          });
+        hasAnyDefault = true;
       }
 
-      this.#lightDomTypeDefaultsCache = typeDefaults;
+      if (!hasAnyDefault) continue;
+
+      typeDefaults[def.name] = typeDefault;
+    }
+
+    this.#lightDomTypeDefaultsCache = typeDefaults;
+
+    const signature: unknown[] = defs.map((d) => !!d.viewRenderer);
+    for (const c of columns) {
+      signature.push(!!c.viewRenderer, !!c.editor, !!c.headerRenderer, !!c.headerLabelRenderer);
+    }
+    const types = [...host.children].filter((el) => el.localName === 'tbw-grid-type');
+    for (const el of [...columns.map((c) => c.__element), ...types]) {
+      if (el) signature.push(el, el.outerHTML, ...el.children);
+    }
+    const previous = this.#lightDomSignature;
+    if (signature.length !== previous.length || signature.some((v, i) => v !== previous[i])) {
+      this.#lightDomSignature = signature;
+      this.#lightDomChanged = true;
     }
   }
 

@@ -215,16 +215,17 @@ flowchart TB
 | Operation                                 | What Happens                                               |
 | ----------------------------------------- | ---------------------------------------------------------- |
 | Source changes (gridConfig, columns, etc.) | `markSourcesChanged()` → `merge()` rebuilds both layers   |
+| Light DOM columns change                   | `merge()` rebuilds both layers, keeps runtime width, visibility and order |
 | Runtime mutation (hide column, resize)     | Modify `effectiveConfig` only, `original` untouched        |
 | `resetState()`                             | Clone `original` → `effective`, discarding runtime changes |
 | `collectState()`                           | Diff `effective` vs `original` to get user changes         |
 
 **When Sources Change:**
 
-Sources are re-collected only when `#sourcesChanged` is `true` AND columns already exist:
+Once columns exist, sources are re-collected only when one of them changed:
 
 1. Setting `gridConfig`, `columns`, `fitMode` → auto-marks sources changed
-2. Setting Light DOM columns → auto-marks sources changed
+2. A re-parse of the Light DOM columns that finds a difference → rebuild that keeps runtime column state
 3. Shell state updates → call `markSourcesChanged()` explicitly
 4. `merge()` is a no-op if sources haven't changed AND columns exist
 5. If no columns exist yet, `merge()` always runs (to allow inference from rows)

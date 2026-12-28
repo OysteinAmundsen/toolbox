@@ -250,7 +250,10 @@ export class VisibilityPlugin extends BaseGridPlugin<VisibilityConfig> {
     for (const col of columns) {
       const el = (col as ColumnInternal).__element;
       if (!el) continue;
-      if (col.hidden === undefined && el.hasAttribute('hidden') && el.getAttribute('hidden') !== 'false') {
+      const declared = el.hasAttribute('hidden') && el.getAttribute('hidden') !== 'false';
+      // On the first pass, `false` against a `hidden` attribute comes from a state restored before it.
+      (col as ColumnInternal).__visibilitySet ??= declared && col.hidden === false;
+      if (col.hidden === undefined && declared) {
         col.hidden = true;
       }
       if (

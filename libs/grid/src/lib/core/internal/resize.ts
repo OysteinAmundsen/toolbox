@@ -317,7 +317,9 @@ export function createResizeController(grid: GridHost): ResizeController {
     // A reset updates the template in place, without a config merge to restore fixed widths.
     col.__userResized = false;
     col.__renderedWidth = undefined;
-    col.width = col.__originalWidth ?? (grid.effectiveConfig?.fitMode === 'fixed' ? minWidthFor(col, 80) : undefined);
+    col.width =
+      col.__originalWidth ??
+      (grid.effectiveConfig?.fitMode === 'fixed' ? (col.__defaultWidth = minWidthFor(col, 80)) : undefined);
 
     grid.updateTemplate?.();
     grid.requestStateChange?.();

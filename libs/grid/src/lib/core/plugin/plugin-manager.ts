@@ -608,7 +608,7 @@ export class PluginManager {
 
   /**
    * Execute onScrollRender hook on all plugins.
-   * Called after scroll-triggered row rendering for lightweight visual state updates.
+   * Called after a scroll or keyboard navigation re-rendered the visible rows, for lightweight visual state updates.
    */
   onScrollRender(): void {
     this.#notify('onScrollRender');

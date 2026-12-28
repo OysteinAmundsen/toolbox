@@ -1547,7 +1547,8 @@ export abstract class BaseGridPlugin<TConfig = unknown> implements GridPlugin {
   afterRowRender?(context: AfterRowRenderContext): void;
 
   /**
-   * Called after scroll-triggered row rendering completes.
+   * Called after the visible rows were re-rendered without a full render: a scroll, keyboard
+   * navigation or `focusCell()` moved the virtual window, or rows were swapped in place.
    * This is a lightweight hook for applying visual state to recycled DOM elements.
    * Use this instead of afterRender when you need to reapply styling during scroll.
    *

@@ -40,6 +40,7 @@ import {
   type PluginManifest,
 } from '../../core/plugin/base-plugin';
 import type { ColumnConfig, GridHost } from '../../core/types';
+import { isFormFieldKeyTarget, isOutsideRowsKeyTarget } from '../shared/form-field-target';
 import {
   type DragAlternativeAction,
   type DragAlternativeMenu,
@@ -458,11 +459,8 @@ export class RowDragDropPlugin<T = unknown> extends BaseGridPlugin<RowDragDropCo
   /** Editors, form controls and non-body chrome own the chord (e.g. `<select>` Alt+↓ opens it). */
   #isKeyboardMoveBlocked(event: KeyboardEvent): boolean {
     if (this.queryBoolean('isEditing')) return true;
-    const target = (event.composedPath?.()[0] ?? event.target) as HTMLElement | null;
-    if (!target?.closest || target === this.gridElement) return false;
-    if (!target.closest('.rows-body')) return true;
-    const tag = target.tagName;
-    return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || target.isContentEditable;
+    if (event.composedPath?.()[0] === this.gridElement) return false;
+    return isOutsideRowsKeyTarget(event, this.grid) || isFormFieldKeyTarget(event);
   }
 
   /** @internal */

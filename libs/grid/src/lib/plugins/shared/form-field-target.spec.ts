@@ -49,6 +49,11 @@ describe('isFormFieldKeyTarget', () => {
     expect(checkFrom(el)).toBe(true);
   });
 
+  it('is true for an <option> of a select', () => {
+    const select = document.body.appendChild(document.createElement('select'));
+    expect(checkFrom(select.appendChild(document.createElement('option')))).toBe(true);
+  });
+
   it('is true for a contenteditable element', () => {
     const el = document.body.appendChild(document.createElement('div'));
     el.contentEditable = 'true';

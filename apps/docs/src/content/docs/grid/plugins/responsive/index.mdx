@@ -512,6 +512,12 @@ In responsive mode, the visual layout is inverted - cells are stacked vertically
 | **Enter** | Start editing | Same behavior |
 | **Escape** | Cancel editing | Same behavior |
 
+Arrow keys skip fields hidden by `hiddenColumns`.
+
+Arrow keys keep their normal behavior in text inputs, selects and other form fields, in cell editors, and in
+controls outside the rows such as toolbar inputs. While a row is being edited, they do not move to another field or
+card: finish the edit first with **Enter** or **Escape**.
+
 ### Custom Card Renderers
 
 When using `cardRenderer` (Phase 2), the grid's built-in keyboard navigation is disabled for arrow keys. Implementors should handle navigation within their custom card content via their own event handlers.

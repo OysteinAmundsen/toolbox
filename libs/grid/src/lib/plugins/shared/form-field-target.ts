@@ -11,7 +11,8 @@ export interface EditorKeyScope {
 
 /**
  * True when a keyboard event originates in a text-entry control — `<input>`, `<select>`,
- * `<textarea>` or a contenteditable element. Plugin key handlers (e.g. Space to toggle a tree
+ * `<textarea>` or a contenteditable element — or in an `<option>`, where browsers dispatch keys of an
+ * open native `<select>` popup. Plugin key handlers (e.g. Space to toggle a tree
  * row) must defer to the control so the keystroke is typed rather than swallowed.
  *
  * Reads `composedPath()[0]` so controls inside an editor's open shadow root are recognised;
@@ -23,7 +24,13 @@ export function isFormFieldKeyTarget(event: Event): boolean {
   if (!target) return false;
   // `localName`: unprefixed and lower-case, unlike `tagName` (e.g. `xhtml:input` in XML documents).
   const name = target.localName;
-  return name === 'input' || name === 'select' || name === 'textarea' || !!target.isContentEditable;
+  return (
+    name === 'input' ||
+    name === 'select' ||
+    name === 'textarea' ||
+    name === 'option' ||
+    !!target.isContentEditable
+  );
 }
 
 /**
@@ -150,6 +157,32 @@ export function isTextEntryKeyTarget(event: Event): boolean {
   if (!target) return false;
   if (target.localName === 'textarea' || target.isContentEditable) return true;
   return target.localName === 'input' && !NON_TEXT_INPUT_TYPES.has((target as HTMLInputElement).type);
+}
+
+/**
+ * True when a keyboard event comes from a control inside the grid but outside its header and rows
+ * (toolbar input or button, tool panel). Core ignores such keys, but only after plugins have seen
+ * them. The host itself is a navigation target. Reads the dispatch-time path and this grid's own rows
+ * body, so a grid nested in another grid's row is judged by its own.
+ * @internal
+ */
+export function isOutsideRowsKeyTarget(event: Event, scope: EditorKeyScope): boolean {
+  const path = event.composedPath?.() ?? [];
+  const body = scope._bodyEl?.closest('.rows-body') ?? scope._bodyEl;
+  return !!body && path.length > 0 && path[0] !== scope._hostElement && !path.includes(body);
+}
+
+/**
+ * True when a control owns the arrow keys pressed in it, alone or with Alt: a form field, or an editor,
+ * its popup or a control that canceled the key ({@link isEditorKeyTarget}, which still recognizes a popup
+ * that removed itself while handling the key). A checkbox has no arrow-key action, so grid navigation and
+ * shortcuts keep working from it. The grid host is never a field, even where it inherits `contenteditable`.
+ * @internal
+ */
+export function isArrowKeyControlTarget(event: Event, scope: EditorKeyScope): boolean {
+  if (!isFormFieldKeyTarget(event)) return isEditorKeyTarget(event, scope);
+  const target = keyTarget(event) as HTMLInputElement;
+  return target !== scope._hostElement && target.type !== 'checkbox';
 }
 
 function keyTarget(event: Event): HTMLElement | null {

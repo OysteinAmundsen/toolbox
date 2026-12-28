@@ -534,6 +534,66 @@ function applyRowClass(grid: GridHost, rowEl: HTMLElement, rowData: any): void {
   }
 }
 
+type RowHeightFn = (row: unknown, index: number) => number | undefined;
+
+/** The consumer's per-row height callback, when variable heights are active. */
+function variableRowHeightFn(grid: GridHost): RowHeightFn | null {
+  const rowHeight = grid.effectiveConfig?.rowHeight;
+  return grid._virtualization?.variableHeights && typeof rowHeight === 'function' ? (rowHeight as RowHeightFn) : null;
+}
+
+/** Row-level state of a default-rendered row, applied once its cells are up to date. */
+function finishDataRow(
+  grid: GridHost,
+  rowEl: RowElementInternal,
+  rowData: unknown,
+  rowIndex: number,
+  varHeightFn: RowHeightFn | null,
+  hasRowHook: boolean,
+): void {
+  applyChangedClass(grid, rowEl, rowData);
+  applyRowClass(grid, rowEl, rowData);
+
+  // Apply per-row variable height via --tbw-row-height CSS custom property.
+  // Cells bind to this variable (min-height: var(--tbw-row-height)), so setting
+  // it on the row element makes both the row and its cells respect the override.
+  // The `measureRowHeight` guard in virtualization-manager.ts prevents this from corrupting s.rowHeight.
+  // Plugin-synthesized rows skip the consumer callback and use plugin, measured, or default height.
+  if (varHeightFn) {
+    const h = isSyntheticRow(rowData) ? undefined : varHeightFn(rowData, rowIndex);
+    if (h !== undefined && h > 0) {
+      const override = `${h}px`;
+      rowEl.style.setProperty('--tbw-row-height', override);
+      rowEl.__rowHeightOverride = override;
+    } else {
+      rowEl.style.removeProperty('--tbw-row-height');
+      rowEl.__rowHeightOverride = undefined;
+    }
+  }
+
+  // Call row-level plugin hook if any plugin registered it
+  if (hasRowHook) grid._pluginManager?.afterRowRender({ row: rowData, rowIndex, rowElement: rowEl });
+}
+
+/**
+ * Render `_rows[rowIndex]` into a new element that is not part of the row pool, for a plugin that
+ * shows a row outside the render window. Skips `afterCellRender`: it binds live state to the cell
+ * (Editing mounts editors). The caller releases adapter views when it discards the element.
+ */
+export function renderDetachedRow(grid: GridHost, rowIndex: number): HTMLElement {
+  const rowData = grid._rows[rowIndex];
+  const rowEl: RowElementInternal = createRowFromTemplate();
+  if (!grid._pluginManager?.renderRow(rowData, rowEl, rowIndex)) {
+    renderInlineRow(grid, rowEl, rowData, rowIndex, false);
+    finishDataRow(grid, rowEl, rowData, rowIndex, variableRowHeightFn(grid), true);
+  } else if (!isSyntheticRow(rowData)) {
+    applyRowClass(grid, rowEl, rowData);
+    // Pooled cards get their row state from plugins' `afterRender`, which never visits this element.
+    grid._pluginManager.afterRowRender({ row: rowData, rowIndex, rowElement: rowEl });
+  }
+  return rowEl;
+}
+
 /**
  * Render / patch the visible window of rows [start, end) using a recyclable DOM pool.
  * Newly required row elements are created and appended; excess are detached.
@@ -574,10 +634,7 @@ export function renderVisibleRows(
     const hasRowClass = !!grid.effectiveConfig?.rowClass;
 
     // Cache variable-height function for per-row CSS variable override
-    const varHeightFn =
-      grid._virtualization?.variableHeights && typeof grid.effectiveConfig?.rowHeight === 'function'
-        ? (grid.effectiveConfig.rowHeight as (row: unknown, index: number) => number | undefined)
-        : null;
+    const varHeightFn = variableRowHeightFn(grid);
 
     for (let i = 0; i < needed; i++) {
       const rowIndex = start + i;
@@ -660,34 +717,7 @@ export function renderVisibleRows(
 
       reconcileRow(grid, rowEl, rowData, rowIndex, epoch, structureValid, dataRefChanged, contentDirty);
 
-      applyChangedClass(grid, rowEl, rowData);
-      applyRowClass(grid, rowEl, rowData);
-
-      // Apply per-row variable height via --tbw-row-height CSS custom property.
-      // Cells bind to this variable (min-height: var(--tbw-row-height)), so setting
-      // it on the row element makes both the row and its cells respect the override.
-      // The `measureRowHeight` guard in virtualization-manager.ts prevents this from corrupting s.rowHeight.
-      // Plugin-synthesized rows skip the consumer callback and use plugin, measured, or default height.
-      if (varHeightFn) {
-        const h = isSyntheticRow(rowData) ? undefined : varHeightFn(rowData, rowIndex);
-        if (h !== undefined && h > 0) {
-          const override = `${h}px`;
-          rowEl.style.setProperty('--tbw-row-height', override);
-          rowEl.__rowHeightOverride = override;
-        } else {
-          rowEl.style.removeProperty('--tbw-row-height');
-          rowEl.__rowHeightOverride = undefined;
-        }
-      }
-
-      // Call row-level plugin hook if any plugin registered it
-      if (hasRowHook) {
-        grid._pluginManager?.afterRowRender({
-          row: rowData,
-          rowIndex,
-          rowElement: rowEl,
-        });
-      }
+      finishDataRow(grid, rowEl, rowData, rowIndex, varHeightFn, hasRowHook);
 
       if (rowEl.parentNode !== bodyEl) bodyEl.appendChild(rowEl);
     }
@@ -1162,15 +1192,19 @@ function applyCellTabIndex(cell: HTMLElement, _col: ColumnInternal, _rowData: an
  * Full reconstruction of a row's set of cells including templated, external view, and formatted content.
  * Attaches event handlers for editing and accessibility per cell.
  */
-export function renderInlineRow(grid: GridHost, rowEl: HTMLElement, rowData: any, rowIndex: number): void {
+export function renderInlineRow(
+  grid: GridHost,
+  rowEl: HTMLElement,
+  rowData: any,
+  rowIndex: number,
+  // Check if any plugin wants cell-level hooks (avoid overhead when not needed)
+  hasCellHook = grid._pluginManager?.hasAfterCellRenderHook() ?? false,
+): void {
   clearRowForRebuild(grid, rowEl);
 
   // Pre-cache values used in the loop
   const columns = grid._visibleColumns;
   const colsLen = columns.length;
-
-  // Check if any plugin wants cell-level hooks (avoid overhead when not needed)
-  const hasCellHook = grid._pluginManager?.hasAfterCellRenderHook() ?? false;
 
   // Use DocumentFragment for batch DOM insertion
   const fragment = document.createDocumentFragment();

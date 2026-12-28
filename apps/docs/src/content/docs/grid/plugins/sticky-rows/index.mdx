@@ -18,6 +18,11 @@ flow, remain interactive, and continue to participate in keyboard navigation.
 Clones are decorative, marked `aria-hidden="true"`, and inherit the row's
 column-template alignment so they line up perfectly with the data below.
 
+A stuck row follows its data and columns while the real row is scrolled out of
+view. After a data refresh, `updateRow()` or a column change, the grid renders
+the clone again with the row's own formats, renderers and `rowClass`. Custom
+renderers can therefore run for a stuck row that is outside the rendered window.
+
 ## Installation
 
 ```ts
@@ -254,8 +259,8 @@ This is automatic and needs no configuration.
 
 ## Bundle Size
 
-The plugin is **≈4 kB gzipped** (ESM) / **≈2 kB gzipped** (UMD). It does
-not pull in any other plugins or core internals.
+The plugin is **≈3 kB gzipped** (ESM and UMD). It does not pull in any other
+plugins.
 
 ## See Also
 

@@ -880,6 +880,31 @@ describe('TbwGrid smart row diffing', () => {
     expect((spies.gridEl as DataGridElement<DiffRow>).sourceRows.map((row) => row.name)).toEqual(['A', 'b']);
   });
 
+  it.each([
+    ['the same tick', false],
+    ['a later tick', true],
+  ])('renders a pushed row when the array is reassigned in %s (#1071)', async (_label, flushBetween) => {
+    const spies = await mountWithSpies([{ id: 1, name: 'a' }]);
+    const renderedRows = () =>
+      [...spies.gridEl.querySelectorAll('.data-grid-row')].map((row) => row.textContent?.replace(/\s+/g, ''));
+    // Push after the first render, which would otherwise pick the row up from the mutated array.
+    await vi.waitFor(() => expect(renderedRows()).toEqual(['1a']));
+
+    spies.rowsRef.value.push({ id: 2, name: 'b' });
+    // Even awaiting a resolved promise would run the watcher between the two changes.
+    if (flushBetween) await nextTick();
+    await spies.setRows([...spies.rowsRef.value]);
+
+    await vi.waitFor(() => expect(renderedRows()).toEqual(['1a', '2b']));
+
+    // The replaced array is a clean baseline again.
+    await spies.setRows([
+      { id: 1, name: 'A' },
+      { id: 2, name: 'b' },
+    ]);
+    expect(spies.updateRowsCalls.length).toBe(1);
+  });
+
   it('renders rows pushed into an array that was empty on mount (#839)', async () => {
     const spies = await mountWithSpies([]);
 

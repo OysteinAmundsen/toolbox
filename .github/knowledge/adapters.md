@@ -99,6 +99,14 @@ related: [adapters-react, adapters-vue, adapters-angular, grid-core, grid-featur
 - INVARIANT: Angular's per-grid `GridAdapter` is stored only on `tbw-grid.__frameworkAdapter`; `ngOnDestroy` destroys it and removes the property. Angular MUST NOT append per-grid instances to `GridElement.registerAdapter()`.
 - TESTS: `columns.spec.ts > prefers the owning grid adapter over a first-registered global adapter`.
 
+## rows diff baseline (#1071)
+
+- INVARIANT: the rows sync diffs against the previous array ONLY while it still matches the shallow copy taken at hand-over (`isUnmutated`, `row-diff.ts` ×3); an array mutated in place → full `grid.rows` replace. Copy taken only with `getRowId`. Core never mutates the consumer's array (`insertRow`/transactions assign new ones), so a mismatch is always the consumer's.
+- RULED OUT: diffing against the copy itself. After `push`, assigning an array WITHOUT the pushed row diffs to "unchanged" while core still holds the longer array → ghost row on the next rebuild.
+- Accepted: in-place CELL writes + spread stay invisible (shared row objects; immutable-rows contract, #839).
+- TENSION: `updateRows(diff,'sync')` writes into the consumer's row OBJECTS, so passing an earlier array back diffs to "unchanged" (#1080). Nullish `rows` + `getRowId` throws in `computeRowDiff` (#1081).
+- GOTCHA (specs): `sourceRows` IS the consumer's array, so asserting it after a `push` passes without a render; assert rendered cells, and mutate only after the queued mount renders (React: ~3 frames).
+
 ## a11y tree is core-only
 
 - INVARIANT: adapters set no `role`/`aria-*`/`tabindex`; renderer content mounts INSIDE core's `role="gridcell"` behind a semantics-free `display:contents` wrapper (React `div.react-cell-renderer`, Vue `div.vue-cell-renderer`, Angular bare `span`) → can't break `aria-required-parent`/`-children`.

@@ -32,7 +32,7 @@ import { PortalManager, type PortalManagerHandle } from './portal-manager';
 import { notifyPostMount } from './post-mount-refresh-hooks';
 import { processGridConfig, type ColumnConfig, type GridConfig } from './react-column-config';
 import { GridAdapter } from './react-grid-adapter';
-import { computeRowDiff } from './row-diff';
+import { computeRowDiff, isUnmutated } from './row-diff';
 import { createPluginsFromFeatures } from './use-sync-plugins';
 
 /**
@@ -435,6 +435,8 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
   const configAppliedRef = useRef(false);
   /** Rows from the previous render — used for in-place diffing in the rows sync effect. */
   const prevRowsRef = useRef<TRow[]>([]);
+  /** Shallow copy of `prevRowsRef`, used to detect that the consumer mutated that array in place. */
+  const prevRowsCopyRef = useRef<TRow[]>([]);
   /**
    * Latest getRowId function kept in a ref so the rows effect doesn't need
    * processedGridConfig in its dependency array (which would cause it to run
@@ -648,15 +650,18 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
   // rather than the heavier ROWS phase, which rebuilds the row model and
   // re-applies sort/filter. Scroll position and the row model are preserved.
   //
-  // Any structural change — rows added, removed, or reordered, no getRowId, or
-  // the initial load — falls through to the full el.rows = rows path.
+  // Any structural change — rows added, removed, or reordered, no getRowId, a
+  // previous array that was mutated in place, or the initial load — falls
+  // through to the full el.rows = rows path.
   useEffect(() => {
     const el = gridRef.current;
     if (!el) return;
 
     const getId = getRowIdRef.current;
-    const diff = getId ? computeRowDiff(rows, prevRowsRef.current, getId) : null;
-    prevRowsRef.current = rows;
+    const prev = prevRowsRef.current;
+    const diff = getId && isUnmutated(prev, prevRowsCopyRef.current) ? computeRowDiff(rows, prev, getId) : null;
+    prevRowsRef.current = rows ?? [];
+    prevRowsCopyRef.current = getId ? [...prevRowsRef.current] : [];
 
     if (diff !== null) {
       if (diff.length > 0) {

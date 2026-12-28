@@ -1465,6 +1465,8 @@ describe('DataGrid smart row diffing', () => {
     });
 
     return {
+      gridEl,
+      renderedRows: () => [...gridEl.querySelectorAll('.data-grid-row')].map((row) => row.textContent),
       updateRowsCalls,
       getRowsSetCount: () => rowsSetCount,
       setRows: (r: Row[]) => act(async () => setRows(r)),
@@ -1523,6 +1525,42 @@ describe('DataGrid smart row diffing', () => {
 
     expect(h.updateRowsCalls.length).toBe(0);
     expect(h.getRowsSetCount()).toBeGreaterThan(0);
+
+    await h.unmount();
+  });
+
+  it('replaces el.rows when the previous array was mutated in place before a copy is assigned (#1071)', async () => {
+    const rows = [{ id: 1, name: 'a' }];
+    const h = await mountWithSpies(rows);
+    // Push after the queued mount renders, which would otherwise pick the row up from the mutated array.
+    await act(async () => {
+      for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(h.renderedRows()).toEqual(['1a']);
+
+    rows.push({ id: 2, name: 'b' });
+    await h.setRows([...rows]);
+    await vi.waitFor(() => expect(h.renderedRows()).toEqual(['1a', '2b']));
+
+    // The replaced array is a clean baseline again.
+    await h.setRows([
+      { id: 1, name: 'A' },
+      { id: 2, name: 'b' },
+    ]);
+    expect(h.updateRowsCalls.length).toBe(1);
+
+    await h.unmount();
+  });
+
+  it('drops a row pushed into the previous array when the next array does not have it (#1071)', async () => {
+    const rows = [{ id: 1, name: 'a' }];
+    const h = await mountWithSpies(rows);
+    const original = [...rows];
+
+    rows.push({ id: 2, name: 'b' });
+    await h.setRows(original);
+
+    expect(h.gridEl.sourceRows.map((row) => row.id)).toEqual([1]);
 
     await h.unmount();
   });

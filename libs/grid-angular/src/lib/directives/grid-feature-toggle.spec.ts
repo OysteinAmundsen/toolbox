@@ -34,12 +34,12 @@ vi.mock('@angular/core', async (importOriginal) => {
 
 const { Grid } = await import('./grid.directive');
 
-describe('Grid feature directives', () => {
-  afterEach(() => {
-    state.effects.length = 0;
-    document.body.innerHTML = '';
-  });
+afterEach(() => {
+  state.effects.length = 0;
+  document.body.innerHTML = '';
+});
 
+describe('Grid feature directives', () => {
   it.each([false, undefined])('removes the last feature when filtering becomes %s', async (disabled) => {
     const grid = document.createElement('tbw-grid') as DataGridElement;
     state.grid = grid;
@@ -140,6 +140,36 @@ describe('Grid feature directives', () => {
     state.effects[0]();
     await vi.waitFor(() => expect(grid._sourceConfig?.sortable).toBeUndefined());
     directive.ngOnDestroy();
+  });
+});
+
+describe('Grid rows input (#1071)', () => {
+  it('replaces grid.rows when the previous array was mutated in place before a copy is assigned', async () => {
+    type Row = { id: number; name: string };
+    const grid = document.createElement('tbw-grid') as DataGridElement<Row>;
+    state.grid = grid;
+    document.body.appendChild(grid);
+    const updateRows = vi.spyOn(grid, 'updateRows').mockImplementation(() => undefined);
+
+    let rows: Row[] = [{ id: 1, name: 'a' }];
+    const directive = new Grid();
+    Object.defineProperty(directive, 'gridConfig', { value: () => ({ getRowId: (row: Row) => String(row.id) }) });
+    Object.defineProperty(directive, 'rows', { value: () => rows });
+    const renderedRows = () => [...grid.querySelectorAll('.data-grid-row')].map((row) => row.textContent);
+    const runEffects = () => state.effects.forEach((run) => run());
+    runEffects();
+    // Push after the first render, which would otherwise pick the row up from the mutated array.
+    await vi.waitFor(() => expect(renderedRows()).toEqual(['1a']));
+
+    rows.push({ id: 2, name: 'b' });
+    rows = [...rows];
+    runEffects();
+    await vi.waitFor(() => expect(renderedRows()).toEqual(['1a', '2b']));
+
+    // The replaced array is a clean baseline again.
+    rows = [{ id: 1, name: 'A' }, rows[1]];
+    runEffects();
+    expect(updateRows).toHaveBeenCalledExactlyOnceWith([{ id: '1', changes: rows[0] }], 'sync');
   });
 });
 

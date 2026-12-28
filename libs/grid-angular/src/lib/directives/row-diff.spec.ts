@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeRowDiff } from './row-diff';
+import { computeRowDiff, isUnmutated } from './row-diff';
 
 interface Row {
   id: number;
@@ -100,5 +100,16 @@ describe('computeRowDiff', () => {
     // updateRows() patches values by id and never reorders, so a pure reorder
     // must fall back to a full replace (null) even though the ID *set* matches.
     expect(computeRowDiff([bob, alice], [alice, bob], getId)).toBeNull();
+  });
+});
+
+describe('isUnmutated (#1071)', () => {
+  it('detects a row replaced in place without a length change', () => {
+    const rows = [{ id: 1, name: 'Alice' }];
+    const copy = [...rows];
+    expect(isUnmutated(rows, copy)).toBe(true);
+
+    rows[0] = { id: 1, name: 'Alicia' };
+    expect(isUnmutated(rows, copy)).toBe(false);
   });
 });

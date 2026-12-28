@@ -33,3 +33,14 @@ export function computeRowDiff<T>(next: T[], prev: T[], getId: (row: T) => strin
   }
   return updates;
 }
+
+/**
+ * Whether `rows` still holds the same row objects as `copy`, the shallow copy
+ * taken when it was handed to the grid.
+ *
+ * An array mutated in place since then (`rows.push(row)`) no longer describes
+ * what the grid rendered, so {@link computeRowDiff} must not use it as `prev`.
+ */
+export function isUnmutated<T>(rows: readonly T[], copy: readonly T[]): boolean {
+  return rows.length === copy.length && rows.every((row, i) => row === copy[i]);
+}

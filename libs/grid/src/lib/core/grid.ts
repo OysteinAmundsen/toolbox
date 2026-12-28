@@ -31,7 +31,7 @@ import { createResizeController } from './internal/resize';
 import { animateRow, animateRowById, animateRows } from './internal/row-animation';
 import { resolveRowIdOrThrow, RowManager, tryResolveRowId } from './internal/row-manager';
 import { releasePooledRow } from './internal/row-teardown';
-import { invalidateCellCache, renderVisibleRows, syncHeaderRowCount } from './internal/rows';
+import { invalidateCellCache, renderDetachedRow, renderVisibleRows, syncHeaderRowCount } from './internal/rows';
 import {
   applySort,
   canSeedInitialSort,
@@ -2267,18 +2267,19 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     renderVisibleRows(this, start, end, epoch, this.#renderRowHook);
 
     // Re-apply active loading states after row rendering rebuilds pooled DOM.
-    if (this.#loadingRows.size > 0) {
-      for (const rowId of this.#loadingRows) {
-        this.#updateRowLoadingState(rowId, true);
-      }
-    }
+    this.#replayLoadingStates();
+  }
 
-    if (this.#loadingCells.size > 0) {
-      for (const [rowId, fields] of this.#loadingCells) {
-        for (const field of fields) {
-          this.#updateCellLoadingState(rowId, field, true);
-        }
-      }
+  _renderDetachedRow(rowIndex: number): HTMLElement {
+    const rowEl = renderDetachedRow(this, rowIndex);
+    this.#replayLoadingStates((rowId) => (this._getRowEntry(rowId)?.index === rowIndex ? rowEl : null));
+    return rowEl;
+  }
+
+  #replayLoadingStates(findRow?: (rowId: string) => HTMLElement | null): void {
+    for (const rowId of this.#loadingRows) this.#updateRowLoadingState(rowId, true, findRow);
+    for (const [rowId, fields] of this.#loadingCells) {
+      for (const field of fields) this.#updateCellLoadingState(rowId, field, true, findRow);
     }
   }
 
@@ -2588,8 +2589,8 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
    * @param rowId - The row's unique identifier
    * @param loading - Whether the row is loading
    */
-  #updateRowLoadingState(rowId: string, loading: boolean): void {
-    const rowEl = this.#renderedRowById(rowId);
+  #updateRowLoadingState(rowId: string, loading: boolean, findRow = this.#renderedRowById): void {
+    const rowEl = findRow.call(this, rowId);
     if (rowEl) setRowLoadingState(rowEl, loading, this.#effectiveConfig?.loadingRenderer, this.__frameworkAdapter);
   }
 
@@ -2599,8 +2600,8 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
    * @param field - The column field
    * @param loading - Whether the cell is loading
    */
-  #updateCellLoadingState(rowId: string, field: string, loading: boolean): void {
-    const rowEl = this.#renderedRowById(rowId);
+  #updateCellLoadingState(rowId: string, field: string, loading: boolean, findRow = this.#renderedRowById): void {
+    const rowEl = findRow.call(this, rowId);
     // Find the cell by field
     const colIndex = this._visibleColumns.findIndex((c) => c.field === field);
     if (!rowEl || colIndex < 0) return;

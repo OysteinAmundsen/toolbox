@@ -7,9 +7,10 @@
  * @module Plugins/Sticky Rows
  */
 
-import { resolveCellValue } from '../../core/internal/value-accessor';
+import { GridClasses } from '../../core/constants';
+import { clearRowForRebuild } from '../../core/internal/row-teardown';
 import type { RowPosition } from '../../core/internal/virtualization';
-import { BaseGridPlugin } from '../../core/plugin/base-plugin';
+import { BaseGridPlugin, type GridElement } from '../../core/plugin/base-plugin';
 import type { ScrollEvent } from '../../core/plugin/types';
 import type { ColumnConfig } from '../../core/types';
 import {
@@ -31,6 +32,28 @@ interface VirtualStateLike {
    *  rendered window shifts). */
   container?: HTMLElement | null;
 }
+
+/** A stuck row's element with the row and columns it shows, to tell when it is out of date. */
+interface StickyClone {
+  el: HTMLElement;
+  row: unknown;
+  columns: readonly ColumnConfig[];
+}
+
+/** The rows named by `cell-change` and by Editing's commit/revert bus events. */
+interface ChangedRowDetail {
+  row?: unknown;
+  /** A `Map` by row ID for a bulk revert. */
+  rows?: { values(): Iterable<unknown> };
+  rowIndex?: number;
+}
+
+/** Elements that are tab stops by default. */
+const NATIVE_TAB_STOPS =
+  'a[href],area[href],button,input,select,textarea,summary,iframe,audio[controls],video[controls],[contenteditable]';
+
+/** Classes other plugins put on every body cell of a column. */
+const COLUMN_CLASSES = [GridClasses.STICKY_LEFT, GridClasses.STICKY_RIGHT, 'group-end'];
 
 function sameResponsiveStyleMarkerState(
   left: ResponsiveStyleMarkerState | undefined,
@@ -96,18 +119,21 @@ export class StickyRowsPlugin extends BaseGridPlugin<StickyRowsConfig> {
   /** Indices in `grid.rows` whose rows are sticky, sorted ascending. */
   private stickyIndices: number[] = [];
 
-  /** Cached clone DOM keyed by row index. Survives the row leaving the
-   *  virtualization window so we can keep showing it while stuck. */
-  private cloneCache: Map<number, HTMLElement> = new Map();
+  /** Clones keyed by row index. Survives the row leaving the virtualization
+   *  window so we can keep showing it while stuck. Check {@link isCurrent}
+   *  before showing an entry. */
+  private cloneCache: Map<number, StickyClone> = new Map();
+
+  /** Rows mutated in place since their clone was made. */
+  private changedRows = new WeakSet<object>();
+
+  /** Elements made by {@link renderStandIn} that still own framework views.
+   *  `flushed` once their asynchronous cell content has been written. */
+  private standIns: Map<HTMLElement, { index: number; flushed: boolean }> = new Map();
 
   /** Currently displayed indices (in DOM order). Used to skip work when the
    *  set hasn't changed between scroll ticks. */
   private displayedIndices: number[] = [];
-
-  /** Detached copy of the most recent clone captured from a LIVE row, used as
-   *  the structural template for {@link synthesizeClone}. Real captures only —
-   *  never a synthesized stand-in. */
-  private templateClone: HTMLElement | null = null;
 
   /** Last applied push-mode translation, to skip writes on no-op ticks. */
   private lastPushOffset = 0;
@@ -123,11 +149,29 @@ export class StickyRowsPlugin extends BaseGridPlugin<StickyRowsConfig> {
 
   // #region Lifecycle
   /** @internal */
+  override attach(grid: GridElement): void {
+    super.attach(grid);
+    const markChanged = (detail: ChangedRowDetail) => {
+      const rows = detail.rows?.values() ?? [detail.row ?? this.rows[detail.rowIndex ?? -1]];
+      for (const row of rows) if (row) this.changedRows.add(row as object);
+    };
+    this.on('cell-edit-committed', markChanged);
+    this.on('cell-edit-reverted', markChanged);
+    this.gridElement?.addEventListener(
+      'cell-change',
+      (event) => {
+        if (this.isOwnTarget(event)) markChanged((event as CustomEvent<ChangedRowDetail>).detail);
+      },
+      { signal: this.disconnectSignal },
+    );
+  }
+
+  /** @internal */
   override detach(): void {
     this.container?.remove();
     this.container = null;
+    this.releaseHiddenStandIns();
     this.cloneCache.clear();
-    this.templateClone = null;
     this.stickyIndices = [];
     this.displayedIndices = [];
     this.lastPushOffset = 0;
@@ -147,21 +191,20 @@ export class StickyRowsPlugin extends BaseGridPlugin<StickyRowsConfig> {
     this.ensureContainer();
     // Pre-cache clones for any sticky row currently in the rendered window
     // BEFORE it scrolls out — otherwise findRenderedRow() returns null at
-    // display time and we'd render an empty container.
-    this.primeCloneCache();
-    // Re-capture the clones that are CURRENTLY displayed from the (now
-    // settled) live DOM. WHY: `primeCloneCache` refreshes the cache, but
-    // `refreshDisplay` only swaps the container's child nodes when the
-    // displayed *set* changes. On the deferred settle pass after a small
-    // scroll-up — where the sticky set is unchanged (e.g. row 0 stays the
-    // single pinned row) — the stale clone captured during `onScrollRender`
-    // would otherwise remain in the DOM forever, since `sameSet` short-
-    // circuits the rebuild. Reconciling displayed clones here replaces the
-    // stale node with the freshly-settled content. Symptom it fixes: scroll
-    // down past the sticky row, then up a few px → a non-sticky row's content
-    // is pinned until you scroll all the way to the absolute top.
-    this.refreshClonesInWindow();
-    this.refreshDisplay();
+    // display time and we'd have to render the row a second time.
+    const replaced = this.primeCloneCache();
+    this.freezeStandIns();
+    // The live DOM is settled here, so the clones that are CURRENTLY displayed
+    // are swapped for the fresh captures even when the displayed *set* is
+    // unchanged. Symptom it fixes: scroll down past the sticky row, then up a
+    // few px → a non-sticky row's content is pinned until you scroll all the
+    // way to the absolute top.
+    this.refreshDisplay(undefined, true);
+    // Framework cells of a changed row still hold the old content at this point
+    // (see `maybeScheduleSettlePass`): capture them again once they are flushed.
+    // The next pass finds every clone current, so this does not repeat.
+    if (replaced && this.grid.__frameworkAdapter) this.maybeScheduleSettlePass();
+    if (this.standIns.size > 0) this.requestSettlePass();
   }
 
   /** @internal Re-render clones after a scroll-driven row pool refresh. */
@@ -175,7 +218,7 @@ export class StickyRowsPlugin extends BaseGridPlugin<StickyRowsConfig> {
     // row's content for one frame before the deferred settle pass corrects it
     // (visible flash on the sticky row at the scroll boundary). Re-capturing
     // displayed clones is therefore deferred entirely to the settle pass
-    // (`afterRender` → `refreshClonesInWindow`), which runs after the
+    // (`afterRender` → `refreshDisplay`), which runs after the
     // microtask flush. A settle pass is always scheduled below whenever a
     // sticky row is in the window — exactly the case this method could refresh
     // — so no displayed-clone update is lost, only delayed one frame.
@@ -229,6 +272,11 @@ export class StickyRowsPlugin extends BaseGridPlugin<StickyRowsConfig> {
   private maybeScheduleSettlePass(): void {
     if (this.settlePassScheduled) return;
     if (!this.stickyIndices.some((idx) => this.findRenderedRow(idx) != null)) return;
+    this.requestSettlePass();
+  }
+
+  private requestSettlePass(): void {
+    if (this.settlePassScheduled) return;
     this.settlePassScheduled = true;
     this.requestAfterRender();
   }
@@ -257,13 +305,14 @@ export class StickyRowsPlugin extends BaseGridPlugin<StickyRowsConfig> {
     for (let i = 0; i < rows.length; i++) {
       if (predicate(rows[i], i)) next.push(i);
     }
-    // Drop cache entries whose indices are no longer sticky (e.g. data
-    // shuffled, predicate flipped). Indices that remain may still point at a
-    // different row after re-sort — drop those too so we re-clone from the
-    // fresh DOM on the next render.
-    if (next.length !== this.stickyIndices.length || next.some((v, i) => v !== this.stickyIndices[i])) {
-      this.cloneCache.clear();
+    // Keep only clones that still belong to the row at their index: a sort, a
+    // filter or new data can put another row there (#797).
+    const kept: Map<number, StickyClone> = new Map();
+    for (const idx of next) {
+      const clone = this.cloneCache.get(idx);
+      if (clone && clone.row === rows[idx]) kept.set(idx, clone);
     }
+    this.cloneCache = kept;
     this.stickyIndices = next;
   }
 
@@ -466,20 +515,37 @@ export class StickyRowsPlugin extends BaseGridPlugin<StickyRowsConfig> {
 
   // #region Private — clone management
 
-  /** Locate a rendered row in the viewport by its data index. */
+  /** Locate a rendered row by its data index, including rows without `data-row` cells (group rows, cards). */
   private findRenderedRow(index: number): HTMLElement | null {
-    const grid = this.gridElement;
-    if (!grid) return null;
-    // Cells carry `data-row="<index>"`. The row element is the parent.
-    const cell = grid.querySelector(`.rows .data-grid-row .cell[data-row="${index}"]`);
-    return (cell?.parentElement as HTMLElement | null) ?? null;
+    return this.grid?.findRenderedRowElement?.(index) ?? null;
   }
 
-  /** Build (or refresh) a clone for `index`, using the live row when present. */
-  private buildClone(index: number): HTMLElement | null {
+  /** Whether a clone still shows the current row and columns. */
+  private isCurrent(index: number, clone: StickyClone | undefined): clone is StickyClone {
+    return (
+      clone !== undefined &&
+      clone.row === this.rows[index] &&
+      clone.columns === this.visibleColumns &&
+      !this.changedRows.has(clone.row as object)
+    );
+  }
+
+  /** Clone the live row of `index` into the cache; `null` when it is not rendered. */
+  private captureClone(index: number): HTMLElement | null {
     const live = this.findRenderedRow(index);
-    if (!live) return this.cloneCache.get(index) ?? null;
-    const clone = live.cloneNode(true) as HTMLElement;
+    return live && this.cacheClone(index, live.cloneNode(true) as HTMLElement);
+  }
+
+  /** The element to show for `index`: the live row, else a current clone, else a new stand-in. */
+  private resolveClone(index: number): HTMLElement | null {
+    const captured = this.captureClone(index);
+    if (captured) return captured;
+    const cached = this.cloneCache.get(index);
+    return this.isCurrent(index, cached) ? cached.el : this.renderStandIn(index);
+  }
+
+  /** Make `clone` decorative and cache it as the clone of the current row at `index`. */
+  private cacheClone(index: number, clone: HTMLElement): HTMLElement {
     clone.classList.add('tbw-sticky-row');
     clone.removeAttribute('aria-rowindex');
     // Stuck clones are decorative — the original row is still present in the
@@ -492,107 +558,120 @@ export class StickyRowsPlugin extends BaseGridPlugin<StickyRowsConfig> {
     // Strip tabindex on cells so the clone isn't a tab target.
     clone.removeAttribute('tabindex');
     clone.querySelectorAll('[tabindex]').forEach((el) => el.removeAttribute('tabindex'));
+    // Native controls are tab stops without a tabindex. Not `inert`: that would
+    // also block pointer use, such as dragging a stuck row by its handle.
+    clone.querySelectorAll(NATIVE_TAB_STOPS).forEach((el) => el.setAttribute('tabindex', '-1'));
     // `view-transition-name` is document-unique identity. A row captured mid-morph
     // (Responsive layout switch) carries one inline; a clone sharing it makes the
     // UA skip the whole transition, and a cached clone would keep colliding later.
     clone.style.removeProperty('view-transition-name');
     clone.querySelectorAll<HTMLElement>('[style]').forEach((el) => el.style.removeProperty('view-transition-name'));
 
-    // Keep a detached copy as the structural template for synthesized
-    // stand-ins. Captured post-sanitisation so a synthetic inherits the same
-    // classes / aria treatment.
-    this.templateClone = clone.cloneNode(true) as HTMLElement;
-
-    this.cloneCache.set(index, clone);
+    const row = this.rows[index];
+    this.changedRows.delete(row as object);
+    this.cloneCache.set(index, { el: clone, row, columns: this.visibleColumns });
     return clone;
   }
 
   /**
-   * Build a data-derived stand-in for a sticky row that has never been
-   * rendered in this session.
+   * Render the row at `index` for display while its live row is outside the
+   * virtualization window and no current clone exists.
    *
-   * WHY: clones are DOM captures, so a sticky row only becomes displayable
-   * after it has passed through the virtualization window. Two situations
-   * break that assumption, and in BOTH of them scrolling further down never
-   * brings the row back — the stack silently under-renders forever:
-   *
-   * 1. A config or data change wipes the cache (`detach` / index change in
-   *    `recomputeStickyIndices`) while the grid is scrolled deep. Only the
-   *    sticky rows still inside the window get re-primed.
-   * 2. The grid mounts (or restores a scroll position) already scrolled past
-   *    several sticky rows.
-   *
-   * Symptom: `'stack'` mode shows one pinned row instead of `maxStacked`.
-   *
-   * The stand-in reuses the last real capture for structure — so column
-   * widths, classes and alignment are exact — and rewrites the cell text from
-   * the row data. Returns `null` (caller omits the row, the pre-existing
-   * behaviour) when there is no template yet, or when any cell holds element
-   * children: those come from a custom cell renderer and re-labelling them
-   * would pin ANOTHER row's rendered content, which is worse than a gap.
+   * WHY: clones are DOM captures of live rows, so they cannot follow a change
+   * made while the row is not rendered (new data, an in-place update, other
+   * columns or another column window, #797), and a row that never passed through
+   * the window has none (mount or config rebuild while scrolled deep). Core
+   * renders the row from its data, so formats, renderers and row classes match
+   * and no state of another row is carried over.
    */
-  private synthesizeClone(index: number): HTMLElement | null {
-    const template = this.templateClone;
+  private renderStandIn(index: number): HTMLElement | null {
     const row = this.rows[index];
-    if (!template || row == null) return null;
-
-    const el = template.cloneNode(true) as HTMLElement;
-    const cells = Array.from(el.querySelectorAll<HTMLElement>('.cell'));
-    if (cells.some((cell) => cell.firstElementChild != null)) return null;
-
+    if (row == null) return null;
+    const el = this.grid._renderDetachedRow(index);
+    el.classList.add('tbw-sticky-row');
+    el.setAttribute('aria-hidden', 'true');
     el.dataset['stickyRow'] = String(index);
-    // Marks the row as data-derived rather than DOM-captured. `refreshClones-
-    // InWindow` upgrades it to a real capture as soon as the row renders.
+    // Marks the row as rendered from data rather than captured from the DOM.
     el.dataset['syntheticStickyRow'] = '';
-    el.removeAttribute('aria-rowindex');
-
-    const columns = this.visibleColumns;
-    for (const cell of cells) {
-      cell.setAttribute('data-row', String(index));
-      const field = cell.getAttribute('data-field');
-      const column: ColumnConfig | undefined = field ? columns.find((c) => c.field === field) : undefined;
-      const value = column ? resolveCellValue(row, column, index) : null;
-      cell.textContent = value == null ? '' : String(value);
-    }
+    this.copyColumnLayout(el);
+    this.cloneCache.set(index, { el, row, columns: this.visibleColumns });
+    this.changedRows.delete(row as object);
+    const state = { index, flushed: false };
+    this.standIns.set(el, state);
+    queueMicrotask(() => (state.flushed = true));
+    // Selection marks the overlay in its own render hooks, which may already have run.
+    this.requestSettlePass();
     return el;
   }
 
-  /** Refresh cached clones for any displayed indices that are now in-window.
-   *  Pulls fresh DOM so edits / re-renders are reflected when the row swings
-   *  back into view. */
-  private refreshClonesInWindow(): void {
-    if (!this.displayedIndices.length) return;
-    const markerState = getResponsiveStyleMarkerState(this.gridElement);
-    for (const idx of this.displayedIndices) {
-      const live = this.findRenderedRow(idx);
-      if (live) {
-        // Re-clone to pick up any post-render changes.
-        const fresh = this.buildClone(idx);
-        const existingClone = this.container?.querySelector(`[data-sticky-row="${idx}"]`);
-        if (fresh && existingClone && existingClone !== fresh) {
-          syncResponsiveStyleMarkers(fresh, markerState);
-          existingClone.replaceWith(fresh);
-        }
+  /**
+   * Replace each stand-in with a static copy once its content is written, like
+   * the clones of live rows. Its own DOM is never edited: a renderer may return
+   * the same element per row or group, and the live row takes it back later.
+   */
+  private freezeStandIns(): void {
+    for (const [el, { index, flushed }] of this.standIns) {
+      const cached = this.cloneCache.get(index);
+      if (flushed && cached?.el === el && this.isCurrent(index, cached)) {
+        this.cacheClone(index, el.cloneNode(true) as HTMLElement);
       }
     }
   }
 
-  /** Build clones for any sticky row currently rendered in the viewport so we
-   *  have one ready when the row scrolls past. Without this, a sticky row
-   *  that's never been displayed-as-stuck won't have a cache entry, and once
-   *  the live row leaves the rendered window we have nothing to render. */
-  private primeCloneCache(): void {
-    if (!this.stickyIndices.length) return;
+  /**
+   * Give a stand-in the column decorations plugins apply through the per-cell
+   * hook it was rendered without: sticky offsets and group borders, copied from
+   * a live row with the same columns, and the column window's offset.
+   */
+  private copyColumnLayout(el: HTMLElement): void {
+    el.style.paddingLeft = this.gridElement.style.getPropertyValue('--tbw-column-window-offset');
+    // Skips a row-loading overlay, which is appended after the cells.
+    const cellsOf = (row: Element) => Array.from(row.querySelectorAll<HTMLElement>(':scope > .cell'));
+    const cells = cellsOf(el);
+    const live = Array.from(this.grid._bodyEl?.children ?? [], cellsOf).find(
+      (row) => row.length === cells.length && cells.every((c, i) => c.dataset['field'] === row[i].dataset['field']),
+    );
+    if (!live) return;
+    cells.forEach((cell, i) => {
+      const from = live[i];
+      cell.classList.remove('cell-focus');
+      for (const name of COLUMN_CLASSES) if (from.classList.contains(name)) cell.classList.add(name);
+      const { position, left, right } = from.style;
+      Object.assign(cell.style, { position, left, right });
+    });
+  }
+
+  /** Discard stand-ins that are hidden or replaced by their copy, releasing their framework views. */
+  private releaseHiddenStandIns(): void {
+    for (const [el, { index }] of this.standIns) {
+      if (this.container && el.parentNode === this.container) continue;
+      this.standIns.delete(el);
+      if (this.cloneCache.get(index)?.el === el) this.cloneCache.delete(index);
+      this.grid.__frameworkAdapter?.unmount?.(el);
+      clearRowForRebuild(this.grid, el);
+    }
+  }
+
+  /**
+   * Capture every sticky row currently rendered in the viewport, so a clone is
+   * ready when the row scrolls past.
+   * @returns whether a capture replaced a missing or outdated clone
+   */
+  private primeCloneCache(): boolean {
+    let replaced = false;
     for (const idx of this.stickyIndices) {
-      if (this.findRenderedRow(idx)) {
-        // buildClone() handles the live → cache path itself.
-        this.buildClone(idx);
-      }
+      const wasCurrent = this.isCurrent(idx, this.cloneCache.get(idx));
+      if (this.captureClone(idx) && !wasCurrent) replaced = true;
     }
+    return replaced;
   }
 
-  /** Reconcile the container DOM with the desired displayed indices. */
-  private refreshDisplay(scrollTopOverride?: number): void {
+  /**
+   * Reconcile the container DOM with the desired displayed indices.
+   * @param settled - Whether live rows hold their final content, so displayed
+   *   clones may be replaced by captures of them (see {@link onScrollRender})
+   */
+  private refreshDisplay(scrollTopOverride?: number, settled = false): void {
     if (!this.container) return;
 
     const scrollTop = scrollTopOverride ?? this.getCurrentScrollTop();
@@ -609,23 +688,11 @@ export class StickyRowsPlugin extends BaseGridPlugin<StickyRowsConfig> {
       desired.length === this.displayedIndices.length && desired.every((v, i) => v === this.displayedIndices[i]);
 
     if (!sameSet) {
-      // Rebuild the container's children. cloneCache survives between calls so
-      // we re-use existing clones for indices that remain displayed.
+      // Rebuild the container's children, preferring the live row of each index.
       const fragment = document.createDocumentFragment();
       const appended: number[] = [];
       for (const idx of desired) {
-        let clone = this.cloneCache.get(idx) ?? null;
-        // Always try to refresh from live DOM if available.
-        const fresh = this.buildClone(idx);
-        clone = fresh ?? clone;
-        if (!clone) {
-          // Never captured — fall back to a data-derived stand-in, otherwise
-          // this index is dropped from the stack permanently (see
-          // `synthesizeClone`). Cached so the next tick reuses it; a real
-          // capture overwrites it the moment the row renders.
-          clone = this.synthesizeClone(idx);
-          if (clone) this.cloneCache.set(idx, clone);
-        }
+        const clone = this.resolveClone(idx);
         if (clone) {
           // Cached clones can outlive responsive layout changes and plugin detach.
           syncResponsiveStyleMarkers(clone, markerState);
@@ -638,7 +705,10 @@ export class StickyRowsPlugin extends BaseGridPlugin<StickyRowsConfig> {
       // (after a missing index gets primed via onScrollRender) will detect a
       // diff and retry rather than incorrectly believing the set is settled.
       this.displayedIndices = appended;
+    } else {
+      this.replaceOutdatedClones(this.container, markerState, settled);
     }
+    this.releaseHiddenStandIns();
 
     // Apply the upward translation to the entire container so push-mode
     // (1 child) and stack-mode anticipation (max+1 children) both slide
@@ -655,6 +725,31 @@ export class StickyRowsPlugin extends BaseGridPlugin<StickyRowsConfig> {
       }
     }
     this.lastResponsiveMarkerState = markerState;
+  }
+
+  /**
+   * Swap displayed clones that no longer show the current row and columns. A row
+   * that is rendered waits for the settled pass, which takes its fresh capture.
+   */
+  private replaceOutdatedClones(
+    container: HTMLElement,
+    markerState: ResponsiveStyleMarkerState,
+    settled: boolean,
+  ): void {
+    for (let i = 0; i < this.displayedIndices.length; i++) {
+      const idx = this.displayedIndices[i];
+      const shown = container.children[i];
+      const cached = this.cloneCache.get(idx);
+      let clone: HTMLElement | null = null;
+      if (this.isCurrent(idx, cached)) {
+        if (settled) clone = cached.el;
+      } else if (!this.findRenderedRow(idx)) {
+        clone = this.renderStandIn(idx);
+      }
+      if (!clone || !shown || clone === shown) continue;
+      syncResponsiveStyleMarkers(clone, markerState);
+      shown.replaceWith(clone);
+    }
   }
 
   /** Find the next sticky index strictly greater than `current`. */

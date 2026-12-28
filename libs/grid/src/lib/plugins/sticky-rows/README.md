@@ -52,6 +52,10 @@ Stuck rows are rendered as **clones** of the real rows. The originals stay in
 the row pool and remain interactive — clones are decorative and marked
 `aria-hidden="true"` so screen readers traverse the underlying row in flow.
 
+A stuck row follows its data and columns while the real row is scrolled out of view: after a data
+refresh, `updateRow()` or a column change the grid renders the clone again, so custom renderers can
+run for a stuck row outside the rendered window.
+
 ## Accessibility
 
 Conforms to WCAG 2.2 SC 2.4.11 Focus Not Obscured (Minimum): the clone overlay sits over the top

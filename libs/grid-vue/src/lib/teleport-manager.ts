@@ -61,6 +61,7 @@ export const TeleportManager = defineComponent({
     const teleports = ref(new Map<string, TeleportEntry>());
     let batchPending = false;
     let pruneTimer = 0;
+    let pruneAgain = false;
     // Pending operations collected during the current microtask batch
     let pendingOps: Array<
       { type: 'set'; key: string; entry: TeleportEntry } | { type: 'delete'; key: string } | { type: 'clear' }
@@ -102,11 +103,22 @@ export const TeleportManager = defineComponent({
     /**
      * Schedule a prune pass after the next frame to remove teleports whose
      * containers have been detached from the DOM.
+     *
+     * A request during a pending prune gets its own pass in the next frame: the
+     * pending one can run before the grid detaches containers flushed after it
+     * was scheduled, and nothing else would prune them (#797).
      */
     const schedulePrune = () => {
-      if (pruneTimer) return;
+      if (pruneTimer) {
+        pruneAgain = true;
+        return;
+      }
       pruneTimer = requestAnimationFrame(() => {
         pruneTimer = 0;
+        if (pruneAgain) {
+          pruneAgain = false;
+          schedulePrune();
+        }
         let changed = false;
         const newMap = new Map(teleports.value);
         for (const [key, entry] of newMap) {

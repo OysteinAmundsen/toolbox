@@ -5,7 +5,7 @@
  * @vitest-environment happy-dom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, defineComponent, h, inject, provide, ref, type App } from 'vue';
+import { createApp, defineComponent, h, inject, onUnmounted, provide, ref, type App } from 'vue';
 import { TeleportManager, type TeleportManagerHandle } from './teleport-manager';
 
 /** Helper to mount TeleportManager inside a parent Vue app and extract its handle. */
@@ -129,6 +129,36 @@ describe('TeleportManager', () => {
 
       expect(target1.textContent).not.toContain('a');
       expect(target2.textContent).not.toContain('b');
+    });
+
+    it('prunes a detached container whose update was flushed while a prune was pending', async () => {
+      const queued: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => queued.push(callback));
+      const runFrame = () => queued.splice(0).forEach((callback) => callback(0));
+      const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+      const unmounted = vi.fn();
+      const Content = defineComponent({ setup: () => (onUnmounted(unmounted), () => h('b', 'late')) });
+      const container = () => document.body.appendChild(document.createElement('div'));
+
+      try {
+        handle.renderTeleport('first', container(), h('i'));
+        await flush(); // Queues the prune.
+        const late = container();
+        handle.renderTeleport('late', late, h(Content));
+        await flush();
+        expect(late.textContent).toBe('late');
+
+        runFrame(); // The pending prune still sees the container connected.
+        late.remove();
+        runFrame();
+        await flush();
+
+        expect(unmounted).toHaveBeenCalledTimes(1);
+        runFrame();
+        expect(queued).toHaveLength(0);
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
 
     it('should handle removeTeleport for non-existent key', () => {

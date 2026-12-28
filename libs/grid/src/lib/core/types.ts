@@ -465,6 +465,8 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
     onCellMouseDown(event: CellMouseEvent): boolean;
     onCellMouseMove(event: CellMouseEvent): boolean;
     onCellMouseUp(event: CellMouseEvent): boolean;
+    /** Let plugins render a whole row; `true` when one claimed it. */
+    renderRow(row: unknown, rowEl: HTMLElement, rowIndex: number): boolean;
     /** Per-cell / per-row render hooks (render hot path — gate on the `hasAfter*Hook()` flags). */
     afterCellRender(context: AfterCellRenderContext): void;
     hasAfterCellRenderHook(): boolean;
@@ -540,6 +542,8 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
   /** @internal Clear the cached _visibleColumns array so the next read recomputes from _columns. */
   _invalidateVisibleColumnsCache(): void;
   /** @internal */ _renderVisibleRows(start: number, end: number, epoch?: number): void;
+  /** @internal Render a row outside the pool (StickyRows); the caller releases its adapter views. */
+  _renderDetachedRow(rowIndex: number): HTMLElement;
   /** @internal */ _updateAriaCounts(totalRows: number): void;
   /** @internal 1-based `aria-colindex` per rendered column; unset when unwindowed (#642). */
   _ariaColIndex?: number[];

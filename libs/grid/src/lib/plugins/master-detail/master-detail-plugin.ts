@@ -14,6 +14,7 @@ import {
   RowClickEvent,
 } from '../../core/plugin/base-plugin';
 import { createExpanderColumnConfig, findExpanderColumn, isExpanderColumn } from '../../core/plugin/expander-column';
+import type { AfterRowRenderContext } from '../../core/plugin/types';
 import type { ColumnConfig, GridHost } from '../../core/types';
 import type {
   DataSourceChildrenDetail,
@@ -697,6 +698,14 @@ export class MasterDetailPlugin extends BaseGridPlugin<MasterDetailConfig> {
     // Restore focus styling after render completes via render pipeline
     this.requestRenderWithFocus();
     return true;
+  }
+
+  /**
+   * Mark a row rendered outside the row pool (a stuck StickyRows row), which `afterRender` never visits.
+   * @internal
+   */
+  override afterRowRender({ row, rowElement }: AfterRowRenderContext): void {
+    if (!rowElement.isConnected && this.#isRowExpanded(row)) rowElement.classList.add('tbw-row-expanded');
   }
 
   /** @internal */

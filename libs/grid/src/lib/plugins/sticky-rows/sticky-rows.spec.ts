@@ -71,12 +71,27 @@ function createMockGrid(opts: MockGridOpts = {}): HTMLElement {
     rowsEl.appendChild(rowEl);
   }
 
-  Object.defineProperty(grid, 'rows', { get: () => opts.rows ?? [], configurable: true });
-  Object.defineProperty(grid, 'sourceRows', { get: () => opts.rows ?? [], configurable: true });
-  Object.defineProperty(grid, 'columns', { get: () => opts.columns ?? [], configurable: true });
-  Object.defineProperty(grid, '_visibleColumns', {
-    get: () => opts.columns ?? [],
-    configurable: true,
+  // Stable arrays, like the real grid: clones are compared by row and column-list identity.
+  const rows = opts.rows ?? [];
+  Object.defineProperty(grid, 'rows', { get: () => rows, configurable: true });
+  Object.defineProperty(grid, 'sourceRows', { get: () => rows, configurable: true });
+  Object.defineProperty(grid, 'columns', { get: () => cols, configurable: true });
+  Object.defineProperty(grid, '_visibleColumns', { get: () => cols, configurable: true });
+  Object.defineProperty(grid, 'findRenderedRowElement', {
+    value: (index: number) => rowsEl.querySelector(`.cell[data-row="${index}"]`)?.parentElement ?? null,
+  });
+  Object.defineProperty(grid, '_renderDetachedRow', {
+    value: (index: number) => {
+      const el = document.createElement('div');
+      el.className = 'data-grid-row';
+      for (const { field } of cols) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.textContent = String((rows[index] as Record<string, unknown>)[field]);
+        el.appendChild(cell);
+      }
+      return el;
+    },
   });
   Object.defineProperty(grid, '_virtualization', {
     value: { start: 0, end: rendered.length, rowHeight: opts.rowHeight ?? 28, positionCache: null },
@@ -317,27 +332,6 @@ describe('StickyRowsPlugin', () => {
       expect(stuck[1].querySelector('.cell')?.textContent).toBe('row-8');
       // The rendered one is a real DOM capture, not synthesized.
       expect(stuck[2].dataset['syntheticStickyRow']).toBeUndefined();
-    });
-
-    it('omits rather than synthesizes when cells hold custom-renderer DOM', () => {
-      // Re-labelling a cell that contains element children would pin ANOTHER
-      // row's rendered content — worse than a gap, so we keep the old
-      // omit-the-row behaviour.
-      const data = Array.from({ length: 20 }, (_, i) => ({
-        flag: i === 3 || i === 8 || i === 15,
-        name: `row-${i}`,
-      }));
-      const plugin = new StickyRowsPlugin({ isSticky: 'flag', mode: 'stack' });
-      const grid = createMockGrid({ rows: data, renderedIndices: [15], columns: [{ field: 'name' }] });
-      const cell = grid.querySelector('.rows .data-grid-row .cell') as HTMLElement;
-      cell.textContent = '';
-      cell.appendChild(document.createElement('span'));
-      plugin.attach(grid);
-      plugin.afterRender();
-      plugin.onScroll(scrollEvent(15 * 28 + 1));
-
-      const stuck = Array.from(grid.querySelectorAll<HTMLElement>('.tbw-sticky-rows .tbw-sticky-row'));
-      expect(stuck.map((el) => el.dataset['stickyRow'])).toEqual(['15']);
     });
 
     it('stacks the next sticky as soon as its top reaches the bottom of the prior stuck row', () => {

@@ -188,6 +188,8 @@ const flatRows = tree.getFlattenedRows();
 const row = tree.getRowByKey(key);
 ```
 
+A node's key is its row's `id`. Rows without an `id` get a position-based key (`'0'`, `'1-0'`) when first seen and keep it while the row object stays in the data, so it may differ from the row's current index. Give rows an `id` if you store expanded keys.
+
 ## Grouping Child Rows
 
 `TreePlugin` combines with `GroupingRowsPlugin` to group the children of each tree node. See the Row Grouping README ("Grouping Tree Children"). Both plugins depend on `HierarchyPlugin`, which the grid attaches automatically.

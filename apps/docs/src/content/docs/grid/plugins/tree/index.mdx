@@ -471,6 +471,12 @@ const rows = plugin.getFlattenedRows();  // Get flattened tree rows with metadat
 const row = plugin.getRowByKey(key);     // Find a row by its key
 ```
 
+A node's key is its row's `id`. Rows without an `id` get a key from their position when they
+are first seen (`'0'`, `'1-0'`) and keep it while the row object stays in the data, so a key
+does not follow the row's current index after rows are inserted or removed. Read such keys
+from `getRowMeta(row)?.key` or `getFlattenedRows()`, and give rows an `id` if you store
+expanded keys between sessions.
+
 ## Events
 
 <ShowSource file="demos/tree/TreeEventsDemo.astro">

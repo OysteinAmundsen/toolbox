@@ -1389,6 +1389,12 @@ When enabled, the plugin captures a deep-clone baseline of each row when data is
 loaded (or when `grid.rows` is reassigned). Baselines are keyed by row ID, so
 `gridConfig.getRowId` (or a row `id`/`_id` property) is required.
 
+If the user edits the ID field itself, tracking follows the row: `isDirty()`, `changedRowIds` and
+the other methods use the new ID, and `getOriginalRow(newId)` returns the row with its original ID.
+While the new ID is empty or already used by another row, the row stays tracked under its old ID. If you
+add a row with that old ID meanwhile, the added row gets it, and the waiting row is listed with a `*`
+appended (`r1*`) until its own ID is usable.
+
 ### API Methods
 
 Access via `grid.getPluginByName('editing')`:

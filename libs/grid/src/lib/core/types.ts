@@ -552,7 +552,7 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
   /** @internal */ _rebuildRowIdMap(): void;
   /** @internal Record `_rows` as the row model of the current inputs (#710); `sortOnly` for direct sorts. */
   _markRowModelCurrent?(sortOnly?: boolean): void;
-  /** @internal */ _emitDataChange(): void;
+  /** @internal */ _emitDataChange(isUpdate?: boolean): void;
   /** @internal */ _afterPluginRender(): void;
   /**
    * Dispatch a synchronous query to all plugins that declare it, collecting

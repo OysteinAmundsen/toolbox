@@ -30,6 +30,16 @@ import type { EditingConfig } from '../types';
 export const FOCUSABLE_EDITOR_SELECTOR =
   'input,select,textarea,[contenteditable="true"],[contenteditable=""],[tabindex]:not([tabindex="-1"])';
 
+/** The only place that uses the selector: the minifier repeats it in the bundle for every use. */
+function queryEditor(el: Element | null | undefined, method: 'closest' | 'querySelector'): Element | null {
+  return el?.[method]?.(FOCUSABLE_EDITOR_SELECTOR) ?? null;
+}
+
+/** The first control in `el` that can take focus as an editor. */
+export function findEditorControl(el: Element): HTMLElement | null {
+  return queryEditor(el, 'querySelector') as HTMLElement | null;
+}
+
 /**
  * Returns the closest ancestor (or `target` itself) that matches
  * {@link FOCUSABLE_EDITOR_SELECTOR}, or `null` if none exists.
@@ -44,7 +54,7 @@ export const FOCUSABLE_EDITOR_SELECTOR =
  */
 export function getEditorAncestor(target: EventTarget | null | undefined): Element | null {
   const el = target as Element | null | undefined;
-  return el?.closest?.(FOCUSABLE_EDITOR_SELECTOR) ?? null;
+  return queryEditor(el, 'closest');
 }
 
 // #endregion

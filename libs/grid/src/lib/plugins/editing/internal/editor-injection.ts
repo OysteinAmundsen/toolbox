@@ -23,7 +23,7 @@ import type {
 import { defaultEditorFor, isSameEditorValue, setInputValue } from '../editors';
 import type { EditingConfig } from '../types';
 import {
-  FOCUSABLE_EDITOR_SELECTOR,
+  findEditorControl,
   getEditorAncestor,
   incrementEditingCount,
   isEscapeForOpenOverlay,
@@ -395,7 +395,7 @@ function nameAndFocusEditor<T>(
   column: ColumnConfig<T>,
   focusRequest: number,
 ): void {
-  const control = editorHost.querySelector<HTMLElement>(FOCUSABLE_EDITOR_SELECTOR);
+  const control = findEditorControl(editorHost);
   if (control) {
     nameEditorFromHeader(control, editorHost, column);
     if (focusRequest) control.focus({ preventScroll: true });
@@ -426,7 +426,7 @@ function whenEditorControlMounts(editorHost: HTMLElement, onMount: (control: HTM
       observer.disconnect();
       return;
     }
-    const control = editorHost.querySelector<HTMLElement>(FOCUSABLE_EDITOR_SELECTOR);
+    const control = findEditorControl(editorHost);
     if (!control) return;
     observer.disconnect();
     onMount(control);

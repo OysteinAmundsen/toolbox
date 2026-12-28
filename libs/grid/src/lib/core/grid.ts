@@ -1849,7 +1849,9 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
     this.dispatchEvent(new CustomEvent(eventName, { detail, bubbles: true, composed: true }));
   }
 
-  _emitDataChange(): void {
+  _emitDataChange(isUpdate?: boolean): void {
+    // For plugins that have to look at every row again: not needed when only values other than IDs changed.
+    if (!isUpdate) this.#pluginManager?.emitPluginEvent('row-set-change', undefined);
     this.#emit<DataChangeDetail>('data-change', {
       rowCount: this._rows.length,
       sourceRowCount: this.#rows.length,

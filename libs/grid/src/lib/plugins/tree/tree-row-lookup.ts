@@ -32,7 +32,7 @@ export function collectTreeRows(
   includeRoots: boolean,
   found = new Map<string, TreeRow>(),
   visited = new WeakSet<object>(),
-  baselines?: ReadonlyMap<string, TreeRow>,
+  baselines?: Pick<ReadonlyMap<string, TreeRow>, 'get'>,
   accept?: Map<string, TreeRow>,
 ): Map<string, TreeRow> {
   const pending: TreeRow[] = [];
@@ -87,6 +87,15 @@ export function collectTreeRows(
   }
   if (replaced?.size) relinkReferences(roots, replaced);
   return found;
+}
+
+/**
+ * `roots` and every row nested in them. Unlike an ID index, it lists each of the rows that share an
+ * ID. The order depends only on the structure, so a clone's list matches position by position.
+ */
+export function listTreeRows(roots: readonly TreeRow[], childrenField: string): TreeRow[] {
+  let count = 0;
+  return [...collectTreeRows(roots, childrenField, () => String(count++), undefined, true).values()];
 }
 
 /**

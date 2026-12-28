@@ -8,7 +8,7 @@ import {
   type AriaState,
 } from './internal/aria';
 import { normalizeColumns, type ColumnShorthand } from './internal/column-shorthand';
-import { autoSizeColumns, interleaveHiddenColumns, updateTemplate } from './internal/columns';
+import { interleaveHiddenColumns, updateTemplate } from './internal/columns';
 import { ConfigManager } from './internal/config-manager';
 import { INVALID_ATTRIBUTE_JSON, warnDiagnostic } from './internal/diagnostics';
 import { buildBareGridDOMIntoElement } from './internal/dom-builder';
@@ -590,7 +590,8 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
   __rowRenderEpoch = 0;
   /** @internal Last window-only epoch, distinct from column-definition changes. */
   declare __windowEpoch?: number;
-  __didInitialAutoSize = false;
+  /** @deprecated Never set. Kept so existing code compiles. */
+  declare __didInitialAutoSize?: boolean;
 
   declare __sortEpoch?: number;
 
@@ -1369,10 +1370,10 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
   /**
    * @internal Plugin API - re-merge config sources into `effectiveConfig`.
    * Plugins call this after re-parsing light DOM so the `processConfig` hook
-   * folds the new values in.
+   * folds the new values in. The live columns are kept (#1069).
    */
   _requestConfigMerge(): void {
-    this.#configManager.markSourcesChanged();
+    this.#configManager.requestRebuild();
     this.#configManager.merge();
   }
 
@@ -1994,17 +1995,7 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
 
   #applyFitModeUpdate(): void {
     this.#configManager.merge();
-    const mode = this.#effectiveConfig.fitMode;
-    if (mode === 'fixed') {
-      this.__didInitialAutoSize = false;
-      autoSizeColumns(this);
-    } else {
-      for (let i = 0; i < this._columns.length; i++) {
-        const c = this._columns[i] as any;
-        if (!c.__userResized && c.__autoSized) delete c.width;
-      }
-      updateTemplate(this);
-    }
+    this.#scheduler.requestPhase(RenderPhase.COLUMNS);
   }
 
   #applyGridConfigUpdate(): void {
@@ -2319,6 +2310,7 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
   _schedulerProcessColumns(): void {
     this.#processColumns();
     this.#configManager.restoreGeneratedWidths();
+    this.#configManager.applyDefaultWidths();
     this.#configManager.columnsReplaced = this.query<boolean>('columns:is-replaced', undefined).includes(true);
     // A plugin just restored the columns it had replaced: apply the light-DOM change that waited (#1050).
     if (this.#configManager.lightDomPending) this.#scheduler.requestPhase(RenderPhase.COLUMNS);
@@ -2368,12 +2360,6 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
       queueMicrotask(() => this.#virtManager.writeSpacerHeight(this._rows.length));
     }
 
-    // Auto-size columns on first render if fitMode is 'fixed'
-    const mode = this.#effectiveConfig.fitMode;
-    if (mode === 'fixed' && !this.__didInitialAutoSize) {
-      this.__didInitialAutoSize = true;
-      autoSizeColumns(this);
-    }
     // Restore focus styling if requested by a plugin
     if (this._restoreFocusAfterRender) {
       this._restoreFocusAfterRender = false;
@@ -3771,11 +3757,8 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
       // Re-parse light DOM (header, tool buttons, and tool panels)
       this.#parseLightDom();
 
-      // Mark sources as changed since shell parsing may have updated state maps
-      this.#configManager.markSourcesChanged();
-
       // Re-merge config to sync shell state changes into effectiveConfig.shell
-      this.#configManager.merge();
+      this._requestConfigMerge();
 
       // Prepare for re-render (plugins move relocated light-DOM nodes back).
       this.#pluginManager?.beforeStructuralRender();

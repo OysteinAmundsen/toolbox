@@ -264,7 +264,7 @@ for first:
 | `columns` | [`ColumnConfig[]`](/grid/api/core/interfaces/columnconfig/) | Column definitions |
 | `rows` | `any[]` | Row data array (top-level grid prop, not on `GridConfig`) |
 | `getRowId` | `(row) => string` | Unique row identity function |
-| `fitMode` | [`FitMode`](/grid/api/core/types/fitmode/) | How columns fill available width (`'stretch'` or `'fixed'`) |
+| `fitMode` | [`FitMode`](/grid/api/core/types/fitmode/) | How columns fill available width: `'stretch'` (default) or `'fixed'`, where a column without a `width` gets its `minWidth`, or else 80px |
 | `columnInference` | [`ColumnInferenceMode`](/grid/api/core/types/columninferencemode/) | How inference combines with provided columns (`'auto'` default, or `'merge'`) |
 | `rowHeight` | `number \| (row, index) => number \| undefined` | Fixed or variable row heights |
 | `typeDefaults` | <code>Record&lt;string, <a href="/grid/api/core/interfaces/typedefault/">TypeDefault</a>&gt;</code> | Default column config per column `type` |

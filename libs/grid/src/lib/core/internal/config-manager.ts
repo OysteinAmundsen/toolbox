@@ -161,6 +161,8 @@ export class ConfigManager<T = unknown> {
   #sourcesChanged = true;
   /** The light DOM changed since the last merge. Unlike `#sourcesChanged`, the rebuild keeps runtime column state. */
   #lightDomChanged = false;
+  /** Re-read the config on the next merge, keeping the live columns; see {@link requestRebuild}. */
+  #rebuildRequested = false;
   /** The light-DOM columns the last merge used. */
   #mergedLightDom: readonly ColumnInternal<T>[] = [];
   /** A plugin shows generated columns instead of the declared ones, as of the last column pass. */
@@ -266,6 +268,15 @@ export class ConfigManager<T = unknown> {
   markSourcesChanged(): void {
     this.#sourcesChanged = true;
   }
+
+  /**
+   * Re-read the config on the next {@link merge} but keep the live columns, for changes that leave the
+   * declared columns alone (`fitMode`, plugin contributions). Rebuilding them would discard what
+   * plugins and the user did to them (#1069).
+   */
+  requestRebuild(): void {
+    this.#rebuildRequested = true;
+  }
   // #endregion
 
   // #region Source Setters
@@ -303,7 +314,7 @@ export class ConfigManager<T = unknown> {
   /** Set fitMode source */
   setFitMode(mode: FitMode | undefined): void {
     this.#fitMode = mode;
-    this.#sourcesChanged = true;
+    this.requestRebuild();
   }
 
   /** Get the raw fitMode source */
@@ -337,6 +348,7 @@ export class ConfigManager<T = unknown> {
    *
    * When sources change, both layers are rebuilt.
    * When only the light DOM changed, runtime width, visibility and order are carried over (#1050).
+   * After {@link requestRebuild}, the live columns are kept as they are (#1069).
    * When sources haven't changed AND columns exist, this is a no-op.
    * Runtime mutations only affect effectiveConfig.
    * resetState() clones originalConfig back to effectiveConfig.
@@ -354,25 +366,34 @@ export class ConfigManager<T = unknown> {
     // Only rebuild when sources have actually changed.
     // Exception: always rebuild if we don't have columns yet (inference may be needed)
     const hasColumns = (this.#effectiveConfig.columns?.length ?? 0) > 0;
-    if (!this.#sourcesChanged && !this.lightDomPending && hasColumns) {
+    if (!this.#sourcesChanged && !this.#rebuildRequested && !this.lightDomPending && hasColumns) {
       return; // effectiveConfig is already valid
     }
     const runtime = !this.#sourcesChanged && hasColumns ? this.columns : undefined;
     const declared = this.#originalConfig.columns ?? [];
+    const inferencePending = this.#inferencePending;
 
     // Build config from all sources
     const base = this.#collectAllSources();
+    this.#rebuildRequested = false;
 
-    // Mark sources as processed
-    if (this.#sourcesChanged && !adapterOnly) this.#deferredStates = [];
-    this.#sourcesChanged = false;
-    this.#lightDomChanged = false;
-    const lightDom = this.#lightDomColumnsCache ?? [];
-    this.#reordered =
-      !!runtime &&
-      this.#reordered &&
-      declaredLayout(this.#mergedLightDom, lightDom) === declaredLayout(lightDom, this.#mergedLightDom);
-    this.#mergedLightDom = lightDom;
+    // The declared columns did not change (a light-DOM change held back by a plugin stays pending).
+    const keepColumns = runtime && !this.lightDomPending;
+    if (keepColumns) {
+      base.columns = this.#originalConfig.columns;
+      this.#inferencePending = inferencePending;
+    } else {
+      // Mark sources as processed
+      if (this.#sourcesChanged && !adapterOnly) this.#deferredStates = [];
+      this.#sourcesChanged = false;
+      this.#lightDomChanged = false;
+      const lightDom = this.#lightDomColumnsCache ?? [];
+      this.#reordered =
+        !!runtime &&
+        this.#reordered &&
+        declaredLayout(this.#mergedLightDom, lightDom) === declaredLayout(lightDom, this.#mergedLightDom);
+      this.#mergedLightDom = lightDom;
+    }
 
     // Freeze as the new original config (immutable reference point)
     this.#originalConfig = base;
@@ -385,7 +406,9 @@ export class ConfigManager<T = unknown> {
 
     // Clone to effective config (mutable copy for runtime changes)
     this.#effectiveConfig = this.#cloneConfig(this.#originalConfig);
-    if (runtime) {
+    if (keepColumns) {
+      this.columns = runtime;
+    } else if (runtime) {
       this.#generated.push(...runtime.filter((c) => !declared.some((d) => d.field === c.field)));
       this.columns = carryColumnState(runtime, declared as ColumnInternal<T>[], this.columns, this.#reordered);
     } else {
@@ -455,19 +478,27 @@ export class ConfigManager<T = unknown> {
       this.#ownsRowHeightVar = false;
     }
 
-    // If fixed mode and width not specified: use minWidth when available,
-    // otherwise fall back to default 80px.
-    if (config.fitMode === 'fixed') {
-      const columns = this.columns;
-      columns.forEach((c) => {
-        if (c.width == null) {
-          c.width = typeof c.minWidth === 'number' && Number.isFinite(c.minWidth) && c.minWidth > 0 ? c.minWidth : 80;
-        }
-      });
-    }
+    this.applyDefaultWidths();
 
     // Apply animation configuration to host element
     this.#grid._applyAnimationConfig(config);
+  }
+
+  /**
+   * Fixed mode gives columns without a width their `minWidth`, or else 80px, and records that in
+   * `__defaultWidth`. A default still in place is taken away first, so it follows `minWidth` and does
+   * not outlive fixed mode; a resized column keeps the record, to recognise the default when a saved
+   * state brings it back. Also runs after each column pass, for columns a plugin made or put back.
+   */
+  applyDefaultWidths(): void {
+    for (const c of this.columns) {
+      if (c.width === c.__defaultWidth && c.__renderedWidth == null) delete c.width;
+      if (this.#effectiveConfig.fitMode === 'fixed') {
+        if (c.width == null) {
+          c.width = c.__defaultWidth = Number.isFinite(c.minWidth) && (c.minWidth as number) > 0 ? c.minWidth : 80;
+        }
+      } else if (c.__renderedWidth == null) delete c.__defaultWidth;
+    }
   }
 
   /**
@@ -567,8 +598,14 @@ export class ConfigManager<T = unknown> {
       columns.forEach((c) => {
         if (c.sortable === undefined) c.sortable = true;
         if (c.resizable === undefined) c.resizable = true;
-        if (c.__originalWidth === undefined && typeof c.width === 'number') {
-          c.__originalWidth = c.width;
+        // A runtime column fed back as a source can carry a fixed-mode default or a resize; neither is declared.
+        if (c.width !== c.__renderedWidth) {
+          delete c.__renderedWidth;
+          delete c.__userResized;
+          if (c.width !== c.__defaultWidth) {
+            delete c.__defaultWidth;
+            if (c.__originalWidth === undefined && typeof c.width === 'number') c.__originalWidth = c.width;
+          }
         }
       });
 
@@ -627,14 +664,8 @@ export class ConfigManager<T = unknown> {
         };
 
         // Include width if set
-        const internalCol = col as ColumnInternal<T>;
-        if (typeof internalCol.__renderedWidth === 'number') {
-          if (Number.isFinite(internalCol.__renderedWidth)) {
-            state.width = internalCol.__renderedWidth;
-          }
-        } else if (typeof col.width === 'number' && Number.isFinite(col.width)) {
-          state.width = col.width;
-        }
+        const width = col.__renderedWidth ?? col.width;
+        if (Number.isFinite(width)) state.width = width as number;
 
         // Include sort state
         const sortState = sortStates.get(col.field);
@@ -717,9 +748,13 @@ export class ConfigManager<T = unknown> {
 
       const updated: ColumnInternal<T> = { ...col };
 
-      if (typeof s.width === 'number' && Number.isFinite(s.width)) {
-        updated.width = s.width;
-        updated.__renderedWidth = s.width;
+      if (Number.isFinite(s.width)) {
+        updated.width = updated.__renderedWidth = s.width;
+        // A saved fixed-mode default is not a width the user chose, unless the column already has it by choice.
+        if (s.width === col.__defaultWidth && s.width !== col.__renderedWidth) {
+          delete updated.__renderedWidth;
+          delete updated.__userResized;
+        }
       }
 
       if (s.visible !== undefined) {
@@ -738,6 +773,7 @@ export class ConfigManager<T = unknown> {
     });
     if (updatedColumns.some((c, i) => c.field !== allColumns[i].field)) this.#reordered = true;
     this.columns = updatedColumns;
+    this.applyDefaultWidths(); // a width-only change renders without a column pass
   }
 
   /**

@@ -129,26 +129,36 @@ the blocker instead.
 ### Then
 
 1. Read the whole pick: `gh issue view <n> --comments`.
-2. Run the **Issue validation gate** below before accepting the issue. This applies equally to explicit
-   picks: the issue description is a claim, not proof or an approved design.
-3. If an issue is unavailable (for example `existingRemoteBranches` holds unmerged work), do not implement
+2. If an issue is unavailable (for example `existingRemoteBranches` holds unmerged work), do not implement
    it. For an automatic pick, note the reason and take the next issue in the urgency table; after three
    unavailable picks, stop and report. For an explicit pick, stop and report. An unsafe or unverified
    issue instead follows the gate's stop-and-involve-the-user path; do not silently skip it.
-4. Once the issue passes the gate and active-work conflict check, assign it to the authenticated
-   GitHub user before any branch or implementation work:
+3. Announce the provisional pick and explain that assignment follows validation. Immediately try to
+   title the **current chat** `#<n> - <short description>` (≤ ~50 chars, e.g.
+   `#723 - Document listeners leak on grid`). Use `get_current_session` to identify the chat and its
+   current title. Search for the host's `rename_chat` tool; when offered, call it with
+   `{"title":"#<n> - <short description>"}` and omit `chat` to target the current chat. Verify the
+   result with `get_current_session`. The host may generate initial titles automatically without
+   exposing a tool to change them; do not assume that generation can be invoked on demand.
+   If `rename_chat` is unavailable, fails or the rename cannot be verified, report that the title
+   could not be set and continue the workflow.
+   Never use Computer Use, mouse or keyboard automation to rename a chat. If the provisional pick
+   changes, repeat this step for the new pick.
+4. Run the **Issue validation gate** below before accepting the issue. This applies equally to explicit
+   picks: the issue description is a claim, not proof or an approved design. Do not assign an issue
+   that fails the gate.
+5. Once the issue passes the gate and active-work conflict check, assign it to the authenticated
+   GitHub user before any branch or implementation work. Recheck that it is still unassigned first;
+   if it has an assignee, stop and report the conflict. Then run:
    ```bash
-   gh issue edit <n> --add-assignee "$(gh api user --jq .login)"
+   gh api user --jq .login
+   gh issue edit <n> --add-assignee "@me"
    gh issue view <n> --json assignees
    ```
-   Confirm the assignee is present. If assignment fails or cannot be verified, stop and report; do not
-   start work on the issue.
-5. Announce the pick in one line with the deciding reason against the runner-up:
+   Confirm the authenticated login is present in the returned assignees. If assignment fails or cannot
+   be verified, stop and report; do not start implementation work on the issue.
+6. Announce the accepted pick in one line with the deciding reason against the runner-up:
    `Picked #<n> — <title> (S1 security, core; ahead of #<m> S2 because …)`.
-6. **Title the chat** `#<n> <short description>` (≤ ~50 chars, e.g. `#723 Document listeners leak on grid`).
-   Skills can't set titles themselves. Call the host's chat-rename tool if it has one (e.g.
-   `rename_chat`, found via tool search; pass the current chat's link from `get_current_session` if the
-   tool needs it). If no such tool exists, skip this silently. It is cosmetic and never blocks the run.
 
 ### Issue validation gate (before assignment or branching)
 

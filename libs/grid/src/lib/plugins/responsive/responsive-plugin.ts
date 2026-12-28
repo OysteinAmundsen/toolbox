@@ -38,6 +38,7 @@ import {
 } from '../../core/plugin/base-plugin';
 import type { GridHost, RowElementInternal } from '../../core/types';
 import { dataFieldSelector } from '../shared/data-field-selector';
+import { isArrowKeyControlTarget, isOutsideRowsKeyTarget } from '../shared/form-field-target';
 import { PLACEHOLDER_ROW_CLASS } from '../shared/loading-placeholder';
 import {
   getResponsiveStyleMarkerState,
@@ -203,6 +204,11 @@ export class ResponsivePlugin<T = unknown> extends BaseGridPlugin<ResponsivePlug
    * Plugin manifest declaring queries this plugin handles.
    */
   static override readonly manifest: PluginManifest = {
+    hookPriority: {
+      // Card navigation replaces core's, so every other key handler (Alt+Arrow reordering,
+      // selection) gets the key first, whatever the registration order.
+      onKeyDown: 100,
+    },
     queries: [
       {
         type: 'isCardMode',
@@ -1304,104 +1310,87 @@ export class ResponsivePlugin<T = unknown> extends BaseGridPlugin<ResponsivePlug
   /**
    * Handle keyboard navigation in responsive mode.
    *
-   * In responsive mode, the visual layout is inverted:
-   * - Cells are stacked vertically within each "card" (row)
-   * - DOWN/UP visually moves within the card (between fields)
-   * - Page Down/Page Up or Ctrl+Down/Up moves between cards
+   * In card layout, cells are stacked vertically within each card (row):
+   *   Card 1:       Card 2:
+   *     ID: 1         ID: 2
+   *     Name: Alice   Name: Bob  <- ArrowRight goes here
+   *     Dept: Eng     Dept: Mkt
+   *       ↓ ArrowDown goes here
+   *
+   * - DOWN/UP moves within the card (between displayed fields) and wraps to the next/previous card
+   * - RIGHT/LEFT moves between cards (same field)
    *
    * For custom cardRenderers, keyboard navigation is disabled entirely
    * since the implementor controls the card content and should handle
    * navigation via their own event handlers.
    *
-   * @returns `true` if the event was handled and default behavior should be prevented
+   * @returns `true` for an arrow key pressed in the rows, so core does not navigate along the table axes
    */
   override onKeyDown(e: KeyboardEvent): boolean {
-    if (!this.#isResponsive) {
-      return false;
+    const vertical = e.key === 'ArrowDown' || e.key === 'ArrowUp';
+    if (!vertical && e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return false;
+    if (!this.#isResponsive || this.config.cardRenderer) return false;
+
+    const grid = this.#internalGrid;
+    // Core leaves these keys alone too.
+    if (isOutsideRowsKeyTarget(e, grid)) return false;
+    // Claimed without `preventDefault`: the control keeps its native action, and core does not
+    // run its table navigation, which would jump a whole card on ArrowUp/ArrowDown.
+    if (this.#ownsArrowKeys(e)) return true;
+
+    const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
+    e.preventDefault();
+    if (vertical) this.#stepField(step);
+    else this.#stepCard(step);
+    ensureCellVisible(grid);
+    // Claimed at the first/last card too: core would step along the table axis, onto another field.
+    return true;
+  }
+
+  /**
+   * Whether the arrow keys belong to the key's target instead of card navigation: any cell while a
+   * row edit is open (as in table mode, the user leaves the edit first), or a control such as a
+   * grid-mode editor or a form field drawn by a renderer.
+   */
+  #ownsArrowKeys(e: KeyboardEvent): boolean {
+    return this.queryBoolean('isEditing', e.target) || isArrowKeyControlTarget(e, this.grid);
+  }
+
+  /**
+   * Index of the first field at or after `col`, in the direction of `step`, that the card displays;
+   * -1 when there is none. Utility columns are displayed in a card, so they are not skipped.
+   */
+  #shownField(col: number, step: number): number {
+    const columns = this.visibleColumns;
+    while (columns[col] && this.#appliedHiddenFields.has(columns[col].field)) col += step;
+    return columns[col] ? col : -1;
+  }
+
+  /**
+   * Move focus to the next/previous card, same field, or the nearest displayed one when the focused
+   * field is hidden (e.g. the initial focus). `false` past either end, or with no displayed field.
+   */
+  #stepCard(step: number): boolean {
+    const { _focusCol: from, _focusRow } = this.grid;
+    const after = this.#shownField(from, 1);
+    const col = after < 0 ? this.#shownField(from, -1) : after;
+    if (col < 0) return false;
+    this.grid._focusCol = col;
+
+    const row = _focusRow + step;
+    if (row < 0 || row >= this.rows.length) return false;
+    this.grid._focusRow = row;
+    return true;
+  }
+
+  /** Move focus to the next/previous displayed field, wrapping into the adjacent card. */
+  #stepField(step: number): void {
+    let col = this.#shownField(this.grid._focusCol + step, step);
+    if (col < 0) {
+      col = this.#shownField(step > 0 ? 0 : this.visibleColumns.length - 1, step);
+      if (col < 0 || !this.#stepCard(step)) return;
     }
-
-    // If custom cardRenderer is provided, disable grid's keyboard navigation
-    // The implementor is responsible for their own navigation
-    if (this.config.cardRenderer) {
-      const navKeys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
-      if (navKeys.includes(e.key)) {
-        // Let the event bubble - implementor can handle it
-        return false;
-      }
-    }
-
-    // Swap arrow key behavior for CSS-only responsive mode
-    // In card layout, cells are stacked vertically:
-    //   Card 1:       Card 2:
-    //     ID: 1         ID: 2
-    //     Name: Alice   Name: Bob  <- ArrowRight goes here
-    //     Dept: Eng     Dept: Mkt
-    //       ↓ ArrowDown goes here
-    //
-    // ArrowDown/Up = move within card (change column/field)
-    // ArrowRight/Left = move between cards (change row)
-    const maxRow = this.rows.length - 1;
-    const maxCol = this.visibleColumns.length - 1;
-
-    switch (e.key) {
-      case 'ArrowDown':
-        // Move down WITHIN card (to next field/column)
-        if (this.grid._focusCol < maxCol) {
-          this.grid._focusCol += 1;
-          e.preventDefault();
-          ensureCellVisible(this.#internalGrid);
-          return true;
-        }
-        // At bottom of card - optionally move to next card's first field
-        if (this.grid._focusRow < maxRow) {
-          this.grid._focusRow += 1;
-          this.grid._focusCol = 0;
-          e.preventDefault();
-          ensureCellVisible(this.#internalGrid);
-          return true;
-        }
-        break;
-
-      case 'ArrowUp':
-        // Move up WITHIN card (to previous field/column)
-        if (this.grid._focusCol > 0) {
-          this.grid._focusCol -= 1;
-          e.preventDefault();
-          ensureCellVisible(this.#internalGrid);
-          return true;
-        }
-        // At top of card - optionally move to previous card's last field
-        if (this.grid._focusRow > 0) {
-          this.grid._focusRow -= 1;
-          this.grid._focusCol = maxCol;
-          e.preventDefault();
-          ensureCellVisible(this.#internalGrid);
-          return true;
-        }
-        break;
-
-      case 'ArrowRight':
-        // Move to NEXT card (same field)
-        if (this.grid._focusRow < maxRow) {
-          this.grid._focusRow += 1;
-          e.preventDefault();
-          ensureCellVisible(this.#internalGrid);
-          return true;
-        }
-        break;
-
-      case 'ArrowLeft':
-        // Move to PREVIOUS card (same field)
-        if (this.grid._focusRow > 0) {
-          this.grid._focusRow -= 1;
-          e.preventDefault();
-          ensureCellVisible(this.#internalGrid);
-          return true;
-        }
-        break;
-    }
-
-    return false;
+    this.grid._focusCol = col;
   }
 
   // ============================================

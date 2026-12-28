@@ -20,6 +20,7 @@ import {
   prefersInlineDragAlternative,
 } from '../shared/drag-alternative-menu';
 import { dataFieldSelector } from '../shared/data-field-selector';
+import { isArrowKeyControlTarget, isOutsideRowsKeyTarget } from '../shared/form-field-target';
 import { canMoveColumn, moveColumn } from './column-drag';
 import styles from './reorder.css?inline';
 import type { ColumnMoveDetail, ReorderConfig } from './types';
@@ -803,7 +804,8 @@ export class ReorderPlugin extends BaseGridPlugin<ReorderConfig> {
   }
 
   /**
-   * Handle Alt+Arrow keyboard shortcuts for column reordering.
+   * Handle Alt+Arrow keyboard shortcuts for column reordering. A form field, an open edit and a
+   * control outside the rows keep the key (Option+Arrow moves the caret by word on macOS).
    * @internal
    */
   override onKeyDown(event: KeyboardEvent): boolean | void {
@@ -812,6 +814,10 @@ export class ReorderPlugin extends BaseGridPlugin<ReorderConfig> {
     }
 
     const grid = this.#internalGrid;
+    if (isOutsideRowsKeyTarget(event, grid) || isArrowKeyControlTarget(event, grid)) return;
+    // With the target as context: grid edit mode only counts keys from one of its editors.
+    if (this.queryBoolean('isEditing', event.target)) return;
+
     const focusCol = grid._focusCol;
     const columns = grid._visibleColumns;
 

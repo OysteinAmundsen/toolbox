@@ -22,7 +22,12 @@ import {
   type DragAlternativeAction,
   type DragAlternativeMenu,
 } from '../shared/drag-alternative-menu';
-import { isFormFieldKeyTarget, isTextEntryKeyTarget } from '../shared/form-field-target';
+import {
+  isEditorKeyTarget,
+  isFormFieldKeyTarget,
+  isOutsideRowsKeyTarget,
+  isTextEntryKeyTarget,
+} from '../shared/form-field-target';
 import {
   computeKeyboardExtension,
   fieldsBetween,
@@ -1174,9 +1179,10 @@ export class SelectionPlugin extends BaseGridPlugin<SelectionConfig> {
     // Core skips navigation for keys from a header control, and for any key while focus is parked
     // outside the column window (#633) — there is no new focus to select from either.
     if (isNavKey && (this.grid._focusCol < 0 || isHeaderControlEvent(event))) return false;
+    const leftToControl = isNavKey ? this.#watchControlKey(event) : () => false;
     switch (mode) {
       case 'cell':
-        return isNavKey ? this.#keyNavCellMode() : false;
+        return isNavKey ? this.#keyNavCellMode(leftToControl) : false;
       case 'row':
         return this.#keyRowMode(event);
       case 'range':
@@ -1198,7 +1204,8 @@ export class SelectionPlugin extends BaseGridPlugin<SelectionConfig> {
   #keyColumnAxis(event: KeyboardEvent): boolean {
     const ctrlOrMeta = event.ctrlKey || event.metaKey;
     if (!ctrlOrMeta) return false;
-    // Editors keep their own Ctrl+Space / Ctrl+Shift+Arrow (word selection) behaviour.
+    // Editors keep their own Ctrl+Space / Ctrl+Shift+Arrow (word selection) behaviour, toolbar controls theirs.
+    if (isOutsideRowsKeyTarget(event, this.grid)) return false;
     if (isFormFieldKeyTarget(event) || this.grid.query<boolean>('isEditing').some(Boolean)) return false;
 
     if (event.key === ' ' || event.key === 'Spacebar') {
@@ -1257,10 +1264,41 @@ export class SelectionPlugin extends BaseGridPlugin<SelectionConfig> {
     return true;
   }
 
+  /**
+   * Keep the selection when a navigation key turns out to belong to the control it was pressed in
+   * (form field, editor, toolbar). Whether it does is decided after this hook, by core or by a plugin
+   * that replaces core's navigation (Responsive cards), so compare the focused cell afterwards.
+   * `defaultPrevented` cannot tell: the control may cancel a key it handles itself. Must run before
+   * the mode handler, which queues its update for the next render.
+   *
+   * @returns Whether the key was left to the control; only valid in a microtask queued after this call.
+   */
+  #watchControlKey(event: KeyboardEvent): () => boolean {
+    if (
+      !isEditorKeyTarget(event, this.grid) &&
+      !isOutsideRowsKeyTarget(event, this.grid) &&
+      !this.queryBoolean('isEditing', event.target)
+    ) {
+      return () => false;
+    }
+    const { anchor, cellAnchor, explicitSelection, pendingRowKeyUpdate, pendingKeyboardUpdate } = this;
+    const { row, col } = this.#focusCell();
+    const leftToControl = () => {
+      const now = this.#focusCell();
+      return now.row === row && now.col === col;
+    };
+    queueMicrotask(() => {
+      if (!leftToControl()) return;
+      Object.assign(this, { anchor, cellAnchor, explicitSelection, pendingRowKeyUpdate, pendingKeyboardUpdate });
+    });
+    return leftToControl;
+  }
+
   /** CELL MODE: selection follows focus (but respects selectability). */
-  #keyNavCellMode(): boolean {
+  #keyNavCellMode(leftToControl: () => boolean): boolean {
     // Use queueMicrotask so grid's handler runs first and updates focusRow/focusCol
     queueMicrotask(() => {
+      if (leftToControl()) return;
       const { row: focusRow, col: focusCol } = this.#focusCell();
       // Only select if the cell is selectable; clear when navigating to a non-selectable cell
       this.selectedCell = this.isCellSelectable(focusRow, focusCol) ? { row: focusRow, col: focusCol } : null;

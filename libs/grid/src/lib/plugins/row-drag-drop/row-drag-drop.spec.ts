@@ -415,6 +415,7 @@ describe('RowDragDropPlugin', () => {
         cell.tabIndex = 0;
         rowsBody.appendChild(cell);
         document.body.appendChild(rowsBody);
+        grid._bodyEl = rowsBody;
         grid._focusRow = 1;
       });
 
@@ -432,6 +433,11 @@ describe('RowDragDropPlugin', () => {
 
       it('moves the row when the keydown comes from a body cell', () => {
         expect(pressFrom(cell)).toBe(true);
+      });
+
+      it('ignores Alt+ArrowDown from a button outside the rows', () => {
+        const button = document.body.appendChild(document.createElement('button'));
+        expect(pressFrom(button)).toBeUndefined();
       });
 
       it('ignores Alt+ArrowDown from a <select> in a cell', () => {

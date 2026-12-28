@@ -782,14 +782,14 @@ describe('ResponsivePlugin', () => {
       // Try to go above first field (ArrowUp at top of first card)
       const upEvent = new KeyboardEvent('keydown', { key: 'ArrowUp' });
       const handledUp = plugin.onKeyDown(upEvent);
-      expect(handledUp).toBe(false);
+      expect(handledUp).toBe(true); // Claimed, or core would navigate along the table axis
       expect(mockGrid._focusRow).toBe(0);
       expect(mockGrid._focusCol).toBe(0);
 
       // Try to go to previous card (ArrowLeft at first card)
       const leftEvent = new KeyboardEvent('keydown', { key: 'ArrowLeft' });
       const handledLeft = plugin.onKeyDown(leftEvent);
-      expect(handledLeft).toBe(false);
+      expect(handledLeft).toBe(true);
       expect(mockGrid._focusRow).toBe(0);
     });
 

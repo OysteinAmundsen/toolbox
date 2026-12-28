@@ -494,6 +494,7 @@ export function carryColumnWidth(from: ColumnInternal, to: ColumnInternal): void
   to.width = from.width;
   to.__renderedWidth = from.__renderedWidth;
   to.__userResized = from.__userResized;
+  to.__defaultWidth = from.__defaultWidth;
 }
 
 /**
@@ -536,44 +537,6 @@ export function carryColumnState<T>(
     else ordered.splice(index++, 0, col);
   }
   return ordered;
-}
-// #endregion
-
-// #region Auto-Sizing
-/**
- * Measure rendered header + visible cell content to assign initial pixel widths
- * to columns when in `content` fit mode. Runs only once unless fit mode changes.
- */
-export function autoSizeColumns(grid: GridHost): void {
-  const mode = grid.effectiveConfig?.fitMode || grid.fitMode || FitModeEnum.STRETCH;
-  // Run for both stretch (to derive baseline pixel widths before fr distribution) and fixed.
-  if (mode !== FitModeEnum.STRETCH && mode !== FitModeEnum.FIXED) return;
-  if (grid.__didInitialAutoSize) return;
-  if (!grid.isConnected) return;
-  const headerCells = Array.from(grid._headerRowEl?.children || []) as HTMLElement[];
-  if (!headerCells.length) return;
-  let changed = false;
-  const visibleCols = grid._visibleColumns;
-  for (let i = 0; i < visibleCols.length; i++) {
-    const col = visibleCols[i] as ColumnInternal;
-    if (col.width) continue;
-    const headerCell = headerCells[i];
-    let max = headerCell ? headerCell.scrollWidth : 0;
-    for (let j = 0; j < grid._rowPool.length; j++) {
-      const cell = grid._rowPool[j].children[i] as HTMLElement | undefined;
-      if (cell) {
-        const w = cell.scrollWidth;
-        if (w > max) max = w;
-      }
-    }
-    if (max > 0) {
-      col.width = max + 2;
-      col.__autoSized = true;
-      changed = true;
-    }
-  }
-  if (changed) updateTemplate(grid);
-  grid.__didInitialAutoSize = true;
 }
 // #endregion
 

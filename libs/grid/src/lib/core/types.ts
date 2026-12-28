@@ -435,6 +435,7 @@ export interface InternalGrid<T = any> extends PublicGrid<T>, GridConfig<T> {
   __rowRenderEpoch: number;
   /** Latest window-only epoch; definition changes advance the render epoch past it. */
   __windowEpoch?: number;
+  /** @deprecated Never set. Kept so existing plugin code compiles. */
   __didInitialAutoSize?: boolean;
   /** Content invalidation awaiting a row render, independent of column-window epochs. @internal */
   __cellsDirty?: boolean;
@@ -915,7 +916,7 @@ export interface BaseColumnConfig<TRow = any, TValue = any, TField extends strin
    * reaches the layout but emits a dev-mode diagnostic.
    *
    * Omit to let `fitMode` size the column: `1fr` (or `minmax(minWidth, 1fr)`) in
-   * `'stretch'`, `max-content` in `'fixed'`.
+   * `'stretch'`, `minWidth` or else 80 pixels in `'fixed'`.
    *
    * A user resize replaces the value with a pixel number, so non-pixel units do
    * not survive a drag.
@@ -1957,9 +1958,9 @@ export interface FrameworkAdapter {
  *     // Access internal column properties
  *     const columns = this.columns as ColumnInternal[];
  *     for (const col of columns) {
- *       // Check if column was auto-sized
- *       if (col.__autoSized) {
- *         console.log(`${col.field} was auto-sized`);
+ *       // Check if the user resized the column
+ *       if (col.__userResized) {
+ *         console.log(`${col.field} was resized`);
  *       }
  *     }
  *   }
@@ -1972,7 +1973,10 @@ export interface FrameworkAdapter {
  * @since 0.1.1
  */
 export interface ColumnInternal<T = any> extends ColumnConfig<T> {
+  /** @deprecated Never set. Kept so existing plugin code compiles. */
   __autoSized?: boolean;
+  /** The width `fitMode: 'fixed'` filled in because none was declared (#1104). */
+  __defaultWidth?: number;
   __userResized?: boolean;
   __renderedWidth?: number;
   /** Original configured width (for reset on double-click) */
@@ -2387,7 +2391,8 @@ export interface InferredColumnResult<TRow = unknown> {
 /**
  * Column sizing mode.
  *
- * - `'fixed'` - Columns use their configured widths. Horizontal scrolling if content overflows.
+ * - `'fixed'` - Columns use their configured widths; one without a `width` gets its `minWidth`, or else 80px.
+ *   Horizontal scrolling if content overflows.
  * - `'stretch'` - Columns stretch proportionally to fill available width. No horizontal scrolling.
  *
  * @example

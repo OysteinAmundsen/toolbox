@@ -87,8 +87,8 @@ Read order for a "wrong pixels" bug: render-scheduler (did the phase run?) → v
 
 ### columns.ts (track generation)
 
-- `ColumnConfig.width` is a full CSS **grid track**, not a pixel number — `updateTemplate` emits strings verbatim (`'2fr'`, `'30%'`, `'minmax(120px,1fr)'`, `'calc()'`, `'min/max-content'`, `'auto'`, validated by `VALID_CSS_WIDTH`; a miss warns `INVALID_COLUMN_WIDTH` but still renders) and appends `px` to numbers. `width` wins in BOTH fit modes; the mode only picks the width-less track (`stretch` → `minmax(minWidth,1fr)` else `1fr`; `fixed` → `max-content`). `minWidth` is px-only (interpolated into `minmax()` + reused as the drag clamp).
-- TENSION: a drag-resize commits a numeric px width and `__originalWidth` is only captured `typeof width === 'number'`, so non-px units are destroyed by the first resize and reset-to-original cannot restore them. `autoSizeColumns` skips any truthy `width`, so strings survive auto-size.
+- `ColumnConfig.width` is a full CSS **grid track**, not a pixel number — `updateTemplate` emits strings verbatim (`'2fr'`, `'30%'`, `'minmax(120px,1fr)'`, `'calc()'`, `'min/max-content'`, `'auto'`, validated by `VALID_CSS_WIDTH`; a miss warns `INVALID_COLUMN_WIDTH` but still renders) and appends `px` to numbers. `width` wins in BOTH fit modes; the mode only picks the width-less track (`stretch` → `minmax(minWidth,1fr)` else `1fr`; `fixed` → `max-content`, normally unreachable: `applyDefaultWidths` fills `minWidth` or 80, except right after a resize reset, #1107). `minWidth` is px-only (interpolated into `minmax()` + reused as the drag clamp).
+- TENSION: a drag-resize commits a numeric px width and `__originalWidth` is only captured `typeof width === 'number'`, so non-px units are destroyed by the first resize and reset-to-original cannot restore them.
 - There is NO `maxWidth` column property (a stale comment claimed `minmax(minWidth,maxWidth)` support; removed Sep 2026).
 
 ### resize.ts / DOM refs

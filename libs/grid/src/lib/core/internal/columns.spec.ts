@@ -2,14 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FitModeEnum } from '../types';
 import {
   applyInitialOrder,
-  autoSizeColumns,
   interleaveHiddenColumns,
   mergeColumns,
   parseLightDomColumns,
   parseLightDomTypeDefaults,
   updateTemplate,
 } from './columns';
-import { renderHeader } from './header';
 
 describe('parseLightDomColumns', () => {
   it('parses attributes and boolean flags', () => {
@@ -446,7 +444,6 @@ describe('column configuration', () => {
         return this._columns.filter((c: any) => !c.hidden);
       },
       fitMode: opts.fitMode || FitModeEnum.STRETCH,
-      __didInitialAutoSize: false,
       _headerRowEl: host.querySelector('.header-row') as HTMLElement,
       _bodyEl: host.querySelector('.rows') as HTMLElement,
       _rowPool: [],
@@ -523,24 +520,6 @@ describe('column configuration', () => {
     // The value is still used (passed through) so CSS can reject it
     expect(g._gridTemplate).toBe('banana');
     warnSpy.mockRestore();
-  });
-
-  it('autoSizeColumns sets width when fit=stretch and not previously sized', () => {
-    const g = makeGrid({ fitMode: FitModeEnum.STRETCH });
-    renderHeader(g);
-    g._rowPool = [document.createElement('div')] as any;
-    const row = g._rowPool[0];
-    g._columns.forEach(() => {
-      const cell = document.createElement('div');
-      Object.defineProperty(cell, 'scrollWidth', { value: 50, configurable: true });
-      row.appendChild(cell);
-    });
-    const headerCell = document.createElement('div');
-    Object.defineProperty(headerCell, 'scrollWidth', { value: 40, configurable: true });
-    g._headerRowEl.appendChild(headerCell);
-    autoSizeColumns(g);
-    const sized = g._columns.filter((c: any) => c.width);
-    expect(sized.length).toBeGreaterThan(0);
   });
 });
 

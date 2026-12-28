@@ -191,14 +191,15 @@ RAF:
 
 ```
 ConfigManager.merge() called by scheduler (COLUMNS phase)
-  ├─ if sourcesChanged || lightDomChanged || no columns exist:
+  ├─ if sourcesChanged || rebuildRequested || lightDomChanged || no columns exist:
   │   ├─ collectAllSources() — precedence low→high: gridConfig prop, light-DOM
   │   │   <tbw-grid-column>, columns prop, fitMode prop, inference from first row
   │   ├─ merge into single config, apply TypeDefaults to columns
   │   ├─ Object.freeze(originalConfig) — immutable snapshot
   │   ├─ effectiveConfig = cloneConfig(originalConfig) — mutable runtime copy
-  │   └─ only lightDomChanged: carryColumnState() — runtime state survives; waits while Pivot replaces columns (#1050)
+  │   ├─ only lightDomChanged: carryColumnState() — runtime state survives; waits while Pivot replaces columns (#1050)
+  │   └─ only rebuildRequested (fitMode, shell content): live columns kept as they are (#1069)
   ├─ applyPostMergeOperations() — row height on virtualization, fixed-mode widths,
   │   animation config via CSS custom properties
-  └─ mark sourcesChanged = lightDomChanged = false
+  └─ mark sourcesChanged = rebuildRequested = lightDomChanged = false (a held-back light-DOM change stays marked)
 ```

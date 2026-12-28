@@ -9,6 +9,7 @@
 
 import { announce, getA11yMessage } from '../../core/internal/aria';
 import { FORMAT_ERROR } from '../../core/internal/diagnostics';
+import { tryResolveRowId } from '../../core/internal/row-manager';
 import { isOwnTarget } from '../../core/internal/utils';
 import { createFieldReader, resolveCellValue } from '../../core/internal/value-accessor';
 import {
@@ -19,7 +20,7 @@ import {
   type PluginQuery,
 } from '../../core/plugin/base-plugin';
 import { isUtilityColumn } from '../../core/plugin/expander-column';
-import type { ColumnConfig, ColumnState } from '../../core/types';
+import type { CellChangeDetail, ColumnConfig, ColumnState } from '../../core/types';
 import type { ContextMenuParams, ContextMenuSubPanelContext, HeaderContextMenuItem } from '../context-menu/types';
 import { gridIconHTML } from '../shared/grid-icon';
 import { focusWasDropped, isFocused } from '../shared/focus-state';
@@ -43,11 +44,18 @@ import * as filterPanelA11y from './filter-panel-a11y';
 import styles from './filtering.css?inline';
 import filterPanelStyles from './FilteringPlugin.css?inline';
 import { clearFilterItems, quickFilterMenu, resolveQuickFilter } from './quick-filter';
-import { settleAsyncFilterHandler } from './async-filter-handler';
+import { keepChangedRows, settleAsyncFilterHandler, type PendingFilterRequest } from './async-filter-handler';
 import type { BlankMode, FilterChangeDetail, FilterConfig, FilterModel, FilterPanelParams } from './types';
 
 /** A data-source loading placeholder (e.g. ServerSide's `{ __loading: true, __index }`). */
 const isLoadingRow = (row: Record<string, unknown>): boolean => row.__loading === true;
+
+/** Detail of Editing's `cell-edit-reverted`, which also fires when there was nothing to restore. */
+interface RevertedDetail {
+  row?: unknown;
+  /** Whether `row` got other values; for `revertAll()`, the rows that did. */
+  changed: boolean | readonly unknown[];
+}
 
 /**
  * Filtering Plugin for tbw-grid
@@ -348,6 +356,11 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   private cacheKey: string | null = null;
   private filterHandlerRequest = 0;
   /**
+   * The pending `filterHandler` request, `null` when there is none. Its response predates the rows
+   * changed in place since it started, so those replace the response's copies (#1054).
+   */
+  private pendingRequest: PendingFilterRequest | null = null;
+  /**
    * Reference to the input rows used to compute {@link cachedResult}.
    * Upstream stages produce a new array when they reorder or reshape rows, but
    * the SAME array is passed through when nothing upstream changed it (core with
@@ -539,16 +552,22 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   override attach(grid: GridElement): void {
     super.attach(grid);
     this.injectGlobalStyles();
-    const forgetInput = () => {
+    const onRowsChanged = (rows: readonly unknown[]) => {
       this.cachedInputRows = null;
+      rows.forEach((row) => this.pendingRequest?.changed.add(row));
     };
-    this.on('cell-edit-committed', forgetInput);
-    this.on('cell-edit-reverted', forgetInput);
+    // Both events also fire for a write of NaN over NaN, which changes nothing.
+    const onValueChanged = ({ row, oldValue, newValue }: Pick<CellChangeDetail, 'row' | 'oldValue' | 'newValue'>) =>
+      onRowsChanged(Object.is(oldValue, newValue) ? [] : [row]);
+    this.on('cell-edit-committed', onValueChanged);
+    this.on('cell-edit-reverted', ({ row, changed }: RevertedDetail) =>
+      onRowsChanged(changed === true ? [row] : changed || []),
+    );
     this.gridElement?.addEventListener(
       'cell-change',
       (event) => {
         if (!this.isOwnTarget(event)) return;
-        forgetInput();
+        onValueChanged((event as CustomEvent<CellChangeDetail>).detail);
       },
       { signal: this.disconnectSignal },
     );
@@ -558,6 +577,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   override detach(): void {
     this.closeFilterPanel(false);
     ++this.filterHandlerRequest;
+    this.pendingRequest = null;
     if (!this.grid.loading) this.gridElement?.removeAttribute('aria-busy');
     super.detach();
     this.filters.clear();
@@ -1686,27 +1706,34 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     if (this.config.filterHandler) {
       const request = ++this.filterHandlerRequest;
       const sourceRows = this.sourceRows;
+      const getRowId = this.grid.effectiveConfig?.getRowId;
+      const pending: PendingFilterRequest = {
+        // A copy, so that `ids` still lines up when the handler sorts `currentRows` in place.
+        sourceRows: sourceRows.slice(),
+        ids: sourceRows.map((row) => tryResolveRowId(row, getRowId)),
+        changed: new Set(),
+      };
+      this.pendingRequest = pending;
+      // Ends the pending state; false when `grid.rows` was replaced meanwhile, which makes the outcome obsolete.
+      const settle = (): boolean => {
+        this.pendingRequest = null;
+        if (!this.grid.loading) this.gridElement.removeAttribute('aria-busy');
+        return sourceRows === this.sourceRows;
+      };
       this.gridElement.setAttribute('aria-busy', 'true');
       settleAsyncFilterHandler(
         () => this.config.filterHandler!(filterList, this.sourceRows as unknown[]),
         () => request === this.filterHandlerRequest,
-        (rows) => {
-          if (sourceRows !== this.sourceRows) {
-            if (!this.grid.loading) this.gridElement.removeAttribute('aria-busy');
-            return;
-          }
-          if (!this.grid.loading) this.gridElement.removeAttribute('aria-busy');
+        (result) => {
+          if (!settle()) return;
+          const rows = keepChangedRows(result, pending, getRowId);
           this.grid.rows = rows;
           if (!notifyChange) this.emitPluginEvent('filter-result-commit', {});
           if (notifyChange) this.notifyFilterChange(filterList, silent, rows.length);
           this.requestRender();
         },
         (error) => {
-          if (sourceRows !== this.sourceRows) {
-            if (!this.grid.loading) this.gridElement.removeAttribute('aria-busy');
-            return;
-          }
-          if (!this.grid.loading) this.gridElement.removeAttribute('aria-busy');
+          if (!settle()) return;
           this.warn(`filterHandler failed: ${error instanceof Error ? error.message : String(error)}`);
           this.requestRender();
         },

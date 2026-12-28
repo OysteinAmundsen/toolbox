@@ -532,7 +532,7 @@ export function hasRowChanged<T>(snapshot: T | undefined, current: T): boolean {
   const currentObj = current as Record<string, unknown>;
   const allKeys = new Set([...Object.keys(snapshotObj), ...Object.keys(currentObj)]);
   for (const key of allKeys) {
-    if (snapshotObj[key] !== currentObj[key]) return true;
+    if (!Object.is(snapshotObj[key], currentObj[key])) return true;
   }
   const nested = nestedSnapshots.get(snapshotObj);
   if (!nested) return false;

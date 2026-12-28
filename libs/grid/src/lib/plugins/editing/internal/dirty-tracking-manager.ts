@@ -13,7 +13,7 @@
  */
 
 import { setByPath, writeCellField } from '../../../core/internal/value-accessor';
-import type { PairMemo } from '../../shared/deep-equal';
+import { deepEqual, type PairMemo } from '../../shared/deep-equal';
 import { relinkReferences } from '../../shared/relink-references';
 import {
   assignClone,
@@ -98,8 +98,7 @@ export class DirtyTrackingManager<T> {
 
   /** Reset all dirty tracking state (called from detach / resetChangedRows). */
   clear(): void {
-    this.changedRowIds.clear();
-    this.committedDirtyRowIds.clear();
+    this.clearChanged();
     this.roots.clear();
     this.#index = undefined;
     this.newRowIds.clear();
@@ -370,8 +369,7 @@ export class DirtyTrackingManager<T> {
       this.#rewrite(rowId, baseline, row);
     }
     for (const [rowId, row] of saved) if (row && !this.baselines.has(rowId)) this.markPristine(rowId, row);
-    this.changedRowIds.clear();
-    this.committedDirtyRowIds.clear();
+    this.clearChanged();
     this.#patchRetained(live, retainedId, retained);
   }
 
@@ -431,23 +429,26 @@ export class DirtyTrackingManager<T> {
 
   /**
    * Revert all rows to baseline values. Requires a row resolver.
+   * @param changed - Receives the rows that differed from their baseline
    * @returns the row objects now holding baseline values: each restored row plus the
    *   covered nested rows (restoring their ancestor replaced them with clones).
    */
-  revertAll(resolveRow: RowResolver<T>, nestedRowIds?: ReadonlySet<string>): Map<string, T> {
+  revertAll(resolveRow: RowResolver<T>, nestedRowIds: ReadonlySet<string> | undefined, changed: T[]): Map<string, T> {
     const restored = new Map<string, T>();
-    for (const [rowId] of this.baselines) {
+    for (const [rowId, baseline] of this.baselines) {
       if (nestedRowIds?.has(rowId)) continue;
       const row = resolveRow(rowId);
-      if (row && revertToBaseline(this.baselines, rowId, row)) restored.set(rowId, row);
+      if (!row) continue;
+      if (!deepEqual(baseline, row)) changed.push(row);
+      revertToBaseline(this.baselines, rowId, row);
+      restored.set(rowId, row);
     }
     if (nestedRowIds?.size) {
       for (const [rowId, row] of this.resolveDescendants?.([...restored.values()]) ?? []) {
         if (nestedRowIds.has(rowId) && !restored.has(rowId)) restored.set(rowId, row);
       }
     }
-    this.changedRowIds.clear();
-    this.committedDirtyRowIds.clear();
+    this.clearChanged();
     return restored;
   }
 
@@ -461,6 +462,12 @@ export class DirtyTrackingManager<T> {
       if (row) rows.push(row);
     }
     return rows;
+  }
+
+  /** Forget which rows changed. Baselines stay. */
+  clearChanged(): void {
+    this.changedRowIds.clear();
+    this.committedDirtyRowIds.clear();
   }
 
   /** Get a copy of changed row IDs. */

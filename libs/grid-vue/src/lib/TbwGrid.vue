@@ -115,6 +115,7 @@ import {
   provide,
   ref,
   shallowRef,
+  toRaw,
   useAttrs,
   watch,
   type PropType,
@@ -127,7 +128,7 @@ import { setTeleportManager } from './teleport-bridge';
 import { TeleportManager, type TeleportManagerHandle } from './teleport-manager';
 import { GRID_ELEMENT_KEY, GRID_OWNER_KEY, registerOwnedGrid } from './use-grid';
 import { notifyPostMount } from './post-mount-refresh-hooks';
-import { computeRowDiff } from './row-diff';
+import { computeRowDiff, isUnmutated } from './row-diff';
 
 // TbwGrid renders a fragment root (<TeleportManager> + <tbw-grid>). Disable
 // Vue's automatic attribute fallthrough — we forward `class`, `style` and any
@@ -760,6 +761,15 @@ const eventCleanups: (() => void)[] = [];
  * Not reactive — plain variable so Vue doesn't track it.
  */
 let prevRowsSnapshot: TRow[] = [];
+/** Shallow copy of `prevRowsSnapshot`, used to detect that the consumer mutated that array in place. */
+let prevRowsCopy: TRow[] = [];
+
+/** Record the rows the grid now renders as the baseline for the next diff. */
+function trackRows(rows: TRow[]): void {
+  prevRowsSnapshot = rows ?? [];
+  // Copy the raw array: iterating a reactive one would create a proxy per row.
+  prevRowsCopy = mergedConfig.value?.getRowId ? [...toRaw(prevRowsSnapshot)] : [];
+}
 
 // Setup and cleanup
 onMounted(() => {
@@ -792,7 +802,7 @@ onMounted(() => {
   // Set initial data
   if (props.rows.length > 0) {
     grid.rows = props.rows;
-    prevRowsSnapshot = props.rows;
+    trackRows(props.rows);
   }
   if (mergedConfig.value) {
     // Process through adapter before passing to grid
@@ -875,16 +885,22 @@ watch([() => props.rows, () => props.rows?.length] as const, ([newRows], [oldRow
   const grid = gridRef.value;
   if (!grid) return;
 
-  // Same reference, different length. Core ignores this if it already holds the array.
+  // Same reference, different length. Core doesn't re-render an array it already
+  // holds; drop the baseline then, so the next new array is a full replace.
   if (newRows === oldRows) {
+    const renders = grid.sourceRows !== newRows;
     grid.rows = newRows;
-    prevRowsSnapshot = newRows;
+    if (renders) trackRows(newRows);
+    else prevRowsCopy = [];
     return;
   }
 
   // New array reference: attempt value-only diff.
   const getId = mergedConfig.value?.getRowId as ((row: TRow) => string) | undefined;
-  const diff = getId ? computeRowDiff(newRows, prevRowsSnapshot, getId) : null;
+  const diff =
+    getId && isUnmutated(toRaw(prevRowsSnapshot), prevRowsCopy)
+      ? computeRowDiff(newRows, prevRowsSnapshot, getId)
+      : null;
 
   if (diff !== null) {
     if (diff.length > 0) {
@@ -898,13 +914,14 @@ watch([() => props.rows, () => props.rows?.length] as const, ([newRows], [oldRow
         grid.rows = newRows;
       }
     }
-    prevRowsSnapshot = newRows;
+    trackRows(newRows);
     return;
   }
 
-  // Structural change (adds/removes/reorder), no getRowId, or initial load — full replace.
+  // Structural change (adds/removes/reorder), previous array mutated in place,
+  // no getRowId, or initial load — full replace.
   grid.rows = newRows;
-  prevRowsSnapshot = newRows;
+  trackRows(newRows);
 });
 
 watch(

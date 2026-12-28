@@ -43,7 +43,7 @@ import { createPluginFromFeature, type FeatureName } from '../feature-registry';
 import { GridIconRegistry } from '../grid-icon-registry';
 import { getFeatureClaim, isEventClaimed } from '../internal/feature-claims';
 import { getFeatureConfigPreprocessor, runTemplateBridges } from '../internal/feature-extensions';
-import { computeRowDiff } from './row-diff';
+import { computeRowDiff, isUnmutated } from './row-diff';
 
 /**
  * Event detail for cell commit events.
@@ -166,6 +166,8 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
    * effect. Plain field so Angular's signal tracking ignores it.
    */
   private prevRows: unknown[] = [];
+  /** Shallow copy of `prevRows`, used to detect that the consumer mutated that array in place. */
+  private prevRowsCopy: unknown[] = [];
 
   constructor() {
     // Effect to process gridConfig and apply to grid
@@ -240,12 +242,14 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
 
       const grid = this.elementRef.nativeElement;
       const prev = this.prevRows;
+      const prevUnmutated = isUnmutated(prev, this.prevRowsCopy);
       // Read getRowId without registering as a signal dependency so this effect
       // only re-runs on rows changes, not on every gridConfig change.
       const getId = untracked(() => this.gridConfig()?.getRowId) as ((row: unknown) => string) | undefined;
-      this.prevRows = rowsValue;
+      this.prevRows = rowsValue ?? [];
+      this.prevRowsCopy = getId ? [...this.prevRows] : [];
 
-      if (getId) {
+      if (getId && prevUnmutated) {
         const diff = computeRowDiff(rowsValue, prev, getId);
         if (diff !== null) {
           if (diff.length > 0) {
@@ -264,7 +268,8 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
         }
       }
 
-      // Structural change (adds/removes/reorder), no getRowId, or initial load — full replace.
+      // Structural change (adds/removes/reorder), previous array mutated in place,
+      // no getRowId, or initial load — full replace.
       grid.rows = rowsValue;
     });
 

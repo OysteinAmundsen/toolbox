@@ -352,6 +352,12 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   private filters: Map<string, FilterModel> = new Map();
   /** Set by `applyColumnState()` when a restore changed `filters`; consumed by `onColumnStateOrderApplied()`. */
   private columnStateFiltersChanged = false;
+  /**
+   * Restored filters whose column does not exist (yet), by field (#766). They are not active: the
+   * first render that finds the column applies them (it may be inferred from the first rows, or
+   * assigned in the same tick). A direct filter call, a new restore of the field or a reset discards them.
+   */
+  private awaitingColumn: Map<string, FilterModel> = new Map();
   private cachedResult: unknown[] | null = null;
   private cacheKey: string | null = null;
   private filterHandlerRequest = 0;
@@ -509,12 +515,14 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    * Run the filter pass on the input of the last pipeline pass. When `grid.rows` was
    * replaced since (its render is still queued), count the new source rows instead.
    * The pass must not prime the cache: a same-tick `grid.columns` change (e.g. a new
-   * `filterValue`) would otherwise make the next render serve a stale result.
+   * `filterValue`) would otherwise make the next render serve a stale result. Nor may it activate
+   * awaiting filters: the reported `filters` do not include them.
    */
   private localFilteredRowCount(): number {
-    const { lastInput, sourceRows, cachedResult, cacheKey, cachedInputRows } = this;
+    const { lastInput, sourceRows, cachedResult, cacheKey, cachedInputRows, awaitingColumn } = this;
+    this.awaitingColumn = new Map();
     const count = this.processRows(lastInput?.source === sourceRows ? lastInput.rows : sourceRows).length;
-    Object.assign(this, { lastInput, cachedResult, cacheKey, cachedInputRows });
+    Object.assign(this, { lastInput, cachedResult, cacheKey, cachedInputRows, awaitingColumn });
     return count;
   }
 
@@ -581,6 +589,8 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     if (!this.grid.loading) this.gridElement?.removeAttribute('aria-busy');
     super.detach();
     this.filters.clear();
+    this.awaitingColumn.clear();
+    this.columnStateFiltersChanged = false;
     this.invalidateCache();
     this.lastInput = null;
     this.columnLookup = null;
@@ -774,6 +784,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   // #region Hooks
   /** @internal */
   override processRows(rows: readonly unknown[]): unknown[] {
+    this.applyAwaitingFilters();
     this.lastInput = { rows, source: this.sourceRows };
     if (!this.filters.size) return rows as unknown[];
     const filterList = [...this.filters.values()];
@@ -838,6 +849,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   override afterRender(): void {
     const gridEl = this.gridElement;
     if (!gridEl) return;
+    this.applyAwaitingFilters();
 
     // Find all header cells (using part attribute, not class)
     const headerCells = gridEl.querySelectorAll('[part~="header-cell"]');
@@ -954,6 +966,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    * @param options - `{ silent: true }` applies the filter without emitting `filter-change`
    */
   setFilter(field: string, filter: Omit<FilterModel, 'field'> | null, options?: { silent?: boolean }): void {
+    this.awaitingColumn.delete(field);
     if (filter === null) {
       this.filters.delete(field);
       this.syncExcludedValues(field, null);
@@ -1004,6 +1017,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    */
   setFilterModel(filters: FilterModel[], options?: { silent?: boolean }): void {
     this.filters.clear();
+    this.awaitingColumn.clear();
     this.excludedValues.clear();
     for (const filter of filters) {
       this.filters.set(filter.field, filter);
@@ -1021,6 +1035,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    */
   clearAllFilters(options?: { silent?: boolean }): void {
     this.filters.clear();
+    this.awaitingColumn.clear();
     this.excludedValues.clear();
     this.searchText.clear();
 
@@ -1034,6 +1049,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
    */
   clearFieldFilter(field: string, options?: { silent?: boolean }): void {
     this.filters.delete(field);
+    this.awaitingColumn.delete(field);
     this.excludedValues.delete(field);
     this.searchText.delete(field);
 
@@ -1771,31 +1787,39 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
 
   /**
    * Apply filter state from column state.
-   * Only applies state when `trackColumnState` is enabled.
+   * Only applies state when `trackColumnState` is enabled. A filter for a column the grid does not
+   * have could never be cleared from the header, so it waits in `awaitingColumn` instead (#766).
    * @internal
    */
   override applyColumnState(field: string, state: ColumnState): void {
     if (!this.config.trackColumnState) return;
+    this.awaitingColumn.delete(field);
 
-    // Only process if the column has filter state
-    if (!state.filter) {
-      if (this.filters.delete(field)) {
-        this.syncExcludedValues(field, null);
-        this.columnStateFiltersChanged = true;
-        this.invalidateCache();
-      }
-      return;
+    const { filter } = state;
+    if (filter) {
+      // Reconstruct the FilterModel from the stored state
+      const filterModel: FilterModel = {
+        field,
+        type: filter.type,
+        operator: filter.operator as FilterModel['operator'],
+        value: copyColumnStateFilterValue(filter.value),
+        valueTo: copyColumnStateFilterValue(filter.valueTo),
+      };
+      if (this.hasColumn(field)) return this.restoreFilter(filterModel);
+      this.awaitingColumn.set(field, filterModel);
     }
 
-    // Reconstruct the FilterModel from the stored state
-    const filterModel: FilterModel = {
-      field,
-      type: state.filter.type,
-      operator: state.filter.operator as FilterModel['operator'],
-      value: copyColumnStateFilterValue(state.filter.value),
-      valueTo: copyColumnStateFilterValue(state.filter.valueTo),
-    };
+    // No filter, or none that can apply yet: the state still replaces the current one.
+    if (this.filters.delete(field)) {
+      this.syncExcludedValues(field, null);
+      this.columnStateFiltersChanged = true;
+      this.invalidateCache();
+    }
+  }
 
+  /** Activate a filter from column state, flagging it for {@link onColumnStateOrderApplied} if it changed anything. */
+  private restoreFilter(filterModel: FilterModel): void {
+    const { field } = filterModel;
     const previous = this.filters.get(field);
     if (previous && sameFilterState(previous, filterModel)) return;
 
@@ -1807,12 +1831,42 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
   }
 
   /**
-   * Notify plugins once per column-state restore that changed the filter model, so
-   * a server-side data source refetches with it (#647). Plugin bus only: a restore
-   * is not a user edit, so no public `filter-change` and no state-change request.
+   * Whether `field` is a configured column, visible or not, including one that Pivot currently
+   * replaces (its filter still applies to the source rows), or a field Pivot generates. A generated
+   * field without a column is harmless locally, where its filter stays dormant (#622), but a
+   * `filterHandler` gets every active filter: there it must be a column of the current output.
+   */
+  private hasColumn(field: string): boolean {
+    return (
+      !!this.getColumnByField(field) ||
+      (!this.config.filterHandler && this.isGeneratedField(field)) ||
+      this.queryBoolean('columns:is-replaced', field)
+    );
+  }
+
+  /**
+   * Activate the awaiting filters whose column exists by now. Runs in the row pass, which already
+   * filters with them, and after the render, for columns built from the rows (Pivot). The
+   * notification follows in a microtask, once the render is done.
+   */
+  private applyAwaitingFilters(): void {
+    for (const [field, filterModel] of this.awaitingColumn) {
+      if (!this.hasColumn(field)) continue;
+      this.awaitingColumn.delete(field);
+      this.restoreFilter(filterModel);
+      queueMicrotask(() => this.onColumnStateOrderApplied());
+    }
+  }
+
+  /**
+   * Re-filter and notify plugins once per column-state restore that changed the filter model, so
+   * a server-side data source refetches with it (#647). Requests the render itself: core only
+   * restyles after a restore that left order, visibility and sort alone (#766). Plugin bus only: a
+   * restore is not a user edit, so no public `filter-change` and no state-change request.
    * @internal
    */
-  override onColumnStateOrderApplied(): void {
+  override onColumnStateOrderApplied(reset?: boolean): void {
+    if (reset) this.awaitingColumn.clear();
     if (!this.columnStateFiltersChanged) return;
     this.columnStateFiltersChanged = false;
     if (this.config.filterHandler) {
@@ -1820,6 +1874,7 @@ export class FilteringPlugin extends BaseGridPlugin<FilterConfig> {
     } else {
       ++this.filterHandlerRequest;
       if (!this.grid.loading) this.gridElement?.removeAttribute('aria-busy');
+      this.requestRender();
     }
     this.emitPluginEvent('filter-change', { filters: [...this.filters.values()], source: 'column-state' });
   }

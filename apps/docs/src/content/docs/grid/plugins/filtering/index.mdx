@@ -709,7 +709,8 @@ features: { filtering: { trackColumnState: true } }
 When enabled:
 - Filter state is included in `getColumnState()` / `columnState` snapshots
 - Filter changes fire the `column-state-change` event (debounced)
-- `applyColumnState()` / `columnState` restores filter state
+- `applyColumnState()` / `columnState` restores filter state and re-filters the rows, also when nothing else in the state changed
+- A saved filter for a column the grid does not have is inactive, so it hides no rows. It is applied once that column exists, e.g. when columns are inferred from the first rows. `resetColumnState()` and `clearAllFilters()` discard it
 - If `filterHandler` is configured, restored filters are applied through it and its returned rows replace the current rows
 - With [server-side data](/grid/plugins/server-side/#server-side-sorting--filtering), restored filters are sent with the first `getRows()` request, and a restore that changes them triggers a refetch
 

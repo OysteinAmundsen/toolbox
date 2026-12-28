@@ -843,7 +843,8 @@ export interface FilterConfig<TRow = unknown> {
    * When `true`:
    * - `getColumnState()` includes filter data for each column
    * - Filter changes fire the `column-state-change` event (debounced)
-   * - `applyColumnState()` restores filter state from a saved snapshot
+   * - `applyColumnState()` restores filter state from a saved snapshot and re-filters the rows
+   * - A saved filter for a column the grid does not have stays inactive until that column exists
    *
    * When `false` (default):
    * - Filters are excluded from column state entirely

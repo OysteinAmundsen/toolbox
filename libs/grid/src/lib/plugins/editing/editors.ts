@@ -31,12 +31,12 @@ type AnyColumn = ColumnConfig<any>;
 // ============================================================================
 
 function resolveLiveEditorRow(ctx: ColumnEditorContext): unknown {
-  const grid = ctx.grid as (typeof ctx.grid & {
-    _getRowEntry?: (rowId: string) => { row: unknown } | undefined;
-  }) | undefined;
-  return ctx.rowId && grid?._getRowEntry
-    ? grid._getRowEntry(ctx.rowId)?.row ?? ctx.row
-    : ctx.row;
+  const grid = ctx.grid as
+    | (typeof ctx.grid & {
+        _getRowEntry?: (rowId: string) => { row: unknown } | undefined;
+      })
+    | undefined;
+  return ctx.rowId && grid?._getRowEntry ? (grid._getRowEntry(ctx.rowId)?.row ?? ctx.row) : ctx.row;
 }
 
 function resolveLiveEditorValue(ctx: ColumnEditorContext): unknown {
@@ -217,7 +217,8 @@ function createSelectEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HT
       if (column.multi) {
         const next = readMultiSelectValue(select, column);
         // Compare with the row, not a local cache: a vetoed commit leaves it unchanged, so blur retries.
-        if (isSameEditorValue(readCellField(resolveLiveEditorRow(ctx) as Record<string, unknown>, ctx.field), next)) return;
+        if (isSameEditorValue(readCellField(resolveLiveEditorRow(ctx) as Record<string, unknown>, ctx.field), next))
+          return;
         ctx.commit(next);
       } else if (column.nullable && select.value === NULLABLE_BLANK_VALUE) {
         ctx.commit(null);
@@ -237,6 +238,13 @@ function createSelectEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HT
   };
 }
 
+/** `value` as a single-line `<input>` holds it. */
+const stripLineBreaks = (value: string): string => value.replace(/[\n\r]/g, '');
+
+/** `value` as a text `<input>` shows it. */
+const asInputText = (value: unknown): string =>
+  typeof value === 'string' ? stripLineBreaks(value) : String(value ?? '');
+
 /** Creates a text input editor (default) */
 function createTextEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HTMLElement {
   return (ctx) => {
@@ -249,36 +257,29 @@ function createTextEditor(column: AnyColumn): (ctx: ColumnEditorContext) => HTML
     if (params?.pattern) input.pattern = params.pattern;
     if (params?.placeholder) input.placeholder = params.placeholder;
 
-    // Commit function preserves original type when possible
+    // The text last in sync with the row. An editor outlives commits and re-renders, so while it still
+    // shows this text there is nothing to commit, even if the row has moved on without telling it.
+    let synced = asInputText(ctx.value);
+    ctx.onValueChange?.((value) => (synced = asInputText(value)));
+
     const commit = () => {
       const inputVal = input.value;
       const liveValue = resolveLiveEditorValue(ctx);
-      if (inputVal === (typeof liveValue === 'string' ? liveValue.replace(/[\n\r]/g, '') : liveValue != null ? String(liveValue) : '')) return;
+      if (inputVal === asInputText(liveValue)) synced = inputVal;
+      if (inputVal === synced) return;
 
-      // Empty input handling
+      let next: unknown = inputVal;
       if (inputVal === '') {
-        if (liveValue == null) return;
-        if (column.nullable) {
-          ctx.commit(null);
-        } else {
-          // Non-nullable: commit empty string so the field is never null
-          ctx.commit('');
-        }
-        return;
+        // Non-nullable: commit empty string so the field is never null
+        if (column.nullable) next = null;
+      } else if (typeof liveValue === 'number') {
+        // Preserve numeric type for custom column types (e.g., currency)
+        next = Number(inputVal);
+        if (Number.isNaN(next)) return;
       }
-
-      // Preserve values with characters that <input> can't represent (newlines, etc.).
-      // If stripping those characters produces the same string, the user didn't change anything.
-      if (typeof ctx.value === 'string' && inputVal === ctx.value.replace(/[\n\r]/g, '')) {
-        return;
-      }
-      // Preserve numeric type for custom column types (e.g., currency)
-      if (typeof liveValue === 'number') {
-        const next = Number(inputVal);
-        if (!Number.isNaN(next)) ctx.commit(next);
-      } else {
-        ctx.commit(inputVal);
-      }
+      ctx.commit(next);
+      // A vetoed commit leaves the row unchanged and stays retryable.
+      if (isSameEditorValue(resolveLiveEditorValue(ctx), next)) synced = inputVal;
     };
 
     input.addEventListener('blur', commit);
@@ -385,7 +386,7 @@ function readTextInputValue(input: HTMLInputElement, column?: AnyColumn, origina
   // Untouched nullish values must not be converted by native readers.
   if (input.value === '' && (originalValue === null || originalValue === undefined)) return originalValue;
   // Preserve values with characters <input> can't represent (newlines, etc.)
-  if (typeof originalValue === 'string' && input.value === originalValue.replace(/[\n\r]/g, '')) {
+  if (typeof originalValue === 'string' && input.value === stripLineBreaks(originalValue)) {
     return originalValue;
   }
   return input.value;
@@ -493,8 +494,9 @@ function writeSelectValue(select: HTMLSelectElement, value: unknown, nullable: b
   } else if (value == null && [...select.options].some((o) => isBlankSentinel(o, nullable))) {
     select.value = NULLABLE_BLANK_VALUE;
   } else {
-    const configured = [...select.options].find((option) =>
-      optionValues.has(option) && optionValues.get(option) === value);
+    const configured = [...select.options].find(
+      (option) => optionValues.has(option) && optionValues.get(option) === value,
+    );
     if (configured) {
       select.selectedIndex = configured.index;
       return;

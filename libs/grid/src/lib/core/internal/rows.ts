@@ -20,7 +20,7 @@ import { ensureCellVisible } from './keyboard';
 import { parkCellLoadingOverlay, removeCellLoadingOverlay, setCellLoadingState, setRowLoadingState } from './loading';
 import { RenderPhase } from './render-scheduler';
 import { clearRowForRebuild, releasePooledRow } from './row-teardown';
-import { isSyntheticRow } from './row-utils';
+import { isCellEditable, isSyntheticRow } from './row-utils';
 import { evalTemplateString, finalCellScrub, setSanitizedHTML } from './sanitize';
 import { blurWithin, booleanCellHTML, clearCellFocus, formatDateValue, getRowIndexFromCell } from './utils';
 import { resolveCellValue } from './value-accessor';
@@ -389,12 +389,22 @@ function hasMissingExternalView(rowEl: HTMLElement, columns: ColumnInternal[], c
 
 /**
  * Positional variant of {@link hasMissingExternalView} for the patch path, where
- * the cell list is known to be in column order.
+ * the cell list is known to be in column order. An open editor replaces the
+ * placeholder, so an editing cell is not missing one (#1066) — unless its row
+ * stopped being editable in grid mode, where only a rebuild closes the editor.
  */
-function hasMissingExternalViewCell(children: HTMLCollection, columns: ColumnInternal[], len: number): boolean {
+function hasMissingExternalViewCell(
+  grid: GridHost,
+  children: HTMLCollection,
+  columns: ColumnInternal[],
+  len: number,
+  rowData: unknown,
+): boolean {
   for (let i = 0; i < len; i++) {
-    if (!columns[i].externalView) continue;
-    if (!(children[i] as HTMLElement).querySelector('[data-external-view]')) return true;
+    const col = columns[i];
+    if (!col.externalView || children[i].querySelector('[data-external-view]')) continue;
+    if (!children[i].classList.contains(GridClasses.EDITING)) return true;
+    if (grid._isGridEditMode && !isCellEditable(grid.effectiveConfig, col, rowData)) return true;
   }
   return false;
 }
@@ -937,7 +947,7 @@ function fastPatchRow(grid: GridHost, rowEl: HTMLElement, rowData: any, rowIndex
   }
 
   // A missing external-view placeholder means the row must be rebuilt wholesale.
-  if (hasMissingExternalViewCell(children, columns, minLen)) {
+  if (hasMissingExternalViewCell(grid, children, columns, minLen, rowData)) {
     renderInlineRow(grid, rowEl, rowData, rowIndex);
     return;
   }

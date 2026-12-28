@@ -114,6 +114,37 @@ function expectFocusCursorOn(grid: any, row: Row, index: number): void {
   expect(ring[0].closest('.data-grid-row')).toBe(rowElOf(grid, row));
 }
 
+const rowsOf = (count: number): Row[] => Array.from({ length: count }, (_, i) => ({ id: `r${i}`, name: `N${i}` }));
+
+async function mount(mode: 'row' | 'grid', rows: Row[], features: object = {}, nameColumn: object = {}) {
+  const grid = document.createElement('tbw-grid') as any;
+  grid.gridConfig = {
+    features: { editing: { mode, dirtyTracking: true }, ...features },
+    getRowId: (r: Row) => r.id,
+    columns: [
+      { field: 'id', header: 'ID' },
+      { field: 'name', header: 'Name', editable: true, ...nameColumn },
+    ],
+  };
+  grid.rows = rows;
+  document.body.appendChild(grid);
+  await waitUpgrade(grid);
+  return grid;
+}
+
+const inputOf = (grid: HTMLElement, row: Row) =>
+  rowElOf(grid, row)?.querySelector<HTMLInputElement>('.cell.editing input') ?? null;
+
+/** Open (row mode) and focus the editor of `row`, then type an uncommitted draft. */
+async function typeDraft(grid: any, mode: 'row' | 'grid', row: Row): Promise<HTMLInputElement> {
+  if (mode === 'row') grid.getPluginByName('editing').beginBulkEdit(grid._rows.indexOf(row));
+  await settle();
+  const input = inputOf(grid, row)!;
+  input.focus();
+  input.value = 'draft';
+  return input;
+}
+
 describe('row-edit draft survives an index move (#572)', () => {
   afterEach(() => {
     document.body.innerHTML = '';
@@ -227,37 +258,6 @@ describe('a focused draft is committed before its row leaves the DOM (#1058)', (
   afterEach(() => {
     document.body.innerHTML = '';
   });
-
-  const rowsOf = (count: number): Row[] => Array.from({ length: count }, (_, i) => ({ id: `r${i}`, name: `N${i}` }));
-
-  async function mount(mode: 'row' | 'grid', rows: Row[], features: object = {}) {
-    const grid = document.createElement('tbw-grid') as any;
-    grid.gridConfig = {
-      features: { editing: { mode }, ...features },
-      getRowId: (r: Row) => r.id,
-      columns: [
-        { field: 'id', header: 'ID' },
-        { field: 'name', header: 'Name', editable: true },
-      ],
-    };
-    grid.rows = rows;
-    document.body.appendChild(grid);
-    await waitUpgrade(grid);
-    return grid;
-  }
-
-  const inputOf = (grid: HTMLElement, row: Row) =>
-    rowElOf(grid, row)?.querySelector<HTMLInputElement>('.cell.editing input') ?? null;
-
-  /** Open (row mode) and focus the editor of `row`, then type an uncommitted draft. */
-  async function typeDraft(grid: any, mode: 'row' | 'grid', row: Row): Promise<HTMLInputElement> {
-    if (mode === 'row') grid.getPluginByName('editing').beginBulkEdit(grid._rows.indexOf(row));
-    await settle();
-    const input = inputOf(grid, row)!;
-    input.focus();
-    input.value = 'draft';
-    return input;
-  }
 
   const scrollToRow = async (grid: any, index: number) => {
     const scroller = grid._virtualization.container as HTMLElement;
@@ -425,5 +425,167 @@ describe('a focused draft is committed before its row leaves the DOM (#1058)', (
     expect(rendered).toEqual(grid._rowPool);
     expect(rendered.map((el) => el.querySelector('.cell')?.textContent)).toEqual(grid._rows.map((r: Row) => r.id));
     expect(grid._rows).toHaveLength(rowCount);
+  });
+});
+
+describe('an open editor of an externalView column survives a re-render of its row (#1066)', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  const externalView = {
+    component: {},
+    mount: ({ placeholder, context }: { placeholder: HTMLElement; context: { value: unknown } }) => {
+      placeholder.textContent = `view:${context.value}`;
+    },
+  };
+
+  it.each(['row', 'grid'] as const)('when another row is updated (%s mode)', async (mode) => {
+    const rows = rowsOf(4);
+    const grid = await mount(mode, rows, {}, { externalView });
+    const input = await typeDraft(grid, mode, rows[2]);
+
+    grid.updateRow('r3', { name: 'updated' });
+    await settle();
+
+    expect(rows[3].name).toBe('updated');
+    expect(inputOf(grid, rows[2])).toBe(input);
+    expect(input.value).toBe('draft');
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('and gives way to the view when the edit closes', async () => {
+    const rows = rowsOf(4);
+    const grid = await mount('row', rows, {}, { externalView });
+    const input = await typeDraft(grid, 'row', rows[2]);
+    grid.updateRow('r3', { name: 'updated' });
+    await settle();
+
+    await closeWith(grid, input, 'Enter');
+
+    expect(rowElOf(grid, rows[2])?.querySelector('[data-external-view]')?.textContent).toBe('view:draft');
+  });
+
+  it.each(['column', 'row'])('unless the %s stops being editable in grid mode', async (gate) => {
+    const rows = rowsOf(4);
+    let locked = false;
+    const editable = (r: Row) => !(locked && r === rows[2]);
+    const grid = await mount('grid', rows, {}, { externalView, editable: gate === 'column' ? editable : true });
+    if (gate === 'row') {
+      grid.gridConfig = { ...grid.gridConfig, rowEditable: editable };
+      await settle();
+    }
+    expect(inputOf(grid, rows[2])).toBeTruthy();
+
+    locked = true;
+    grid.requestRender();
+    await settle();
+
+    expect(inputOf(grid, rows[2])).toBeNull();
+    expect(rowElOf(grid, rows[2])?.querySelector('[data-external-view]')?.textContent).toBe('view:N2');
+    expect(inputOf(grid, rows[1])).toBeTruthy();
+  });
+
+  it.each([
+    { mode: 'row', column: 'plain' },
+    { mode: 'row', column: 'externalView' },
+    { mode: 'grid', column: 'plain' },
+    { mode: 'grid', column: 'externalView' },
+  ] as const)(
+    'and commits its original value when typed back ($mode mode, $column column)',
+    async ({ mode, column }) => {
+      const rows = rowsOf(4);
+      const grid = await mount(mode, rows, {}, column === 'plain' ? {} : { externalView });
+      const input = await typeDraft(grid, mode, rows[2]);
+      input.blur();
+      grid.updateRow('r3', { name: 'updated' });
+      await settle();
+      expect(rows[2].name).toBe('draft');
+
+      input.focus();
+      input.value = 'N2';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.blur();
+      expect(rows[2].name).toBe('N2');
+    },
+  );
+
+  const blurWith = (input: HTMLInputElement, value = input.value) => {
+    input.focus();
+    if (value !== input.value) {
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    input.blur();
+  };
+
+  it.each<{ state: string; name: string; prepare: (input: HTMLInputElement, grid: any) => void }>([
+    { state: 'after opening', name: 'N2', prepare: () => undefined },
+    { state: 'after opening empty', name: '', prepare: () => undefined },
+    { state: 'after an accepted commit', name: 'N2', prepare: (input) => blurWith(input, 'draft') },
+    { state: 'after a pushed value', name: 'N2', prepare: (_, grid) => grid.updateRow('r2', { name: 'pushed' }) },
+    {
+      state: 'after typing the value the row already had',
+      name: 'N2',
+      prepare: (input, grid) => {
+        grid._rows[2].name = 'same';
+        blurWith(input, 'same');
+      },
+    },
+    {
+      state: 'after typing back without a change',
+      name: 'N2',
+      prepare: (input) => {
+        input.focus();
+        for (input.value of ['draft', 'N2']) input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.blur();
+      },
+    },
+  ])('and does not overwrite a newer row value when blurred untouched $state', async ({ name, prepare }) => {
+    const rows = rowsOf(4);
+    rows[2].name = name;
+    const grid = await mount('grid', rows, {}, { externalView });
+    prepare(inputOf(grid, rows[2])!, grid);
+    rows[2].name = 'mutated in place';
+    grid.requestRender();
+    await settle();
+
+    blurWith(inputOf(grid, rows[2])!);
+    expect(rows[2].name).toBe('mutated in place');
+  });
+
+  it('and retries a vetoed commit on the next blur', async () => {
+    const rows = rowsOf(4);
+    const grid = await mount('grid', rows, {}, { externalView });
+    let vetoes = 1;
+    grid.addEventListener('cell-commit', (e: Event) => vetoes-- > 0 && e.preventDefault());
+    const input = inputOf(grid, rows[2])!;
+
+    blurWith(input, 'draft');
+    expect(rows[2].name).toBe('N2');
+    blurWith(input);
+    expect(rows[2].name).toBe('draft');
+  });
+
+  it.each([
+    { method: 'revertRow', column: 'plain' },
+    { method: 'revertRow', column: 'externalView' },
+    { method: 'revertAll', column: 'plain' },
+    { method: 'revertAll', column: 'externalView' },
+  ])('and shows the reverted value after $method ($column column)', async ({ method, column }) => {
+    const rows = rowsOf(4);
+    const grid = await mount('grid', rows, {}, column === 'plain' ? {} : { externalView });
+    const input = await typeDraft(grid, 'grid', rows[2]);
+    input.blur();
+    expect(rows[2].name).toBe('draft');
+
+    grid.getPluginByName('editing')[method]('r2');
+    await settle();
+    expect(inputOf(grid, rows[2])?.value).toBe('N2');
+
+    // The blur commits whatever the editor holds.
+    inputOf(grid, rows[2])!.focus();
+    inputOf(grid, rows[2])!.blur();
+    expect(rows[2].name).toBe('N2');
   });
 });

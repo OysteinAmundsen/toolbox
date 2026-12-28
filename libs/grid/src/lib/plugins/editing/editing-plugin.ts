@@ -19,6 +19,7 @@ import { GridDataAttrs } from '../../core/constants';
 import { announce, getA11yMessage } from '../../core/internal/aria';
 import { ensureCellVisible } from '../../core/internal/keyboard';
 import { parkCellLoadingOverlay } from '../../core/internal/loading';
+import { isCellEditable } from '../../core/internal/row-utils';
 import { compileTemplate } from '../../core/internal/sanitize';
 import { indexOfColumn, isHeaderControlEvent } from '../../core/internal/utils';
 import { invalidateAccessorCache, readCellField, writeCellField } from '../../core/internal/value-accessor';
@@ -267,23 +268,17 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    * @returns `true` when the cell should be editable, `false` otherwise.
    */
   #isCellEditable(column: ColumnConfig<T>, row: T): boolean {
-    // Row-level gate
-    const rowEditable = this.#internalGrid.effectiveConfig?.rowEditable;
-    if (rowEditable && !rowEditable(row as any)) return false;
-
-    // Column-level check
-    const { editable } = column;
-    if (typeof editable === 'function') return editable(row);
-    return editable === true;
+    return isCellEditable(this.#internalGrid.effectiveConfig, column, row);
   }
 
   /**
-   * Check whether a column has ANY editability configured (static `true` or a
-   * function). This is used for quick checks where no specific row is available
-   * (e.g. "does this row have any potentially-editable columns?").
+   * Check whether any column has editability configured (static `true` or a
+   * function). This is used for quick checks where no specific row is available.
    */
-  #hasEditableConfig(column: ColumnConfig<T>): boolean {
-    return column.editable === true || typeof column.editable === 'function';
+  #hasEditableColumns(): boolean | undefined {
+    return this.#internalGrid._columns?.some(
+      ({ editable }: ColumnConfig<T>) => editable === true || typeof editable === 'function',
+    );
   }
 
   // #region Editing State (fully owned by plugin)
@@ -1043,7 +1038,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (isStructuralToggleTarget(event.originalEvent)) return false;
 
     // Check if any column in the row is potentially editable
-    const hasEditableColumn = internalGrid._columns?.some((col) => this.#hasEditableConfig(col as ColumnConfig<T>));
+    const hasEditableColumn = this.#hasEditableColumns();
     if (!hasEditableColumn) return false;
 
     // Row-level gate
@@ -1302,7 +1297,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (focusRow < 0) return false;
 
     // Check if ANY column in the row is potentially editable
-    const hasEditableColumn = internalGrid._columns?.some((col) => this.#hasEditableConfig(col as ColumnConfig<T>));
+    const hasEditableColumn = this.#hasEditableColumns();
     // Row-level gate. No editable columns - don't block keyboard navigation.
     const row = internalGrid._rows[focusRow];
     if (!hasEditableColumn || !this.#isRowEditable(row as T | undefined)) return false;
@@ -1630,7 +1625,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       const sep = cellKey.indexOf(':');
       const rowIndex = parseInt(cellKey.slice(0, sep), 10);
       const field = cellKey.slice(sep + 1);
-      const colIndex = internalGrid._visibleColumns.findIndex((c) => c.field === field);
+      const colIndex = indexOfColumn(internalGrid._visibleColumns, field);
       if (colIndex < 0) continue;
 
       const cellEl = this.#getCell(rowIndex, colIndex);
@@ -1807,7 +1802,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    */
   get activeEditCol(): number {
     const field = this.#activeEditField;
-    return field === null ? -1 : this.#internalGrid._visibleColumns.findIndex((c) => c.field === field);
+    return field === null ? -1 : indexOfColumn(this.#internalGrid._visibleColumns, field);
   }
 
   /**
@@ -1990,6 +1985,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       this.#emitDirtyChange(rowId, row, 'reverted');
       const rowIndex = this.#internalGrid._getRowEntry(rowId)?.index;
       this.emitPluginEvent('cell-edit-reverted', { rowId, rowIndex, row, scope: 'row' });
+      this.#syncEditors(new Set([row]));
       this.requestRender();
     }
   }
@@ -2015,7 +2011,16 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     // replaced nested rows, while a retained edit row may differ from its source row.
     const rows = this.#dirty.revertAll(resolveRow, nestedRowIds);
     this.emitPluginEvent('cell-edit-reverted', { scope: 'all', rows });
+    this.#syncEditors(new Set(rows.values()));
     this.requestRender();
+  }
+
+  /** Push the values of reverted rows into their open editors, whose next blur would otherwise undo the revert. */
+  #syncEditors(rows: Set<T>): void {
+    for (const [key, push] of this.#editorValueCallbacks) {
+      const row = this.#internalGrid._rows[parseInt(key)];
+      if (rows.has(row)) push(readCellField(row, key.slice(key.indexOf(':') + 1)));
+    }
   }
 
   // #endregion
@@ -2113,7 +2118,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    */
   beginCellEdit(rowIndex: number, field: string): void {
     const internalGrid = this.#internalGrid;
-    let colIndex = internalGrid._visibleColumns.findIndex((c) => c.field === field);
+    let colIndex = indexOfColumn(internalGrid._visibleColumns, field);
     // Outside a column window (#640): scroll it in (and focus it — its editor takes focus anyway).
     if (colIndex === -1 && internalGrid._columns?.some((c) => c.field === field && !c.hidden)) {
       colIndex = this.#focusColumn(field);
@@ -2142,7 +2147,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     const editOn = this.config.editOn ?? internalGrid.effectiveConfig?.editOn;
     if (editOn === false) return;
 
-    const hasEditableColumn = internalGrid._columns?.some((col) => this.#hasEditableConfig(col as ColumnConfig<T>));
+    const hasEditableColumn = this.#hasEditableColumns();
     if (!hasEditableColumn) return;
 
     const rowEl = internalGrid.findRenderedRowElement?.(rowIndex);
@@ -2240,10 +2245,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
    * data return `true` (defer to the column-level check).
    */
   #isRowEditable(rowData: T | undefined): boolean {
-    if (!rowData) return true;
-    const rowEditable = this.#internalGrid.effectiveConfig?.rowEditable;
-    if (!rowEditable) return true;
-    return rowEditable(rowData as any) !== false;
+    return !rowData || this.#internalGrid.effectiveConfig?.rowEditable?.(rowData) !== false;
   }
 
   /**
@@ -2477,7 +2479,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     // move since the snapshot re-indexes the rendered columns (#640).
     this.emit<CellCancelDetail>('cell-cancel', {
       rowIndex: snapshot.rowIndex,
-      colIndex: internalGrid._visibleColumns.findIndex((c) => c.field === snapshot.field),
+      colIndex: indexOfColumn(internalGrid._visibleColumns, snapshot.field),
       field: snapshot.field,
       previousValue: snapshot.value,
     });
@@ -2539,6 +2541,13 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     }
   }
 
+  /** Focus the open editor of `cellEl`, if it has one. */
+  #focusCellEditor(cellEl: HTMLElement | null): void {
+    if (cellEl?.classList.contains('editing')) {
+      cellEl.querySelector<HTMLElement>(FOCUSABLE_EDITOR_SELECTOR)?.focus({ preventScroll: true });
+    }
+  }
+
   /**
    * Handle Tab/Shift+Tab navigation while editing.
    * Moves to next/previous editable cell, staying in edit mode.
@@ -2570,10 +2579,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     if (nextIdx >= 0 && nextIdx < editableCols.length) {
       const colIndex = this.#focusColumn(editableCols[nextIdx]);
       const cellEl = colIndex >= 0 ? this.#getCell(currentRow, colIndex) : null;
-      if (cellEl?.classList.contains('editing')) {
-        const editor = cellEl.querySelector(FOCUSABLE_EDITOR_SELECTOR) as HTMLElement | null;
-        editor?.focus({ preventScroll: true });
-      }
+      this.#focusCellEditor(cellEl);
       ensureCellVisible(internalGrid, { forceHorizontalScroll: true });
       return true;
     }
@@ -2598,10 +2604,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
         this.requestAfterRender();
         setTimeout(() => {
           const cellEl = this.#getCell(nextRow, internalGrid._focusCol);
-          if (cellEl?.classList.contains('editing')) {
-            const editor = cellEl.querySelector(FOCUSABLE_EDITOR_SELECTOR) as HTMLElement | null;
-            editor?.focus({ preventScroll: true });
-          }
+          this.#focusCellEditor(cellEl);
         }, 0);
       } else {
         // In row mode, commit current row and enter next row

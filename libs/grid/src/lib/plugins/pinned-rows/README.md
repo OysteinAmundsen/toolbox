@@ -109,6 +109,8 @@ Configure computed footer/header rows:
 }
 ```
 
+With `PinnedColumnsPlugin`, the cells of pinned columns stay under their column while the rest of the row scrolls horizontally.
+
 ### Full-Width Mode
 
 When `fullWidth` is `true`, an aggregation row renders as a single spanning cell with the label and aggregated values displayed inline (similar to the row grouping plugin's full-width mode). When `false` (the default), each column gets its own cell aligned to the grid template.

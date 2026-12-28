@@ -149,7 +149,7 @@ export class PinnedColumnsPlugin extends BaseGridPlugin<PinnedColumnsConfig> {
     events: [
       {
         type: PINNED_OFFSETS_CHANGE,
-        description: 'Emitted on the plugin bus when the measured sticky offsets change',
+        description: 'Emitted on the plugin bus after each measure of the sticky offsets',
       },
     ],
   };
@@ -508,7 +508,7 @@ export class PinnedColumnsPlugin extends BaseGridPlugin<PinnedColumnsConfig> {
     });
   }
 
-  /** Keep the measured offsets and tell offset-caching plugins (Pivot) that they changed. */
+  /** Keep the measured offsets and tell the plugins that apply them (Pivot, PinnedRows). */
   #storeOffsets(result: StickyOffsetsResult): void {
     this.#clearLostPins(this.leftOffsets, result);
     this.#clearLostPins(this.rightOffsets, result);
@@ -681,7 +681,7 @@ export class PinnedColumnsPlugin extends BaseGridPlugin<PinnedColumnsConfig> {
         return undefined; // Let other plugins or default behavior decide
       }
       case 'getStickyOffsets': {
-        // Pivot re-applies these to its custom rows; the snapshot is rebuilt only when offsets change.
+        // Pivot and PinnedRows apply these to their own rows; the snapshot is rebuilt only when offsets change.
         return (this.#offsetsSnapshot ??= {
           left: Object.fromEntries(this.leftOffsets),
           right: Object.fromEntries(this.rightOffsets),

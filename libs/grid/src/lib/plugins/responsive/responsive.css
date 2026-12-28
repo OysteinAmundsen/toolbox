@@ -233,7 +233,7 @@ tbw-grid[data-responsive] {
    border are zeroed too, or the cell would floor at ~17px and the track could
    never reach zero. Opacity is deliberately not `!important`: the plugin fades
    the changed cells with WAAPI, and `!important` outranks animations. */
-tbw-grid:not([data-responsive]) .cell[data-responsive-hidden] {
+tbw-grid:not([data-responsive]) :is(.cell, .tbw-aggregation-cell)[data-responsive-hidden] {
   padding-inline: 0 !important;
   border-inline-width: 0 !important;
   overflow: hidden !important;

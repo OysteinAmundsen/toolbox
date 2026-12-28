@@ -1,7 +1,8 @@
 /**
- * Pinned-column helpers shared by PinnedColumnsPlugin and PivotPlugin. Pivot regenerates its
- * columns and renders its own rows, so it must keep a carried pin at its edge and re-apply the
- * cached sticky offsets to the cells it recreates (#613).
+ * Pinned-column helpers shared by PinnedColumnsPlugin, PivotPlugin and PinnedRowsPlugin. Pivot
+ * regenerates its columns and renders its own rows, so it must keep a carried pin at its edge and
+ * re-apply the cached sticky offsets to the cells it recreates (#613). PinnedRows applies the same
+ * offsets to its aggregation cells (#798).
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -17,8 +18,9 @@ export interface StickyOffsets {
 }
 
 /**
- * Plugin-bus event PinnedColumnsPlugin emits whenever its measured offsets change, so a plugin
- * caching `getStickyOffsets` (Pivot's per-pass pin plan) knows to drop it.
+ * Plugin-bus event PinnedColumnsPlugin emits after every measure (each render with pins, each column
+ * resize), even when the offsets are unchanged: PinnedRows rebuilds its cells per render and needs it
+ * every time. A plugin caching `getStickyOffsets` (Pivot's per-pass pin plan) drops its cache on it.
  */
 export const PINNED_OFFSETS_CHANGE = 'pinned:offsets-change';
 

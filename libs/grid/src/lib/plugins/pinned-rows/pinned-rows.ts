@@ -5,8 +5,10 @@
  * Includes both info bar and aggregation row rendering.
  */
 
+import { GridClasses } from '../../core/constants';
 import { aggregatorRegistry } from '../../core/internal/aggregators';
 import type { ColumnConfig } from '../../core/types';
+import { applyCellStickyOffset, type StickyOffsets } from '../shared/pin-order';
 import type {
   AggregationRowConfig,
   AggregatorConfig,
@@ -457,6 +459,57 @@ export function renderAggregationSlot(
   const container = createAggregationContainer(position);
   renderAggregationRows(container, [slot], columns, dataRows, globalFullWidth);
   return container;
+}
+
+/**
+ * Keeps the per-column aggregation cells of a top/bottom wrapper under their pinned columns (#798).
+ *
+ * @param wrapper - The `.tbw-header-pinned` or `.tbw-footer` element
+ * @param offsets - PinnedColumnsPlugin's measured offsets
+ * @param collapsed - Fields of columns ResponsivePlugin collapsed to zero width
+ */
+export function applyAggregationPins(
+  wrapper: HTMLElement,
+  offsets: StickyOffsets,
+  collapsed: ReadonlySet<string | null>,
+): void {
+  // `:scope >` keeps out a grid nested in a custom panel.
+  const rows = wrapper.querySelectorAll<HTMLElement>(':scope > .tbw-aggregation-rows > .tbw-aggregation-row');
+  for (const row of rows) {
+    const cells = [...row.querySelectorAll<HTMLElement>(':scope > .tbw-aggregation-cell[data-field]')];
+    for (const cell of cells) {
+      const field = cell.getAttribute('data-field') ?? '';
+      // Own keys only: a field can be named `constructor` or `toString`.
+      const offset = (side: Record<string, number>) =>
+        Object.prototype.hasOwnProperty.call(side, field) ? side[field] : undefined;
+      applyCellStickyOffset(cell, offset(offsets.left), offset(offsets.right));
+    }
+
+    // Pinned cells hide the label beneath them, so repeat it on top of the leading empty ones. The copy is
+    // clipped to those cells: outside them, the original label still yields to the values.
+    const label = row.querySelector<HTMLElement>(':scope > .tbw-aggregation-label');
+    if (!label) continue;
+    label.nextElementSibling?.remove();
+    const isPinned = (cell: HTMLElement) => cell.classList.contains(GridClasses.STICKY_LEFT);
+    const isBlank = (cell?: HTMLElement): cell is HTMLElement =>
+      !!cell && (!cell.textContent || collapsed.has(cell.getAttribute('data-field')));
+    let start = 0;
+    // MasterDetail and RowDragDrop put an unpinned utility column before the pinned ones.
+    while (isBlank(cells[start]) && !isPinned(cells[start])) start++;
+    let end = start;
+    while (isBlank(cells[end]) && isPinned(cells[end])) {
+      // Explicit positions, or auto-placement would skip the tracks the copy spans.
+      cells[end].style.gridArea = `1 / ${++end}`;
+    }
+    if (start === end) continue;
+    const copy = document.createElement('div');
+    // The shared class lets PinnedColumns' `clearStickyPositions()` switch the copy off with the cells.
+    copy.className = `tbw-aggregation-label-pinned ${GridClasses.STICKY_LEFT}`;
+    copy.setAttribute('aria-hidden', 'true');
+    copy.style.gridArea = `1 / ${start + 1} / auto / ${end + 1}`;
+    copy.appendChild(label.cloneNode(true));
+    row.appendChild(copy);
+  }
 }
 
 // #endregion

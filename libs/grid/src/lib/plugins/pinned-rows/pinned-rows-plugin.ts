@@ -6,9 +6,11 @@
  * - Aggregation rows: Footer/header rows with computed values (sum, avg, etc.)
  */
 
-import { BaseGridPlugin } from '../../core/plugin/base-plugin';
+import { BaseGridPlugin, type GridElement, type PluginDependency } from '../../core/plugin/base-plugin';
 import type { ColumnConfig } from '../../core/types';
+import { PINNED_OFFSETS_CHANGE, type StickyOffsets } from '../shared/pin-order';
 import {
+  applyAggregationPins,
   buildContext,
   filteredCountPanel,
   renderAggregationSlot,
@@ -87,6 +89,11 @@ import type { AggregationRowConfig, PinnedRowSlot, PinnedRowsConfig, PinnedRowsC
  */
 export class PinnedRowsPlugin extends BaseGridPlugin<PinnedRowsConfig> {
   /** @internal */
+  static override readonly dependencies: PluginDependency[] = [
+    { name: 'pinnedColumns', required: false, reason: 'Queries getStickyOffsets to keep totals under pinned columns' },
+  ];
+
+  /** @internal */
   readonly name = 'pinnedRows';
   /** @internal */
   override readonly styles = styles;
@@ -118,6 +125,24 @@ export class PinnedRowsPlugin extends BaseGridPlugin<PinnedRowsConfig> {
   // #endregion
 
   // #region Lifecycle
+  /** @internal */
+  override attach(grid: GridElement): void {
+    super.attach(grid);
+    // Emitted after every `afterRender` (which rebuilds the aggregation cells) and after a column resize.
+    this.on(PINNED_OFFSETS_CHANGE, () => {
+      const offsets = this.grid?.query?.<StickyOffsets>('getStickyOffsets', null)?.[0];
+      if (!offsets) return;
+      // Read from the header: Responsive marks it during `afterRender`, so before this event in either
+      // plugin order, but marks the aggregation cells later.
+      const collapsed = new Set<string | null>();
+      for (const cell of this.gridElement.querySelectorAll('.header-row > .cell[data-responsive-hidden]')) {
+        if (this.isOwnTarget(cell)) collapsed.add(cell.getAttribute('data-field'));
+      }
+      if (this.headerWrapper) applyAggregationPins(this.headerWrapper, offsets, collapsed);
+      if (this.footerWrapper) applyAggregationPins(this.footerWrapper, offsets, collapsed);
+    });
+  }
+
   /** @internal */
   override detach(): void {
     this.cleanup();

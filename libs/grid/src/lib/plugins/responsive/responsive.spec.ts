@@ -1221,6 +1221,31 @@ describe('ResponsivePlugin', () => {
       expect(tertiaryCell?.hasAttribute('data-responsive-hidden')).toBe(true);
     });
 
+    it('collapses the aggregation cells of hidden columns with their track (#798)', async () => {
+      const plugin = new ResponsivePlugin({ breakpoints: [{ maxWidth: 800, hiddenColumns: ['secondary'] }] });
+      const mockGrid = Object.assign(createMockGridWithMultipleCells(), {
+        getPluginByName: (name: string) => (name === 'pinnedRows' ? {} : undefined),
+      });
+      plugin.attach(mockGrid as never);
+      resizeObserverInstance?.callback([{ contentRect: { width: 800 } }]);
+      vi.runAllTimers();
+
+      plugin.afterRender();
+      // PinnedRows builds its cells after this hook when it is registered later.
+      for (const field of ['secondary', 'tertiary']) {
+        const cell = document.createElement('div');
+        cell.className = 'tbw-aggregation-cell';
+        cell.dataset.field = field;
+        mockGrid.appendChild(cell);
+      }
+      await Promise.resolve();
+
+      const isHidden = (field: string) =>
+        mockGrid.querySelector(`.tbw-aggregation-cell[data-field="${field}"]`)?.hasAttribute('data-responsive-hidden');
+      expect(isHidden('secondary')).toBe(true);
+      expect(isHidden('tertiary')).toBe(false);
+    });
+
     it('should fall back to top-level hiddenColumns when breakpoint has none', () => {
       const plugin = new ResponsivePlugin({
         hiddenColumns: ['fallback'],

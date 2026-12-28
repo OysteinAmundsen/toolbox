@@ -37,6 +37,7 @@ import {
   type PluginQuery,
 } from '../../core/plugin/base-plugin';
 import type { GridHost, RowElementInternal } from '../../core/types';
+import { dataFieldSelector } from '../shared/data-field-selector';
 import { PLACEHOLDER_ROW_CLASS } from '../shared/loading-placeholder';
 import {
   getResponsiveStyleMarkerState,
@@ -696,7 +697,16 @@ export class ResponsivePlugin<T = unknown> extends BaseGridPlugin<ResponsivePlug
     if (attachedGrid.getPluginByName('pinnedRows')) {
       queueMicrotask(() => {
         // PinnedRows can add chrome after this hook runs.
-        if (this.grid === attachedGrid) this.#syncOwnedStyleMarkers();
+        if (this.grid !== attachedGrid) return;
+        this.#syncOwnedStyleMarkers();
+        // Its cells are rebuilt per render, so there is no stale marker to clear.
+        for (const field of this.#appliedHiddenFields) {
+          for (const cell of this.gridElement.querySelectorAll(`.tbw-aggregation-cell${dataFieldSelector(field)}`)) {
+            if (!this.isOwnTarget(cell)) continue;
+            cell.setAttribute('data-responsive-hidden', '');
+            cell.setAttribute('aria-hidden', 'true');
+          }
+        }
       });
     }
 

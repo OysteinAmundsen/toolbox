@@ -147,6 +147,37 @@
   .tbw-aggregation-cell:last-child {
     border-right: 0;
   }
+  /* Cells of pinned columns (PinnedColumnsPlugin): opaque and above the values that scroll beneath them. */
+  .tbw-aggregation-row > .tbw-aggregation-cell:is(.sticky-left, .sticky-right) {
+    z-index: 3;
+    background: inherit;
+  }
+  /* Window onto a copy of the label, over the leading pinned, empty cells that hide the label itself.
+   * `clip` (not `hidden`) keeps the grid's scroll area as the scroll container of the sticky copy. */
+  .tbw-aggregation-label-pinned {
+    display: none;
+    position: sticky;
+    left: 0;
+    z-index: 4;
+    align-items: center;
+    overflow: clip;
+    pointer-events: none;
+
+    &.sticky-left {
+      display: flex;
+      box-shadow: none;
+    }
+
+    /* Line up with the original, which starts at the row's edge: the start margin puts the copy left of
+     * the scroll area so it always sticks at 0, the end margin lets it be wider than the window. */
+    > .tbw-aggregation-label {
+      position: sticky;
+      left: 0;
+      flex: none;
+      margin-inline: -100vw;
+      padding: var(--tbw-cell-padding, 0.125rem 0.5rem);
+    }
+  }
   .tbw-aggregation-cell-full {
     grid-column: 1 / -1;
     border-right: 0;

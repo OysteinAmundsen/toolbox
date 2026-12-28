@@ -605,6 +605,13 @@ grid.gridConfig = {
 When `valuesHandler` is provided, the filter panel shows a loading indicator while fetching values.
 When `filterHandler` is provided, filter application bypasses the local `processRows` hook.
 
+**Edits made while a request is pending.** The response decides which rows are shown, but a row
+that was edited, updated or reverted after the request started keeps the grid's current values.
+Rows are matched by ID, so set [`getRowId`](/grid/api/core/interfaces/gridconfig/#getrowid) if your
+rows have no unique `id` or `_id` field. Only top-level rows are matched, not the child rows of a tree.
+The handler is not called again, so a row that no longer matches the filter after the edit stays
+visible until the next filter change.
+
 **Labels for server-fetched values.** Locally, the panel labels each value with the column's
 `format(value, row)`, passing the first row that holds the value. Server-fetched values have no
 row, so `row` is `undefined` there — a `format` that reads the row falls back to the raw value

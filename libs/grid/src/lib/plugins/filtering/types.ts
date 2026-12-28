@@ -940,7 +940,9 @@ export interface FilterConfig<TRow = unknown> {
    *
    * The handler may return rows synchronously (plain array) or asynchronously
    * (Promise). While an async handler is pending, the grid retains its current
-   * rows until the new data arrives.
+   * rows until the new data arrives. Rows changed in place in the meantime (edits,
+   * `updateRow()`, reverts) are matched by row ID and keep the grid's current values
+   * instead of the returned ones. Tree child rows are not matched.
    *
    * @example
    * ```typescript

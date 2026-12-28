@@ -292,3 +292,303 @@ describe('Filtering re-filters after an in-place edit', () => {
     await vi.waitFor(() => expect(visibleIds(grid)).toEqual([1, 2]));
   });
 });
+
+describe('A pending filterHandler response keeps rows changed in place since the request (#1054)', () => {
+  interface Person {
+    id: number;
+    name: string;
+    active: boolean;
+  }
+
+  const people = (): Person[] => [
+    { id: 1, name: 'Alice', active: true },
+    { id: 2, name: 'Alan', active: true },
+    { id: 3, name: 'Bo', active: true },
+  ];
+
+  const nameEditor = (grid: any) => grid.querySelector('.cell[data-field="name"] input') as HTMLInputElement;
+  const escapeNameEditor = (grid: any) => {
+    nameEditor(grid).focus();
+    nameEditor(grid).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+  };
+
+  /** A grid with one filter request in flight; `respond` settles request `n` (default: the first). */
+  async function createPending(beforeFilter?: (grid: any) => void, editing: object = { dirtyTracking: true }) {
+    const pending: ((rows: Person[]) => void)[] = [];
+    const filterHandler = vi.fn(() => new Promise<Person[]>((resolve) => pending.push(resolve)));
+    const grid = document.createElement('tbw-grid') as any;
+    grid.gridConfig = {
+      columns: [
+        { field: 'id', editable: true },
+        { field: 'active', type: 'boolean', editable: true },
+        { field: 'name', editable: true },
+      ],
+      getRowId: (row: Person) => String(row.id),
+      features: { filtering: { filterHandler }, editing },
+    };
+    grid.rows = people();
+    document.body.appendChild(grid);
+    await grid.ready();
+    beforeFilter?.(grid);
+    const filter = () =>
+      grid.getPluginByName('filtering').setFilter('name', { type: 'text', operator: 'contains', value: 'Al' });
+    filter();
+    const respond = async (rows: Person[], n = 0) => {
+      pending[n](rows);
+      await vi.waitFor(() => expect(grid.hasAttribute('aria-busy')).toBe(false));
+      await grid.forceLayout();
+    };
+    return { grid, filterHandler, filter, respond, editing: grid.getPluginByName('editing') };
+  }
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it.each([
+    ['updateRow', (grid: any) => grid.updateRow('1', { active: false })],
+    ['applyTransaction', (grid: any) => grid.applyTransaction({ update: [{ id: '1', changes: { active: false } }] })],
+    [
+      'an interactive commit',
+      (grid: any) => {
+        grid._focusRow = 0;
+        grid._focusCol = 1;
+        grid.getPluginByName('editing').onKeyDown(new KeyboardEvent('keydown', { key: ' ' }));
+      },
+    ],
+  ])('keeps a change made by %s without asking the handler again', async (_label, change) => {
+    const { grid, filterHandler, respond } = await createPending();
+    const edited = grid.sourceRows[0];
+
+    change(grid);
+    const response = people().slice(0, 2);
+    await respond(response);
+
+    expect(grid.rows).toEqual([{ id: 1, name: 'Alice', active: false }, response[1]]);
+    expect(grid.rows[0]).toBe(edited);
+    expect(grid.rows[1]).toBe(response[1]);
+    expect(filterHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the edited row dirty', async () => {
+    const { grid, editing, respond } = await createPending();
+
+    grid.updateRow('1', { name: 'Alicia' });
+    await respond(people().slice(0, 2));
+
+    expect(editing.isDirty('1')).toBe(true);
+    expect(editing.changedRows).toEqual([{ id: 1, name: 'Alicia', active: true }]);
+  });
+
+  it.each([
+    ['revertRow', (editing: any) => editing.revertRow('1')],
+    ['revertAll', (editing: any) => editing.revertAll()],
+  ])('keeps the values restored by %s', async (_label, revert) => {
+    const { grid, editing, respond } = await createPending((g) => g.updateRow('1', { name: 'Alicia' }));
+
+    revert(editing);
+    await respond([{ id: 1, name: 'Alicia', active: true }]);
+
+    expect(grid.rows).toEqual([{ id: 1, name: 'Alice', active: true }]);
+    expect(editing.isDirty('1')).toBe(false);
+  });
+
+  it('takes the response for rows that revertAll had nothing to restore in', async () => {
+    const { grid, editing, respond } = await createPending((g) => g.updateRow('1', { name: 'Alicia' }));
+
+    editing.revertAll();
+    await respond([
+      { id: 1, name: 'Alicia', active: true },
+      { id: 2, name: 'Alan from server', active: true },
+    ]);
+
+    expect(grid.rows.map((row: Person) => row.name)).toEqual(['Alice', 'Alan from server']);
+  });
+
+  it.each([
+    ['a new ID', [['1', 10]], ['10 Alice', '2 Alan']],
+    ['the ID of another row', [['1', 2]], ['2 Alice', '2 Alan']],
+    ['a swapped ID', [['1', 9], ['2', 1], ['9', 2]], ['2 Alice', '1 Alan']], // prettier-ignore
+  ])('matches a row given %s by the ID it had when the request started', async (_label, changes, expected) => {
+    const { grid, respond } = await createPending();
+
+    for (const [from, id] of changes) grid.updateRow(from, { id });
+    await respond(people().slice(0, 2));
+
+    expect(grid.rows.map((row: Person) => `${row.id} ${row.name}`)).toEqual(expected);
+  });
+
+  it.each([
+    ["the grid's own rows", (row: Person) => row],
+    ['copies', (row: Person) => ({ ...row })],
+    ['the changed row and a copy', (row: Person) => (row.active ? { ...row } : row)],
+    ['the unchanged row and a copy', (row: Person) => (row.active ? row : { ...row })],
+  ])('keeps rows sharing an ID apart when the handler returns %s', async (_label, toResult) => {
+    const { grid, respond } = await createPending((g) => (g.sourceRows[1].id = 1));
+
+    grid.updateRow('1', { active: false });
+    // The unchanged row comes first, so matching by ID alone would put the changed row in its place.
+    const unchangedFirst = grid.sourceRows.slice(0, 2).sort((row: Person) => (row.active ? -1 : 1));
+    const names = unchangedFirst.map((row: Person) => row.name);
+    await respond(unchangedFirst.map(toResult));
+
+    expect(grid.rows.map((row: Person) => row.name)).toEqual(names);
+  });
+
+  it('matches rows after the handler reordered its rows argument in place', async () => {
+    const { grid, filterHandler, respond } = await createPending();
+
+    (filterHandler.mock.calls[0] as unknown[][])[1].reverse();
+    grid.updateRow('1', { active: false });
+    await respond(people());
+
+    expect(grid.rows.map((row: Person) => `${row.name} ${row.active}`)).toEqual([
+      'Alice false',
+      'Alan true',
+      'Bo true',
+    ]);
+  });
+
+  it('matches rows by the getRowId the request started with', async () => {
+    const { grid, respond } = await createPending();
+
+    grid.updateRow('1', { active: false });
+    // IDs under the new resolver: Alice is '2', Alan is '1'.
+    grid.gridConfig = { ...grid.gridConfig, getRowId: (row: Person) => String(3 - row.id) };
+    await grid.forceLayout();
+    await respond(people().slice(0, 2));
+
+    expect(grid.rows.map((row: Person) => `${row.name} ${row.active}`)).toEqual(['Alice false', 'Alan true']);
+  });
+
+  it('leaves a row returned by reference alone when it took over the ID of a changed row', async () => {
+    const { grid, respond } = await createPending();
+
+    grid.updateRow('1', { id: 9 });
+    grid.updateRow('2', { id: 1 });
+    await respond([grid.sourceRows[1]]);
+
+    expect(grid.rows.map((row: Person) => row.name)).toEqual(['Alan']);
+  });
+
+  it('uses a changed row once when the response holds its ID twice', async () => {
+    const { grid, respond } = await createPending();
+    const edited = grid.sourceRows[0];
+
+    grid.updateRow('1', { active: false });
+    await respond([
+      { id: 1, name: 'Alice', active: true },
+      { id: 1, name: 'Alma', active: true },
+    ]);
+    expect(grid.rows.map((row: Person) => row.name)).toEqual(['Alice', 'Alma']);
+    expect(grid.rows[0]).toBe(edited);
+  });
+
+  it('does not add a changed row again when the handler returned it by reference', async () => {
+    const { grid, respond } = await createPending();
+
+    grid.updateRow('1', { active: false });
+    await respond([{ id: 1, name: 'Alma', active: true }, grid.sourceRows[0]]);
+
+    expect(grid.rows.map((row: Person) => row.name)).toEqual(['Alma', 'Alice']);
+  });
+
+  it('keeps a cancelled edit that had changed the ID before the request started', async () => {
+    const { grid, editing, respond } = await createPending((g) => {
+      g.getPluginByName('editing').beginBulkEdit(0);
+      g.updateRow('1', { id: 10 });
+    });
+
+    editing.cancelActiveRowEdit();
+    await respond([{ ...people()[0], id: 10 }, people()[1]]);
+
+    expect(grid.rows.map((row: Person) => row.id)).toEqual([1, 2]);
+  });
+
+  it.each([
+    ['revertRow', undefined, (grid: any) => grid.getPluginByName('editing').revertRow('1')],
+    [
+      'cancelling a row edit',
+      undefined,
+      (grid: any) => {
+        grid.getPluginByName('editing').beginBulkEdit(0);
+        grid.getPluginByName('editing').cancelActiveRowEdit();
+      },
+    ],
+    ['Escape in grid mode', { mode: 'grid' }, (grid: any) => escapeNameEditor(grid)],
+    [
+      'cancelling an edit of a row holding NaN',
+      undefined,
+      (grid: any) => {
+        grid.sourceRows[0].score = NaN;
+        grid.getPluginByName('editing').beginBulkEdit(0);
+        grid.getPluginByName('editing').cancelActiveRowEdit();
+      },
+    ],
+    [
+      'Escape in a grid-mode cell holding NaN',
+      { mode: 'grid' },
+      (grid: any) => {
+        grid.sourceRows[0].name = NaN;
+        escapeNameEditor(grid);
+      },
+    ],
+    [
+      'updateRow writing NaN over NaN',
+      undefined,
+      (grid: any) => {
+        grid.sourceRows[0].active = NaN;
+        grid.updateRow('1', { active: NaN });
+      },
+    ],
+    [
+      'a transaction writing NaN over NaN',
+      undefined,
+      (grid: any) => {
+        grid.sourceRows[0].active = NaN;
+        grid.applyTransaction({ update: [{ id: '1', changes: { active: NaN } }] }, false);
+      },
+    ],
+  ])('takes the response when %s changed nothing', async (_label, editing, revert) => {
+    const { grid, respond } = await createPending(undefined, editing);
+
+    revert(grid);
+    await respond([{ id: 1, name: 'Alice from server', active: true }]);
+
+    expect(grid.rows.map((row: Person) => row.name)).toEqual(['Alice from server']);
+  });
+
+  it('keeps the value restored by Escape in grid mode', async () => {
+    const { grid, respond } = await createPending(
+      (g) => {
+        nameEditor(g).focus();
+        g.sourceRows[0].name = 'Alicia';
+      },
+      { mode: 'grid' },
+    );
+
+    escapeNameEditor(grid);
+    await respond([{ id: 1, name: 'Alicia', active: true }]);
+
+    expect(grid.rows.map((row: Person) => row.name)).toEqual(['Alice']);
+  });
+
+  it('does not bring back a changed row that the response leaves out', async () => {
+    const { grid, respond } = await createPending();
+
+    grid.updateRow('3', { active: false });
+    await respond(people().slice(0, 2));
+
+    expect(grid.rows.map((row: Person) => row.id)).toEqual([1, 2]);
+  });
+
+  it('takes the response for rows last changed before the current request', async () => {
+    const { grid, filter, respond } = await createPending();
+
+    grid.updateRow('1', { name: 'Alicia' });
+    filter(); // supersedes the first request
+    await respond([{ id: 1, name: 'Alina', active: true }], 1);
+
+    expect(grid.rows).toEqual([{ id: 1, name: 'Alina', active: true }]);
+  });
+});

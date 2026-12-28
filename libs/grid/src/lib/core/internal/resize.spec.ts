@@ -385,6 +385,27 @@ describe('resize controller', () => {
     expect(grid.requestStateChange).toHaveBeenCalled();
   });
 
+  it.each([
+    [undefined, 80],
+    [112, 112],
+    [0, 80],
+  ])('resetColumn restores the fixed track for minWidth %s before updating the template', (minWidth, expected) => {
+    const col = { field: 'name', width: 150, minWidth, __userResized: true, __renderedWidth: 150 };
+    const grid: any = {
+      effectiveConfig: { fitMode: 'fixed' },
+      _visibleColumns: [col],
+      updateTemplate: vi.fn(() => expect(col.width).toBe(expected)),
+      dispatchEvent: vi.fn(),
+    };
+
+    createResizeController(grid).resetColumn(0);
+
+    expect(grid.updateTemplate).toHaveBeenCalledOnce();
+    expect(grid.dispatchEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'column-resize-reset', detail: { field: 'name', width: expected } }),
+    );
+  });
+
   it('resetColumn clears width when no original was configured', () => {
     const grid: any = {
       _columns: [{ field: 'a', width: 150, __userResized: true, __renderedWidth: 150 }],

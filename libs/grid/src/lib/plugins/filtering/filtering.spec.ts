@@ -1338,6 +1338,13 @@ describe('FilteringPlugin class', () => {
     };
   }
 
+  /** A grid mock that has the `name` and `age` columns: column state restores filters of existing columns only (#766). */
+  function createRestoreGridMock(rows?: Record<string, unknown>[]) {
+    const grid = createGridMock(rows);
+    Object.assign(grid.effectiveConfig, { columns: [{ field: 'name' }, { field: 'age' }] });
+    return grid;
+  }
+
   it('should have correct plugin name', () => {
     const plugin = new FilteringPlugin();
     expect(plugin.name).toBe('filtering');
@@ -1479,7 +1486,7 @@ describe('FilteringPlugin class', () => {
       trackColumnState: true,
       filterHandler,
     });
-    const grid = createGridMock(originalRows);
+    const grid = createRestoreGridMock(originalRows);
     plugin.attach(grid as any);
 
     plugin.setFilter('name', { type: 'text', operator: 'contains', value: 'A' });
@@ -2949,7 +2956,7 @@ describe('FilteringPlugin class', () => {
 
   it('applyColumnState restores filter when trackColumnState is true', () => {
     const plugin = new FilteringPlugin({ trackColumnState: true });
-    const grid = createGridMock();
+    const grid = createRestoreGridMock();
     plugin.attach(grid as any);
 
     plugin.applyColumnState('name', {
@@ -2976,7 +2983,7 @@ describe('FilteringPlugin class', () => {
 
     function setup() {
       const plugin = new FilteringPlugin({ trackColumnState: true });
-      const grid = createGridMock();
+      const grid = createRestoreGridMock();
       const emitPluginEvent = vi.fn();
       (grid as any)._pluginManager = { emitPluginEvent, subscribe: vi.fn(), unsubscribeAll: vi.fn() };
       (grid as any).requestStateChange = vi.fn();
@@ -3018,7 +3025,7 @@ describe('FilteringPlugin class', () => {
           }),
       );
       const plugin = new FilteringPlugin({ trackColumnState: true, filterHandler });
-      const grid = createGridMock([{ id: 1, name: 'Alice' }]);
+      const grid = createRestoreGridMock([{ id: 1, name: 'Alice' }]);
       const emitPluginEvent = vi.fn();
       (grid as any)._pluginManager = { emitPluginEvent, subscribe: vi.fn(), unsubscribeAll: vi.fn() };
       (grid as any).requestStateChange = vi.fn();

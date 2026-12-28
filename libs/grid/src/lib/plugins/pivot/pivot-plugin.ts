@@ -169,7 +169,8 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
       { type: 'sort:get-sort-config', description: 'Returns the current pivot sort configuration' },
       {
         type: 'columns:is-replaced',
-        description: 'True while pivot replaces the whole column layout, so per-row utility columns are omitted',
+        description:
+          'True while pivot replaces the whole column layout, so per-row utility columns are omitted. With a field as context: true if the current columns are pivot output that hides that source column',
       },
       {
         type: 'rows:is-generated-field',
@@ -301,6 +302,8 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
   }
 
   override processConfig(config: GridConfig): void {
+    // `{ ...grid.gridConfig }` assigned while pivoting carries pivot output, not source columns (#766).
+    if (config.columns?.some((column) => column.field === '__pivotLabel')) return;
     this.sourceColumnFields = new Set(config.columns?.map((column) => column.field) ?? []);
   }
 
@@ -719,7 +722,13 @@ export class PivotPlugin extends BaseGridPlugin<PivotConfig> {
     }
     // Pivot rows are aggregates drawn by renderRow, so a utility column added after Pivot's
     // processColumns (expander, drag handle) would be an empty cell; its owner skips it (#616).
-    if (query.type === 'columns:is-replaced') return this.replacesColumns();
+    if (query.type === 'columns:is-replaced') {
+      // With a field: is it a source column behind the pivot output? Asked about the current columns,
+      // which stay pivot output between a `refresh()`/`disablePivot()` and the next column pass (#766).
+      return query.context == null
+        ? this.replacesColumns()
+        : this.renderedColumnKeys !== null && this.sourceColumnFields.has(query.context as string);
+    }
     // Filtering applies filters on these fields to pivot rows, not source rows (#622).
     if (query.type === 'rows:is-generated-field') return this.isGeneratedField(query.context as string);
     if (query.type === 'rows:generated-rows') {

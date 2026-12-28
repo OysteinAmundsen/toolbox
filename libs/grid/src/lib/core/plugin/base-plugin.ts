@@ -1826,9 +1826,12 @@ export abstract class BaseGridPlugin<TConfig = unknown> implements GridPlugin {
   /**
    * Called once per plugin after column state has been applied (after all of this
    * plugin's `applyColumnState()` calls for the state).
+   *
+   * @param reset - `true` when `resetColumnState()` cleared the state. Only existing columns get an
+   *   `applyColumnState()` call then, so drop anything kept for other fields.
    * @internal
    */
-  onColumnStateOrderApplied?(): void;
+  onColumnStateOrderApplied?(reset?: boolean): void;
 
   /**
    * Contribute plugin-specific state for a column.

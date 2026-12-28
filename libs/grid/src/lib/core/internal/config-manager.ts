@@ -773,7 +773,7 @@ export class ConfigManager<T = unknown> {
           });
         }
       }
-      plugin.onColumnStateOrderApplied?.();
+      plugin.onColumnStateOrderApplied?.(true);
     }
 
     // Request state change notification

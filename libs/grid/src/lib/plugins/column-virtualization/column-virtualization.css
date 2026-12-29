@@ -1,0 +1,11 @@
+@layer tbw-plugins {
+  /* Nested grids, including hosts from other bundle versions, start at their own offset. */
+  tbw-grid,
+  [data-tbw-grid] {
+    --tbw-column-window-offset: 0px;
+  }
+
+  :where(tbw-grid, [data-tbw-grid]) .rows > .data-grid-row {
+    padding-left: var(--tbw-column-window-offset, 0px);
+  }
+}

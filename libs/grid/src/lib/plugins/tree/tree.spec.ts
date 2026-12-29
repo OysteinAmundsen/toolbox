@@ -7,11 +7,12 @@ import {
   generateRowKey,
   getDescendants,
   getPathToKey,
+  rootsInView,
   toggleExpand,
 } from './tree-data';
 import { countNodes, detectTreeStructure, getMaxDepth, inferChildrenField } from './tree-detect';
 import { TreePlugin } from './tree-plugin';
-import type { FlattenedTreeRow, TreeConfig } from './types';
+import type { FlattenedTreeRow, TreeConfig, TreeRow } from './types';
 
 describe('tree-data', () => {
   const defaultConfig: TreeConfig = {
@@ -355,6 +356,38 @@ describe('tree-data', () => {
       const result = getPathToKey(rows, 'missing', defaultConfig);
 
       expect(result).toBeNull();
+    });
+  });
+
+  describe('rootsInView', () => {
+    it('drops a displayed root that is gone from the view when a data source owns the roots', () => {
+      const child: TreeRow = { name: 'b1' };
+      const [a, b]: TreeRow[] = [{ name: 'a' }, { name: 'b', children: [child] }];
+      const rebuilt = new WeakMap<object, unknown>([a, b, child].map((row) => [row, true]));
+      const keys = { originalOf: (row: TreeRow) => row };
+      expect(rootsInView([a, b], [b, child], [], [], rebuilt, keys)).toEqual([b]);
+    });
+
+    describe('when a root inside a collapsed group is removed', () => {
+      const group: TreeRow = { __isGroupRow: true };
+      const rebuilt = new WeakMap<object, unknown>([[group, true]]);
+      const keys = { originalOf: (row: TreeRow) => row };
+
+      it.each([
+        ['null', null, null],
+        ['of another type than that of its copy', 1, '1'],
+      ])('drops its copy if its id is %s', (_name, id, copyId) => {
+        const [a, b]: TreeRow[] = [{ id }, { id: 2 }];
+        const roots: TreeRow[] = [{ id: copyId }, { id: 2 }];
+        expect(rootsInView(roots, [group], [b], [a, b], rebuilt, keys)).toEqual([roots[1]]);
+      });
+
+      it('drops it when another row has the same id', () => {
+        const [a, b]: TreeRow[] = [{ id: null }, { id: null }];
+        const roots = rootsInView([a, b], [group], [b], [a, b], rebuilt, keys);
+        expect(roots).toHaveLength(1);
+        expect(roots[0]).toBe(b);
+      });
     });
   });
 

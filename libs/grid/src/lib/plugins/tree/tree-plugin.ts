@@ -34,11 +34,12 @@ import type {
   Subscribable,
   ViewportMappingQuery,
 } from '../server-side/datasource-types';
-import { collapseAll, expandAll, expandToKey, toggleExpand, toNodes } from './tree-data';
+import { collapseAll, expandAll, expandToKey, nodesInOrder, rootsInView, toggleExpand, toNodes } from './tree-data';
 import { isEditorKeyTarget } from '../shared/form-field-target';
 import type { RowMoveQuery, RowMoveResolution } from '../shared/row-move';
 import { mapViewportToRoots } from './tree-datasource';
 import { detectTreeStructure, inferChildrenField } from './tree-detect';
+import { currentLoadKey, TreeKeys, type KeyScope } from './tree-keys';
 import { resolveTreeMove } from './tree-move';
 import { resolveRevertCoveredRowIds, type TreeRevertCoverageContext } from './tree-revert-coverage';
 import { syncTreeRowState } from './tree-row-state';
@@ -298,17 +299,17 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
   #pendingReconcile: Array<{ meta: FlattenedTreeRow; flat: boolean }> = [];
 
   /**
-   * Stable key cache keyed by row identity.
-   * Persists across sort operations (object identity is preserved by sort);
-   * replaces the previous `__stableKey` field-mutation approach so that
-   * `_rows[i]` remains the user's original row reference and `updateRow(s)`
-   * mutations survive the next `processRows` rebuild.
+   * Stable node key per row (see `tree-keys.ts`).
    *
    * INVARIANT: never mutate row objects to attach tree metadata — keep all
    * tree-specific state in this map and `#rowMeta` (see plugin-author rule
    * in `.github/knowledge/grid-plugins.md`).
    */
-  #rowKeys = new WeakMap<object, string>();
+  #keys = new TreeKeys();
+  /** Root rows of the last rebuild, as displayed (a `sortHandler` may return copies). `rows` can't stand in: it is the flattened view. */
+  #roots: readonly TreeRow[] = [];
+  /** `sourceRows` as of the last rebuild. */
+  #rootSource: readonly TreeRow[] = [];
 
   /**
    * Per-row tree metadata (depth, hasChildren, isExpanded, key) keyed by
@@ -344,6 +345,9 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
     this.#shownChildren = null;
     this.#rootOwners = [];
     this.#rootCount = 0;
+    this.#roots = [];
+    this.#rootSource = [];
+    this.#rowMeta = new WeakMap();
     this.rowKeyMap.clear();
     this.previousVisibleKeys.clear();
     this.keysToAnimate.clear();
@@ -537,8 +541,7 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
         // A copied ancestor keeps its node key (so it stays expanded) and its "children
         // loaded" state — fetched, or embedded (so a list emptied by the move isn't fetched).
         onCopy: (original, copy) => {
-          const key = this.#rowKeys.get(original);
-          if (key !== undefined) this.#rowKeys.set(copy, key);
+          this.#keys.copy(original, copy);
           const embedded = original[field];
           if (this.#loadedRows.has(original) || (Array.isArray(embedded) && embedded.length > 0)) {
             this.#loadedRows.add(copy);
@@ -596,7 +599,7 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
       // Merge children into the parent node
       const parentRow = d.context.parentNode as TreeRow | undefined;
       if (parentRow) {
-        const key = this.#keyOf(parentRow);
+        const key = this.#keys.of(parentRow);
         const load = this.#takeLoad(key, parentRow);
         // Requested by Tree but no longer active: superseded and already reported
         // as cancelled — never merge stale children into the replaced row.
@@ -622,7 +625,7 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
       if (d.context?.source !== 'tree') return;
       const parentRow = d.context.parentNode as TreeRow | undefined;
       if (!parentRow) return;
-      const key = this.#keyOf(parentRow);
+      const key = this.#keys.of(parentRow);
       const load = this.#takeLoad(key, parentRow);
       if (!load) return;
       this.broadcast<TreeLoadErrorDetail>('tree-load-error', {
@@ -660,7 +663,7 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
       const parentKey = this.#rowMeta.get(row)?.parentKey;
       const parent = parentKey == null ? undefined : this.rowKeyMap.get(parentKey)?.data;
       const current = (shown: TreeRow) =>
-        childrenToShow(shown, field, this.expandedKeys.has(this.#keyOf(shown)), this.config.hasChildren);
+        childrenToShow(shown, field, this.expandedKeys.has(this.#keys.of(shown)), this.config.hasChildren);
       if (isViewStale(this.#shownChildren, row, parent, this.rows, field, current)) this.requestRender();
     });
   }
@@ -702,6 +705,8 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
   /** @internal Hierarchy contributor hook */
   beginHierarchy(rows: readonly unknown[]): boolean {
     const treeRows = rows as readonly TreeRow[];
+    this.#roots = treeRows;
+    this.#rootSource = this.sourceRows;
     this.#shownChildren = (this.grid?._activeEditRows ?? -1) >= 0 ? new Map() : null;
     if (
       treeRows.length === 0 ||
@@ -729,9 +734,10 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
     this.#levelSort = serverSorts ? null : this.resolveEffectiveSortState();
 
     if (this.config.defaultExpanded && !this.initialExpansionDone) {
-      this.expandedKeys = expandAll(treeRows, this.config);
+      this.expandedKeys = expandAll(treeRows, this.config, this.#keys.walker(this.#keyScope(treeRows)));
       this.initialExpansionDone = true;
     }
+    this.#keys.begin(this.#keyScope(treeRows));
     this.#rowMeta = new WeakMap();
     return true;
   }
@@ -745,20 +751,16 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
   processSiblings(nodes: HierarchyNode[], context: HierarchySiblingContext): HierarchyNode[] {
     const { parentKey, depth } = context;
     const childrenField = this.config.childrenField ?? 'children';
-    // Assign stable keys using the ORIGINAL (unsorted) index so that
-    // path-based keys match those produced by `expandAll` (which walks the
-    // tree in source order). `#keyFor` caches by row identity, so the
-    // subsequent lookup in the post-sort loop returns the same key.
-    for (let i = 0; i < nodes.length; i++) {
-      this.#keyFor(nodes[i].row as TreeRow, i, parentKey);
-    }
+    // Assign path keys BEFORE sorting: they name the source index. They are cached by
+    // row identity, so the lookup in the post-sort loop returns the same key.
+    this.#keys.assignNodes(nodes, parentKey, context.parent as TreeRow | null);
     const sort = this.#levelSort;
-    const ordered = sort ? this.#sortNodes(nodes, sort.field, sort.direction) : nodes;
+    const ordered = sort ? this.#sortNodes(nodes, sort.field, sort.direction, parentKey) : nodes;
 
     for (let i = 0; i < ordered.length; i++) {
       const node = ordered[i];
       const row = node.row as TreeRow;
-      const key = this.#keyFor(row, i, parentKey);
+      const key = this.#keys.resolve(row, i, parentKey);
       const isExpanded = this.expandedKeys.has(key);
       const children = childrenToShow(row, childrenField, isExpanded, this.config.hasChildren);
       const hasChildren = children !== false;
@@ -778,7 +780,9 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
       node.key = key;
       if (typeof children !== 'boolean') {
         node.expanded = true;
-        node.children = toNodes(children, (child, at) => this.#keyFor(child, at, key));
+        node.children = toNodes(children);
+        // Empty slots are gone from the nodes; key the rows by source index while it is known.
+        if (node.children.length < children.length) this.#keys.assignSlots(children, key, row);
       }
     }
     return ordered;
@@ -820,6 +824,7 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
       }
     }
     this.previousVisibleKeys = currentKeys;
+    this.#keys.end();
     this.#rootOwners = rootOwners;
     this.#rootCount = rootOrdinal + 1;
 
@@ -852,34 +857,28 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
     });
   }
 
-  /**
-   * Resolve the stable key for a row, caching by identity in {@link #rowKeys}.
-   * Prefers `row.id` (already stable across sort), then any previously cached
-   * key for this row reference, then falls back to a path-based key.
-   */
-  #keyFor(row: TreeRow, index: number, parentKey: string | null): string {
-    if (row.id !== undefined) {
-      const key = String(row.id);
-      this.#rowKeys.set(row as object, key);
-      return key;
-    }
-    const cached = this.#rowKeys.get(row as object);
-    if (cached !== undefined) return cached;
-    const key = parentKey ? `${parentKey}-${index}` : String(index);
-    this.#rowKeys.set(row as object, key);
-    return key;
+  #keyScope(roots: readonly TreeRow[]): KeyScope {
+    // `sourceRows` lacks the roots a data source owns.
+    const source = this.grid?.query?.<TreeRow[]>('datasource:loaded-roots', undefined)?.[0] ?? this.sourceRows;
+    const substitute = () => this.grid?.getPluginByName?.('hierarchy')?.rowSubstitute();
+    const handlerSorted = !!this.grid?.effectiveConfig?.sortHandler && !!(this.#levelSort ?? this.grid._sortState);
+    const { config, expandedKeys: expanded } = this;
+    return { roots, source, config, handlerSorted, expanded, loads: this.#loads, substitute };
+  }
+
+  /** Root rows of the current data, also between a data change and its rebuild, and how to walk them. */
+  #currentTree() {
+    const roots = rootsInView(this.#roots, this.rows, this.sourceRows, this.#rootSource, this.#rowMeta, this.#keys);
+    return { roots, walk: this.#keys.walker(this.#keyScope(roots)) };
   }
 
   /** Order a sibling list's nodes by their rows via {@link #sortLevel}. */
-  #sortNodes(nodes: HierarchyNode[], field: string, dir: 1 | -1): HierarchyNode[] {
-    const byRow = new Map<unknown, HierarchyNode>();
-    for (const node of nodes) byRow.set(node.row, node);
-    const sorted = this.#sortLevel(
-      nodes.map((node) => node.row as TreeRow),
-      field,
-      dir,
-    );
-    return sorted.map((row) => byRow.get(row) ?? { row });
+  #sortNodes(nodes: HierarchyNode[], field: string, dir: 1 | -1, parentKey: string | null): HierarchyNode[] {
+    const rows = nodes.map((node) => node.row as TreeRow);
+    const sorted = this.#sortLevel(rows, field, dir);
+    this.#keys.assignSorted(rows, sorted, parentKey);
+    if (parentKey === null) this.#roots = sorted;
+    return nodesInOrder(nodes, sorted);
   }
 
   /**
@@ -910,19 +909,11 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
     return result as TreeRow[];
   }
 
-  /**
-   * Look up the stable key by row identity (was stored on the row as
-   * `__stableKey` historically; now lives in a parallel WeakMap to keep row
-   * identity intact).
-   */
-  #keyOf(row: TreeRow): string {
-    return this.#rowKeys.get(row as object) ?? String(row.id ?? '?');
-  }
-
   /** Write fetched children onto the parent row and mark the node as loaded. */
   #mergeChildren(row: TreeRow, children: TreeRow[]): void {
     (row as Record<string, unknown>)[this.config.childrenField ?? 'children'] = children;
     this.#loadedRows.add(row as object);
+    if (this.grid.effectiveConfig?.sortHandler) this.#keys.loaded(row);
   }
 
   /**
@@ -976,8 +967,7 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       if (row.__loading === true) continue;
-      // Read-only key lookup — matches `#keyFor` without caching keys for flat rows.
-      const key = row.id !== undefined ? String(row.id) : (this.#rowKeys.get(row as object) ?? String(i));
+      const key = this.#keys.peek(row, i);
       if (this.#loads.has(key)) owners.set(key, row);
     }
     for (const [key, row] of owners) {
@@ -1113,6 +1103,7 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
     const finish = (): boolean => {
       // Superseded (already reported as cancelled) or detached — drop the result.
       if (controller.signal.aborted) return false;
+      key = currentLoadKey(this.#loads, key, controller);
       this.#loads.delete(key);
       return true;
     };
@@ -1534,7 +1525,8 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
    * ```
    */
   expandAll(): void {
-    this.expandedKeys = expandAll(this.rows as TreeRow[], this.config);
+    const { roots, walk } = this.#currentTree();
+    this.expandedKeys = expandAll(roots, this.config, walk);
     this.emitPluginEvent('tree-expand', { expandedKeys: [...this.expandedKeys] });
     this.requestRender();
   }
@@ -1644,7 +1636,8 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
    * ```
    */
   expandToKey(key: string): void {
-    this.expandedKeys = expandToKey(this.rows as TreeRow[], key, this.config, this.expandedKeys);
+    const { roots, walk } = this.#currentTree();
+    this.expandedKeys = expandToKey(roots, key, this.config, this.expandedKeys, walk);
     this.requestRender();
   }
 

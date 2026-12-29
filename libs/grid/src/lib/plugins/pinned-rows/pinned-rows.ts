@@ -160,7 +160,10 @@ function resolveAggregatedValue(
   let formatter: ((value: unknown, field: string, column?: ColumnConfig) => string) | undefined;
 
   // Check for aggregator first
-  const aggDef = rowConfig.aggregators?.[col.field];
+  const aggDef =
+    rowConfig.aggregators && Object.prototype.hasOwnProperty.call(rowConfig.aggregators, col.field)
+      ? rowConfig.aggregators[col.field]
+      : undefined;
   if (aggDef) {
     if (isAggregatorConfig(aggDef)) {
       const aggFn = aggregatorRegistry.get(aggDef.aggFunc);

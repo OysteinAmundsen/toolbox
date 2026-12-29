@@ -697,5 +697,95 @@ describe('pinnedRows', () => {
       expect(cells.length).toBe(2);
     });
     // #endregion
+
+    // #region Object.prototype field names (#1091)
+    it('should not inherit Object.prototype properties as aggregators in per-column rows', () => {
+      const container = document.createElement('div');
+      const columns = [
+        { field: 'constructor' },
+        { field: 'toString' },
+        { field: 'valueOf' },
+        { field: 'hasOwnProperty' },
+        { field: 'total' },
+      ];
+      const dataRows = [
+        { constructor: 'a', toString: 'b', valueOf: 'c', hasOwnProperty: 'd', total: 10 },
+        { total: 20 },
+      ];
+      const rows: AggregationRowConfig[] = [
+        {
+          id: 'totals',
+          aggregators: { total: 'sum' },
+        },
+      ];
+
+      renderAggregationRows(container, rows, columns, dataRows);
+
+      expect(container.querySelector('[data-field="constructor"]')?.textContent).toBe('');
+      expect(container.querySelector('[data-field="toString"]')?.textContent).toBe('');
+      expect(container.querySelector('[data-field="valueOf"]')?.textContent).toBe('');
+      expect(container.querySelector('[data-field="hasOwnProperty"]')?.textContent).toBe('');
+      expect(container.querySelector('[data-field="total"]')?.textContent).toBe('30');
+    });
+
+    it('should not inherit Object.prototype properties as aggregators in fullWidth rows', () => {
+      const container = document.createElement('div');
+      const columns = [
+        { field: 'constructor', header: 'Constructor' },
+        { field: 'toString', header: 'ToString' },
+        { field: 'total', header: 'Total' },
+      ];
+      const dataRows = [{ total: 10 }, { total: 25 }];
+      const rows: AggregationRowConfig[] = [
+        {
+          fullWidth: true,
+          label: 'Totals',
+          aggregators: { total: 'sum' },
+        },
+      ];
+
+      renderAggregationRows(container, rows, columns, dataRows);
+
+      expect(container.querySelector('.tbw-aggregation-aggregate[data-field="constructor"]')).toBeNull();
+      expect(container.querySelector('.tbw-aggregation-aggregate[data-field="toString"]')).toBeNull();
+      expect(container.querySelector('.tbw-aggregation-aggregate[data-field="total"]')?.textContent).toBe('Total: 35');
+    });
+
+    it('should fall back to own cells entry when field matches Object.prototype and aggregators does not define it', () => {
+      const container = document.createElement('div');
+      const columns = [{ field: 'constructor' }, { field: 'total' }];
+      const dataRows = [{ total: 5 }, { total: 15 }];
+      const rows: AggregationRowConfig[] = [
+        {
+          aggregators: { total: 'sum' },
+          cells: { constructor: 'Totals' },
+        },
+      ];
+
+      renderAggregationRows(container, rows, columns, dataRows);
+
+      expect(container.querySelector('[data-field="constructor"]')?.textContent).toBe('Totals');
+      expect(container.querySelector('[data-field="total"]')?.textContent).toBe('20');
+    });
+
+    it('should still use an explicit own aggregator configured for an Object.prototype field name', () => {
+      const container = document.createElement('div');
+      const columns = [{ field: 'constructor' }, { field: 'total' }];
+      const dataRows = [
+        { constructor: 'a', total: 5 },
+        { constructor: 'b', total: 15 },
+      ];
+      const rows: AggregationRowConfig[] = [
+        {
+          aggregators: { constructor: 'count', total: 'sum' },
+        },
+      ];
+
+      renderAggregationRows(container, rows, columns, dataRows);
+
+      expect(container.querySelector('[data-field="constructor"]')?.textContent).toBe('2');
+      expect(container.querySelector('[data-field="total"]')?.textContent).toBe('20');
+    });
+    // #endregion
   });
 });

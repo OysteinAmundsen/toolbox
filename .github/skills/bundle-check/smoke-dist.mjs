@@ -4,7 +4,7 @@
  * plugin that reads a missing core export or carries a duplicate copy of core
  * state fails here even when the build is green.
  *
- * Usage (after `bun nx build grid`):  bun .github/skills/bundle-check/smoke-dist.mjs
+ * Usage (after `bun nx build grid`):  node .github/skills/bundle-check/smoke-dist.mjs
  * Requires node_modules/@toolbox-web/grid → dist/libs/grid (workspace junction).
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';

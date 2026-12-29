@@ -150,6 +150,8 @@ editing.revertRow(rowId); // revert to baseline values
 editing.getOriginalRow(rowId); // deep clone of baseline
 ```
 
+Change tracking is keyed by row ID and follows a row whose ID is edited, so use the new ID afterwards.
+
 Dirty-tracking APIs include source rows hidden by active filters; filtering changes visibility but does not clear unsaved state. The `changedRows` getter and the `rows` payload of `changed-rows-reset` also include modified rows hidden by a filter.
 
 ## Row CSS Classes

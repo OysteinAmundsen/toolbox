@@ -48,6 +48,7 @@ import {
   type CollapsedView,
   indexTreeRows,
   isIndexedRowLinked,
+  listTreeRows,
   resolveSyncOwner,
   safeRowId,
   treeRowAnchors,
@@ -184,7 +185,7 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
       {
         type: 'rows:resolve-source-rows',
         description:
-          'Resolves multiple Tree row IDs in one traversal or indexes descendants of supplied roots; optional field guard matches the configured children field; optional baselines are spliced into the roots in place.',
+          'Resolves multiple Tree row IDs in one traversal or indexes descendants of supplied roots (`all`: lists the roots and descendants instead); optional field guard matches the configured children field; optional baselines are spliced into the roots in place.',
       },
       {
         type: 'rows:resolve-sync-owner',
@@ -374,15 +375,17 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
     }
 
     if (query.type === 'rows:resolve-source-rows') {
-      const { ids, roots, field, baselines, accept } = query.context as {
+      const { all, ids, roots, field, baselines, accept } = query.context as {
+        all?: boolean;
         ids?: readonly string[];
         roots?: readonly TreeRow[];
         field?: string;
-        baselines?: ReadonlyMap<string, TreeRow>;
+        baselines?: Pick<ReadonlyMap<string, TreeRow>, 'get'>;
         accept?: Map<string, TreeRow>;
       };
       const childrenField = this.config.childrenField ?? 'children';
       const getRowId = this.grid.effectiveConfig?.getRowId;
+      if (all) return listTreeRows(roots ?? [], childrenField);
       if (field !== undefined && field !== childrenField) return new Map<string, TreeRow>();
       if (roots) {
         return collectTreeRows(

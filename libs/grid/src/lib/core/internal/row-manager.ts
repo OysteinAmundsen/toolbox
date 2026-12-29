@@ -150,7 +150,10 @@ export class RowManager<T = any> {
       // (no boolean response) core applies the value directly.
       if (responses?.includes(false)) continue; // vetoed (validation/abortion)
 
-      if (!responses?.includes(true)) {
+      const isCoreWrite = !responses?.includes(true);
+      // Not `rowId`: an edit or a `cell-change` handler may have changed the ID since.
+      const from = isCoreWrite ? tryResolveRowId(row, grid.effectiveConfig?.getRowId) : undefined;
+      if (isCoreWrite) {
         // No data plugin handled it — apply in place (legacy behavior).
         writeCellField(row, field, newValue);
         // Invalidate the WHOLE row's accessor cache, not just (row, field): a
@@ -166,6 +169,10 @@ export class RowManager<T = any> {
         rowId = nextRowId;
         this.#rowIdVersion++;
         grid._rebuildRowIdMap();
+      }
+      // Plugins that key state by row ID follow the row. One that applied the value has done so itself.
+      if (isCoreWrite && nextRowId !== from) {
+        grid._pluginManager?.emitPluginEvent('row-id-change', { row, from });
       }
 
       changedFields.push({ field, oldValue, newValue });
@@ -198,6 +205,7 @@ export class RowManager<T = any> {
   updateRows(updates: Array<{ id: string; changes: Partial<T> }>, source: UpdateSource = 'api'): void {
     const grid = this.#grid;
     let anyChanged = false;
+    const idVersion = this.#rowIdVersion;
 
     for (const { id, changes } of updates) {
       // Resolve from the full source dataset — not just the visible `_rows` — so a
@@ -232,7 +240,7 @@ export class RowManager<T = any> {
     if (anyChanged) {
       invalidateCellCache(grid);
       grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION);
-      grid._emitDataChange();
+      grid._emitDataChange(idVersion === this.#rowIdVersion);
     }
   }
 
@@ -313,11 +321,13 @@ export class RowManager<T = any> {
     const hasAnimatedRemoval = await this.#txRemove(transaction, result, animate, rowResolver);
     // 2. Process updates (in-place mutation, no structural change).
     //    Removed IDs are skipped so updates don't target removed rows.
+    const idVersion = this.#rowIdVersion;
     this.#txUpdate(transaction, result, rowResolver);
+    const isIdChanged = idVersion !== this.#rowIdVersion;
     // 3. Process adds (append to end)
     this.#txAdd(transaction, result);
     // 4. Single render pass for all mutations
-    this.#txRender(result);
+    this.#txRender(result, isIdChanged);
     // 5-7. Animations + stale-attribute cleanup
     if (animate) await this.#txAnimate(result, hasAnimatedRemoval);
 
@@ -445,7 +455,7 @@ export class RowManager<T = any> {
   }
 
   /** Transaction phase 4 — one render pass covering every mutation in the batch. */
-  #txRender(result: TransactionResult<T>): void {
+  #txRender(result: TransactionResult<T>, isIdChanged: boolean): void {
     const grid = this.#grid;
     const hasStructuralChange = result.added.length > 0 || result.removed.length > 0;
     const hasUpdates = result.updated.length > 0;
@@ -457,7 +467,7 @@ export class RowManager<T = any> {
       grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION);
     }
 
-    if (hasStructuralChange || hasUpdates) grid._emitDataChange();
+    if (hasStructuralChange || hasUpdates) grid._emitDataChange(!hasStructuralChange && !isIdChanged);
   }
 
   /** Transaction phases 5-7 — insert/change animations and stale remove-attribute cleanup. */

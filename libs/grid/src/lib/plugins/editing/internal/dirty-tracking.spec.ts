@@ -476,7 +476,7 @@ describe('dirty-tracking pure functions', () => {
 describe('DirtyTrackingManager with a hierarchy resolver', () => {
   const resolveDescendants = (
     roots: readonly TreeRow[],
-    baselines?: ReadonlyMap<string, TreeRow>,
+    baselines?: Pick<ReadonlyMap<string, TreeRow>, 'get'>,
     accept?: Map<string, TreeRow>,
   ) =>
     collectTreeRows(
@@ -492,13 +492,13 @@ describe('DirtyTrackingManager with a hierarchy resolver', () => {
     );
 
   it('keeps a moved-out child baseline when the derived index was invalidated before a rewrite', () => {
-    const manager = new DirtyTrackingManager<TreeRow>(resolveDescendants);
+    const manager = new DirtyTrackingManager<TreeRow>(resolveDescendants, (row) => String(row.id));
     const child: TreeRow = { id: 'c', name: 'Alpha' };
     const parent: TreeRow = { id: 'p', name: 'Parent', children: [child] };
     manager.capture([parent], (row) => String(row.id));
     expect(manager.hasBaseline('c')).toBe(true);
 
-    manager.rekey('unrelated', 'other'); // drops the derived index
+    manager.follow({ id: 'other', name: 'Other' }, 'unrelated', () => []); // drops the derived index
     parent.children = [];
     const live = new Map<string, TreeRow>([
       ['p', parent],

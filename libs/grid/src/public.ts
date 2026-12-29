@@ -466,4 +466,11 @@ export { setFeatureResolver } from './lib/core/internal/feature-hook';
 export { startPointerDrag } from './lib/core/internal/pointer-drag';
 export { getPrimaryPointer } from './lib/core/internal/pointer-modality';
 export { createFieldReader, isPlainField } from './lib/core/internal/value-accessor';
+
+/**
+ * Template engine and sanitizer core always ships (view templates); the Editing bundle imports
+ * them for editor templates instead of inlining a second copy. Not for external use.
+ * @internal
+ */
+export { compileTemplate, scrubEditorMarkup } from './lib/core/internal/sanitize';
 // #endregion

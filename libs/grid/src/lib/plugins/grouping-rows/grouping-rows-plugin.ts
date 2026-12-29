@@ -188,6 +188,7 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
         description: 'Returns false for group header rows (cannot be reordered)',
       },
       { type: 'rows:resolve-move', description: 'Vetoes row drag-drop moves across a group boundary' },
+      { type: 'grouping:get-loaded-rows', description: 'Returns the rows loaded into pre-defined groups, including collapsed ones' },
       { type: 'grouping:get-grouped-fields', description: 'Returns the column field names that match group depth levels (string[])' },
       {
         type: 'datasource:viewport-mapping',
@@ -414,6 +415,7 @@ export class GroupingRowsPlugin extends BaseGridPlugin<GroupingRowsConfig> imple
   override handleQuery(query: PluginQuery): unknown {
     const levelOf = (r: unknown) => this.grid?.getPluginByName?.('hierarchy')?.getRowMeta(r)?.level;
     if (query.type === 'canMoveRow' || query.type === 'rows:resolve-move') return vetoRowMove(query, this.rows, levelOf);
+    if (query.type === 'grouping:get-loaded-rows') return [...this.groupRowsMap.values()].flat();
     if (query.type === 'grouping:get-grouped-fields') {
       return [...this.groupedFieldDepths.values()];
     }

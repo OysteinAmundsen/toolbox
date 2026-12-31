@@ -95,6 +95,41 @@ test(grid): add integration tests for row grouping
 chore: update dependencies
 ```
 
+## Signed Commits
+
+**Every commit in a pull request must be signed and show as "Verified" on GitHub.** `main` only accepts verified signatures, so a PR with unsigned commits is blocked. This applies to commits made by AI agents and other tools too.
+
+### Set up signing
+
+If you already use an SSH key with GitHub, you can sign with the same key:
+
+```bash
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/id_ed25519.pub
+git config --global commit.gpgsign true
+```
+
+Then add the public key to your GitHub account a second time, with the key type **Signing Key**. A key added only for authentication does not verify commits. Your commit email must also be a verified email on your account. GPG keys work as well; see [GitHub's guide to commit signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification).
+
+### Check your commits
+
+Push your branch and check the result on GitHub **before opening the PR**. Each commit should have a "Verified" badge, or you can ask the API:
+
+```bash
+gh api repos/<your-account>/toolbox/commits/<sha> --jq .commit.verification
+```
+
+`verified` must be `true`; `reason` explains why it is not. Do not rely on `git log --format=%G?`: it prints `N` for valid SSH signatures unless you have configured an allowed signers file.
+
+### Fix unsigned commits
+
+Re-sign every commit on your branch, then update the PR:
+
+```bash
+git rebase --force-rebase --gpg-sign main
+git push --force-with-lease
+```
+
 ## Pull Request Process
 
 For quick local validation, run `bun run check`. It includes staged, unstaged,
@@ -130,9 +165,9 @@ investigating slow warm runs.
 
 4. **Review**: Check the diff; CI runs the full validation suites
 
-5. **Commit**: Use conventional commit format
+5. **Commit**: Use conventional commit format and [sign every commit](#signed-commits)
 
-6. **Push & PR**: Open a pull request against `main`
+6. **Push & PR**: Check that your commits are verified on GitHub, then open a pull request against `main`
 
 ### Before Proposing a Feature
 
@@ -141,7 +176,17 @@ investigating slow warm runs.
 - Prefer an opt-in plugin for specialized interactions over expanding core or changing behavior for every consumer. Avoid parallel state models or new modes when existing ones can serve the use case.
 - Account for bundle size and hot-path costs. Do not raise enforced budgets solely to accommodate a feature; discuss tooling or budget changes separately with maintainers.
 - Keep independently useful bug fixes in focused PRs rather than bundling them with a larger feature or breaking change.
-- Leave `.github/knowledge/` decisions, including `DECIDED` entries, to maintainers. Describe proposed design decisions in the PR instead.
+
+### Knowledge Files
+
+Do not add or change files in `.github/knowledge/`. Only maintainers update them, including their `DECIDED` entries. If your change makes one outdated or involves a design decision, describe that in the PR instead.
+
+### Using AI Agents
+
+You are responsible for what your agent submits, and the rules in this guide apply to it. In particular, make sure that it:
+
+- signs its commits, and does not open a PR until they are verified
+- leaves `.github/knowledge/` alone, even where other instructions in this repository tell agents to update it
 
 ## Code Guidelines
 

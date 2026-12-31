@@ -24,6 +24,8 @@ the seven delivery steps (step 7 becomes "commit + PR" below), `/qa branch`, and
 - **AI mode.** `/next` is a full-mode workflow: it runs tests, QA, and several review rounds. If
   `.github/instructions/ai-mode.instructions.md` says `saving`, stop and ask before continuing.
 - `gh auth status` succeeds.
+- **Commit signing is configured.** `git config --get commit.gpgsign` prints `true` and
+  `git config --get user.signingkey` is not empty. PRs with unverified commits cannot be merged.
 - `git status --porcelain` is **empty**. Never stash, discard, or carry over the user's uncommitted work.
 - **Fresh worktree → install first.** A new git worktree has no `node_modules`, so `bun nx …` fails with
   `command not found: nx`. If `node_modules` is missing, run `bun install --frozen-lockfile` (several minutes)
@@ -255,13 +257,15 @@ If a failure can't be fixed, stop and report. Never open a PR with red gates.
    following the Commit Hygiene scope rules. Add a body if the change needs one. End with the
    `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>` trailer.
 3. Push the new branch with a plain push (no force): `git push -u origin <branch>`.
-4. Write `tmp/next-<n>-pr.md` with these sections:
+4. Verify the signature: `gh api repos/<owner>/<repo>/commits/<sha> --jq .commit.verification` must report
+   `"verified": true` (delivery-workflow → "Signed commits"). Otherwise stop and report; do not open the PR.
+5. Write `tmp/next-<n>-pr.md` with these sections:
    - **What / why.**
    - `Closes #<n>`.
    - **Validation**: the concrete commands and their results (tests passed, gates, QA findings fixed).
    - **Bundle cleanup** (only if some was needed): what changed, bytes saved, how behaviour was shown to be preserved.
    - **Out of scope / follow-ups.**
-5. Open the PR as ready for review, not a draft:
+6. Open the PR as ready for review, not a draft:
    `gh pr create --base main --head <branch> --title "<commit subject>" --body-file tmp/next-<n>-pr.md`.
    Take the PR number from the printed URL.
 
@@ -283,6 +287,7 @@ preflight (`HEAD` == `headRefOid`), and script details. Each round:
    1. Gate with `bun run check` (only the applicable local code/docs checks).
    2. `git add <paths>`, then `git commit --amend --no-edit`.
    3. `git push --force-with-lease=<branch>:<sha before amend> origin HEAD:<branch>`.
+   4. Verify the amended commit's signature as in step 5.4.
 9. **Go to 6.**
 
 **Termination.** Quit at step 7 when there are no threads. Also quit when every thread in a round was a

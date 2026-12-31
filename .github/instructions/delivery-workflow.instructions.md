@@ -84,6 +84,8 @@ Every feature, fix, or refactor must complete **all seven steps** before it is c
 
    If neither produced anything, state "no new knowledge" explicitly rather than skipping the step.
 
+   **Contributor PRs:** half (a) is for maintainers only. An agent working for a contributor must not touch `.github/knowledge/`; it describes the finding in the PR instead (`CONTRIBUTING.md` → "Knowledge Files").
+
 7. **Suggest a commit** — End the final message with the `📦 **Good commit point:** ...` line described in the Commit Hygiene section. Do not run `git commit` yourself unless the user explicitly asked in the current turn (exceptions: the amend in a `/qa-pr` review loop and the commit/amend in `/next`, see "Standing consent: `/qa-pr`" / "Standing consent: `/next`").
 
 **Bugs found but not fixed → file a GitHub issue.** If the task uncovers a real bug outside its scope, do not leave it as a line in the summary or a `TENSION` in a knowledge file. File it with `gh issue create --label bug`, following `.github/ISSUE_TEMPLATE/bug_report.md`. Title it `fix(<scope>): …` like recent bug issues, and search for duplicates first (`gh issue list --state all --search …`). Include a reproduction with measured evidence, plus the root-cause location if known. Reference the issue number from any knowledge entry. This is standing consent for creating bug issues only. It does not cover PRs, pushes, or any other remote mutation. Not a bug: local-environment leftovers (stale `node_modules`, gitignored generated files, a missing browser build). Mention those to the user instead.
@@ -206,6 +208,14 @@ Invoking `/next [issue]` is explicit consent, for the one issue it selects and t
 ### Requires explicit user request
 
 - **`git commit`** — Do **not** run `git commit` on the user's behalf. The delivery checklist's final step is to **suggest** a commit message (`📦 **Good commit point:** ...`), not to execute it. The user runs the commit. Only run `git commit` yourself when the user has explicitly asked in the current turn (e.g. _"commit this"_, _"go ahead and commit"_), or for the amend inside a `/qa-pr` review loop or the commit/amend inside `/next` (see "Standing consent: `/qa-pr`" and "Standing consent: `/next`"). A user request to "finish the work" or "fix the failing test" is **not** consent to commit.
+
+### Signed commits
+
+Ruleset `main` requires verified signatures, and every PR commit must meet it (`CONTRIBUTING.md` → "Signed Commits"). This covers amended and rebased commits too.
+
+- **Never bypass signing:** no `--no-gpg-sign`, no `-c commit.gpgsign=false`, no changes to the user's signing config. If signing fails or is not configured, stop and ask the user. Do not create or register keys.
+- **Verify after every push, before opening a PR or requesting a review:** `gh api repos/<owner>/<repo>/commits/<sha> --jq .commit.verification` must report `"verified": true` for each pushed commit.
+- **Do not check with `git log --format=%G?`:** it prints `N` for valid SSH signatures when no allowed signers file is configured. To check before pushing, `git cat-file commit HEAD` must contain a `gpgsig` header.
 
 ### Branch discipline
 

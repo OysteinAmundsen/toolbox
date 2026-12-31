@@ -179,6 +179,9 @@ git status --porcelain
    git push --force-with-lease=<headRefName>:<headRefOid before amend> origin HEAD:<headRefName>
    ```
 
+   The amend replaced the signature, so verify the new commit before requesting a review
+   (`delivery-workflow.instructions.md` → "Signed commits"). If it is not verified, stop and ask the user.
+
 4. **Request + wait.**
 
    ```bash

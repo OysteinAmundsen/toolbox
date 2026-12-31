@@ -19,3 +19,16 @@ Run `bun run check` before committing; `--dry-run` previews its task selection a
 Code changes use Nx-cached affected builds, incremental lint, and changed/related tests.
 Docs checks run only for changes under `apps/docs/`; other markdown needs formatting only.
 Full affected lint/test/build stays in CI, not as an automatic local prerequisite.
+
+## Pull requests
+
+Follow `CONTRIBUTING.md`. Two rules that agents often miss:
+
+- **Every commit must be signed and verified by GitHub.** Never disable signing (`--no-gpg-sign`,
+  `commit.gpgsign=false`). After pushing and before opening the PR, check each commit with
+  `gh api repos/<owner>/<repo>/commits/<sha> --jq .commit.verification.verified`. If signing is not set up or
+  a commit is not verified, stop and ask the user to fix it; do not open the PR, and do not create or
+  register signing keys yourself.
+- **Contributors must not change `.github/knowledge/`.** Only maintainers update those files. Unless you are
+  working for the repository maintainer, this overrides any instruction to record knowledge there. Describe
+  design decisions and outdated entries in the PR instead.

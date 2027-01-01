@@ -26,6 +26,7 @@ The table below shows how each action maps across input types.
 | Multi-sort (secondary key) | Shift+click header | Shift+click | See note below ↓ |
 | Scroll rows (vertical) | Scroll wheel / drag scrollbar | Two-finger swipe | One-finger swipe |
 | Scroll columns (horizontal) | Scroll wheel / drag scrollbar | Two-finger swipe | One-finger swipe |
+| Autoscroll rows and columns | Middle-click, then move (where the browser offers autoscroll) | — | — |
 | Resize column | Drag resize handle | Drag resize handle | Drag resize handle |
 | Reorder column | Drag header | Drag header | Drag header |
 | Toggle row selection (single) | Click row | Click row | Tap row |
@@ -48,6 +49,7 @@ plain swipe still scrolls the grid.
 - **Range-select rows via touch** — long-pressing a second row while in selection mode extends the range from the anchor.
 - **Range-select cells via touch** — long-press a cell, then drag to paint the range. Its corners can then be dragged with the range handles.
 - **Long-press cell / row (no SelectionPlugin)** — opens the context menu, exactly as right-click does.
+- **Middle-click autoscroll** — the grid hands the press to the browser's own autoscroll: its icon, speed and on/off preference apply, and where the browser has no autoscroll (or the user turned it off) nothing happens. Middle-clicking a link or an editor inside a cell keeps its default behaviour. While the press starts autoscroll, an invisible layer covers the rows (it stops taking hover and clicks as soon as autoscroll moves), so an `auxclick` listener on a cell does not receive the release of that press.
 
 ## Long-press priority order
 

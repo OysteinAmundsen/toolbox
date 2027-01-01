@@ -259,6 +259,11 @@ export {
 
 /** @internal Reused by core and plugins for civil date-only formatting. */
 export { formatDateValue } from './lib/core/internal/utils';
+/**
+ * @internal Plugins reuse core's keyboard focus/scroll pass. It drives the shared scroll animator
+ * (module state, #1062), so plugins must call core's copy rather than inline their own.
+ */
+export { ensureCellVisible } from './lib/core/internal/keyboard';
 // #endregion
 
 // #region Plugin Development

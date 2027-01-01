@@ -682,22 +682,10 @@ export class PluginManager {
    */
   queryPlugins<T>(query: PluginQuery): T[] {
     const responses: T[] = [];
-
-    // Try manifest-based routing first
+    // Route only to plugins whose manifest declared this query type; without any,
+    // query all plugins (legacy behavior for plugins without manifest).
     const handlers = this.queryHandlers.get(query.type);
-    if (handlers && handlers.size > 0) {
-      // Route only to plugins that declared this query type
-      for (const plugin of handlers) {
-        const response = plugin.handleQuery?.(query);
-        if (response !== undefined) {
-          responses.push(response as T);
-        }
-      }
-      return responses;
-    }
-
-    // Fallback: query all plugins (legacy behavior for plugins without manifest)
-    for (const plugin of this.plugins) {
+    for (const plugin of handlers?.size ? handlers : this.plugins) {
       const response = plugin.handleQuery?.(query);
       if (response !== undefined) {
         responses.push(response as T);
@@ -748,12 +736,7 @@ export class PluginManager {
    * @param plugin - The plugin to unsubscribe
    */
   unsubscribeAll(plugin: BaseGridPlugin): void {
-    for (const [eventType, listeners] of this.eventListeners) {
-      listeners.delete(plugin);
-      if (listeners.size === 0) {
-        this.eventListeners.delete(eventType);
-      }
-    }
+    for (const eventType of this.eventListeners.keys()) this.unsubscribe(plugin, eventType);
   }
 
   /**

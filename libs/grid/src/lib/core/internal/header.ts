@@ -97,27 +97,24 @@ function createResizeHandle(grid: InternalGrid, col: ColumnInternal, cell: HTMLE
   handle.setAttribute('role', 'button');
   handle.setAttribute('tabindex', '-1');
   handle.setAttribute('aria-label', columnWidthLabel(col));
+  /** Start a resize (pointerdown) or reset the width (dblclick) of the column's current index. */
+  const onHandle = (e: MouseEvent, reset?: boolean): void => {
+    e.stopPropagation();
+    e.preventDefault();
+    const currentIndex = currentColumnIndex(grid, col);
+    if (currentIndex < 0) return;
+    // Capture on the handle itself so the drag keeps tracking once the pointer
+    // leaves the header cell, or the header is re-rendered mid-drag.
+    if (reset) grid._resizeController.resetColumn(currentIndex);
+    else grid._resizeController.start(e, currentIndex, cell, handle);
+  };
   handle.addEventListener('pointerdown', (e: PointerEvent) => {
     // Only the primary mouse button starts a resize. Without this, a right-click
     // on the handle would preventDefault() and swallow the context menu.
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    e.stopPropagation();
-    e.preventDefault();
-    // Capture on the handle itself so the drag keeps tracking once the pointer
-    // leaves the header cell, or the header is re-rendered mid-drag.
-    const currentIndex = currentColumnIndex(grid, col);
-    if (currentIndex >= 0) {
-      grid._resizeController.start(e, currentIndex, cell, handle);
-    }
+    onHandle(e);
   });
-  handle.addEventListener('dblclick', (e: MouseEvent) => {
-    e.stopPropagation();
-    e.preventDefault();
-    const currentIndex = currentColumnIndex(grid, col);
-    if (currentIndex >= 0) {
-      grid._resizeController.resetColumn(currentIndex);
-    }
-  });
+  handle.addEventListener('dblclick', (e: MouseEvent) => onHandle(e, true));
   return handle;
 }
 
@@ -185,11 +182,9 @@ function getAllDescendants(root: ParentNode): HTMLElement[] {
 }
 
 function findHeaderTagDescendants(cell: HTMLElement, tag: string): HTMLElement[] {
-  return getAllDescendants(cell).filter(
-    (candidate) => candidate.matches(tag),
-  ).filter(
-    (candidate) => !candidate.matches('.resize-handle,.tbw-filter-btn,[part~="sort-indicator"]'),
-  );
+  return getAllDescendants(cell)
+    .filter((candidate) => candidate.matches(tag))
+    .filter((candidate) => !candidate.matches('.resize-handle,.tbw-filter-btn,[part~="sort-indicator"]'));
 }
 
 /**
@@ -215,10 +210,10 @@ export function renderHeader(grid: GridHost): void {
   const activeElement = getDeepActiveElement();
   const activeHeaderCell =
     activeElement instanceof HTMLElement
-      ? Array.from(headerRow.querySelectorAll<HTMLElement>('.cell')).find((cell) => {
+      ? (Array.from(headerRow.querySelectorAll<HTMLElement>('.cell')).find((cell) => {
           if (cell.contains(activeElement)) return true;
           return getComposedHosts(activeElement).some((host) => cell.contains(host));
-        }) ?? null
+        }) ?? null)
       : null;
   const activeField =
     activeHeaderCell && headerRow.contains(activeHeaderCell) ? activeHeaderCell.getAttribute('data-field') : null;
@@ -355,8 +350,7 @@ export function renderHeader(grid: GridHost): void {
               candidate.getAttribute('data-col') === activeColIndex &&
               candidate.getAttribute('data-field') === activeField,
           )
-        : null) ??
-      cells.find((candidate) => candidate.getAttribute('data-field') === activeField);
+        : null) ?? cells.find((candidate) => candidate.getAttribute('data-field') === activeField);
     if (cell) {
       let replacement: HTMLElement | null = null;
       if (!replacement && activeDescendantTag && activeDescendantIndex >= 0) {

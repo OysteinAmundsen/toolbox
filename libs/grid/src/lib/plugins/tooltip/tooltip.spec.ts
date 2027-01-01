@@ -284,8 +284,10 @@ describe('TooltipPlugin', () => {
       const cell = createDataCell(0, 0, 'Alice Anderson', true);
       (grid as any)._root.appendChild(cell);
       const received: number[] = [];
-      (grid as any)._root.addEventListener('wheel', (e: WheelEvent) => {
+      const legacy: (number | undefined)[] = [];
+      (grid as any)._root.addEventListener('wheel', (e: WheelEvent & { wheelDeltaY?: number }) => {
         received.push(e.deltaY);
+        legacy.push(e.wheelDeltaY);
         e.preventDefault();
       });
 
@@ -294,9 +296,12 @@ describe('TooltipPlugin', () => {
       expect(cell.getAttribute('aria-describedby')).toBe('tbw-tooltip-popover');
 
       const wheel = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true });
+      // Core tells a notch from a touchpad by the legacy delta; the copy must keep it (#1062).
+      Object.defineProperty(wheel, 'wheelDeltaY', { value: -120 });
       getPopover()!.dispatchEvent(wheel);
 
       expect(received).toEqual([100]);
+      expect(legacy).toEqual([-120]);
       expect(wheel.defaultPrevented).toBe(true);
       expect(cell.hasAttribute('aria-describedby')).toBe(false);
     });

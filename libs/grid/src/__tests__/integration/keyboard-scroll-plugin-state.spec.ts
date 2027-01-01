@@ -65,7 +65,8 @@ describe('plugin row state when keyboard navigation moves the window (#1077)', (
 
   it('runs onScrollRender once per window move, after the move', async () => {
     const plugin = new HookLogPlugin();
-    await setup({ plugins: [plugin] });
+    // Instant scrolling: this asserts the synchronous window move, not the smooth path (#1062).
+    await setup({ plugins: [plugin], animation: { mode: 'off' } });
     plugin.calls.length = 0;
 
     press('ArrowDown'); // stays inside the window

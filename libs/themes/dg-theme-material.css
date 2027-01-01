@@ -35,7 +35,6 @@
     --tbw-color-selection: light-dark(#e8def8, #4a4458);
     --tbw-color-row-alt: transparent;
     --tbw-color-row-hover: light-dark(rgba(103, 80, 164, 0.08), rgba(208, 188, 255, 0.08));
-    --tbw-color-active-row-bg: light-dark(rgba(103, 80, 164, 0.12), rgba(208, 188, 255, 0.12));
 
     /* Header with subtle surface tint */
     --tbw-color-header-bg: light-dark(#fffbff, #1c1b1f);

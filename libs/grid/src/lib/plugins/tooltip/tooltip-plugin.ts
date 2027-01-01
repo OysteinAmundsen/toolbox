@@ -272,7 +272,7 @@ export class TooltipPlugin extends BaseGridPlugin<TooltipConfig> {
   }
 
   /** Dismiss the tooltip and re-dispatch the wheel on its anchor cell so the grid scrolls. */
-  #forwardWheel(e: WheelEvent): void {
+  #forwardWheel(e: WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number }): void {
     const target = this.#anchorCell;
     this.#hideTooltip();
     if (!target?.isConnected) return;
@@ -291,6 +291,10 @@ export class TooltipPlugin extends BaseGridPlugin<TooltipConfig> {
       cancelable: true,
       composed: true,
     });
+    // Core tells notched wheels from touchpads by the legacy deltas, which no WheelEvent init
+    // carries (#1062): copy them, or a forwarded notch would scroll instantly.
+    const { wheelDeltaX, wheelDeltaY } = e;
+    Object.defineProperties(forwarded, { wheelDeltaX: { value: wheelDeltaX }, wheelDeltaY: { value: wheelDeltaY } });
     if (!target.dispatchEvent(forwarded)) e.preventDefault();
   }
 

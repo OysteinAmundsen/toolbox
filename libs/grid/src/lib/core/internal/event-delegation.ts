@@ -20,7 +20,14 @@ import { handleGridKeyDown } from './keyboard';
 import { startPointerDrag } from './pointer-drag';
 import { getPrimaryPointer } from './pointer-modality';
 import { handleRowClick } from './rows';
-import { clearCellFocus, getColIndexFromCell, getRowIndexFromCell, GRID_HOST_SELECTOR, isOwnTarget } from './utils';
+import {
+  clearCellFocus,
+  getColIndexFromCell,
+  getDeepActiveElement,
+  getRowIndexFromCell,
+  GRID_HOST_SELECTOR,
+  isOwnTarget,
+} from './utils';
 import { readCellField } from './value-accessor';
 
 // #region Utilities
@@ -391,6 +398,25 @@ export function setupCellEventDelegation(grid: GridHost, bodyEl: HTMLElement, si
       // Skip if clicking inside an editing cell (let the editor handle it)
       if (cell.classList.contains(GridClasses.EDITING)) return;
 
+      // The middle button's default is the browser's autoscroll (#1062); it is not a cell press.
+      if (e.button === 1) {
+        // Without preventDefault the press focuses the cell (tabindex=-1), which scrolling then
+        // recycles: keep focus where it was, as before. Controls inside the cell keep theirs.
+        const prev = getDeepActiveElement() as HTMLElement | null;
+        const stop = new AbortController();
+        bodyEl.addEventListener(
+          'focusin',
+          (f) => {
+            if (f.target !== cell) return;
+            cell.blur();
+            prev?.focus({ preventScroll: true });
+          },
+          { capture: true, signal: stop.signal },
+        );
+        setTimeout(() => stop.abort());
+        return;
+      }
+
       // Skip preventDefault when clicking a draggable element (or its children).
       // Native HTML5 drag-and-drop requires mousedown to NOT be prevented;
       // otherwise the browser never fires dragstart.
@@ -410,39 +436,30 @@ export function setupCellEventDelegation(grid: GridHost, bodyEl: HTMLElement, si
     { signal },
   );
 
-  // Click - handle row/cell click interactions
-  bodyEl.addEventListener(
-    'click',
-    (e) => {
-      if (!own(e)) return;
-      const rowEl = (e.target as HTMLElement).closest('.data-grid-row') as HTMLElement | null;
-      if (rowEl) handleRowClick(grid, e as MouseEvent, rowEl);
+  // Click / dblclick - handle row/cell click interactions (edit triggering handled by EditingPlugin)
+  for (const type of ['click', 'dblclick']) {
+    bodyEl.addEventListener(
+      type,
+      (e) => {
+        if (!own(e)) return;
+        const rowEl = (e.target as HTMLElement).closest('.data-grid-row') as HTMLElement | null;
+        if (rowEl) handleRowClick(grid, e as MouseEvent, rowEl);
 
-      // After click handling: keep focus on the grid element (not individual cells).
-      // In a virtualized grid, cells can be detached by subsequent render cycles
-      // (e.g., SelectionPlugin's requestAfterRender → RAF render → row recycling).
-      // A detached focused cell causes activeElement to revert to <body>, breaking
-      // keyboard shortcuts like Ctrl+C. The grid element (tabindex=0) is stable
-      // and receives all keyboard events via bubble phase.
-      // Skip if an editor is active — editors manage their own focus.
-      if (!document.activeElement?.closest(`.cell.${GridClasses.EDITING}`)) {
-        const gridEl = (e.target as HTMLElement).closest(GRID_HOST_SELECTOR) as HTMLElement | null;
-        if (gridEl) gridEl.focus({ preventScroll: true });
-      }
-    },
-    { signal },
-  );
-
-  // Dblclick - same handler as click (edit triggering handled by EditingPlugin)
-  bodyEl.addEventListener(
-    'dblclick',
-    (e) => {
-      if (!own(e)) return;
-      const rowEl = (e.target as HTMLElement).closest('.data-grid-row') as HTMLElement | null;
-      if (rowEl) handleRowClick(grid, e as MouseEvent, rowEl);
-    },
-    { signal },
-  );
+        // After click handling: keep focus on the grid element (not individual cells).
+        // In a virtualized grid, cells can be detached by subsequent render cycles
+        // (e.g., SelectionPlugin's requestAfterRender → RAF render → row recycling).
+        // A detached focused cell causes activeElement to revert to <body>, breaking
+        // keyboard shortcuts like Ctrl+C. The grid element (tabindex=0) is stable
+        // and receives all keyboard events via bubble phase.
+        // Skip if an editor is active — editors manage their own focus.
+        if (type === 'click' && !document.activeElement?.closest(`.cell.${GridClasses.EDITING}`)) {
+          const gridEl = (e.target as HTMLElement).closest(GRID_HOST_SELECTOR) as HTMLElement | null;
+          if (gridEl) gridEl.focus({ preventScroll: true });
+        }
+      },
+      { signal },
+    );
+  }
 }
 
 /**

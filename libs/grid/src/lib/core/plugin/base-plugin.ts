@@ -17,6 +17,7 @@ import {
   gridPrefix,
 } from '../internal/diagnostics';
 import { setIconContent } from '../internal/sanitize';
+import { isMotionEnabled } from '../internal/scroll-animator';
 import { isOwnTarget } from '../internal/utils';
 import type {
   ColumnConfig,
@@ -1124,12 +1125,7 @@ export abstract class BaseGridPlugin<TConfig = unknown> implements GridPlugin {
 
     // reduced-motion: check CSS variable (set by grid based on media query)
     const host = this.gridElement;
-    if (host) {
-      const enabled = getComputedStyle(host).getPropertyValue('--tbw-animation-enabled').trim();
-      return enabled !== '0';
-    }
-
-    return true; // Default to enabled
+    return host ? isMotionEnabled(host) : true;
   }
 
   /**

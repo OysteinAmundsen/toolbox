@@ -150,6 +150,8 @@ related: [build-and-deploy, grid-core]
 - INVARIANT: `color-mix()` computes in Chrome to `color(srgb r g b)` with **0-1** components, never `rgb()`. Any JS reading computed colours (`ThemeBuilder.astro` contrast panel, e2e contrast probe) must parse that form or every derived token reads as unresolved. Also: `#000000` is a legitimate token value (contrast theme light `--tbw-color-fg`) — don't treat it as "unset".
 - GOTCHA: on the theming guide page `document.querySelector('[data-tbw-grid]')` matches the injected `<style id="tbw-grid-styles">` first. Scope colour probes to a real `<tbw-grid>` (`#css-var-probe`).
 - INVARIANT (#449): `--tbw-color-hover-bg` DOES NOT EXIST in any theme or `variables.css` — hover backgrounds use `--tbw-color-row-hover` + a `light-dark()` fallback. `--tbw-border-radius` varies wildly per theme (`0` contrast … `12px` material), so controls under ~30px MUST cap it: `min(var(--tbw-border-radius, 0.25rem), 6px)`.
+- DECIDED (#920): focused row has ONE token, `--tbw-focus-background` (Selection owns `.row-focus`); dead `--tbw-color-active-row-bg`/`--tbw-active-row-outline` removed (core, themes, docs registry). Readers: `--tbw-color-header-separator` → header-cell `border-right` (default = border-cell); `--tbw-row-hover-outline` → `rows.css` `:hover:not(.row-focus)`, `outline-offset: -2px`. WHY: inset, or the next row paints over it; `.row-focus` ring has equal specificity and must win.
+- TOOLING: a test page `<link>`ing a theme before the grid's styles must prepend `@layer tbw-base, tbw-plugins, tbw-theme;`, or `tbw-theme` ranks lowest.
 
 ## browser support floor
 

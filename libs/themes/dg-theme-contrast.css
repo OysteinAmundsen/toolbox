@@ -46,7 +46,6 @@
     --tbw-row-divider: 2px solid light-dark(#000000, #ffffff);
     --tbw-border-header: 2px solid light-dark(#000000, #ffffff);
     --tbw-editing-border: 2px solid var(--tbw-color-accent);
-    --tbw-active-row-outline: 2px solid var(--tbw-color-accent);
     --tbw-row-hover-outline: 2px solid var(--tbw-color-accent);
     --tbw-sort-indicator-color: var(--tbw-color-fg-muted);
     --tbw-sort-indicator-active-color: var(--tbw-color-accent);

@@ -251,14 +251,8 @@ export function buildShellHeader(options: ShellHeaderOptions): HTMLDivElement {
   // Toolbar
   const toolbar = div('tbw-shell-toolbar', { part: 'shell-toolbar', role: 'presentation' });
 
-  // Placeholders for config toolbar contents with render function
-  for (const btn of options.configButtons) {
-    if (btn.hasRender) {
-      toolbar.appendChild(div('tbw-toolbar-content-slot', { 'data-toolbar-content': btn.id }));
-    }
-  }
-  // Placeholders for API toolbar contents with render function
-  for (const btn of options.apiButtons) {
+  // Placeholders for config, then API, toolbar contents with render function
+  for (const btn of [...options.configButtons, ...options.apiButtons]) {
     if (btn.hasRender) {
       toolbar.appendChild(div('tbw-toolbar-content-slot', { 'data-toolbar-content': btn.id }));
     }

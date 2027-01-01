@@ -157,6 +157,36 @@
         will-change: transform;
         z-index: var(--tbw-z-layer-rows, 1);
       }
+
+      /* Middle-click autoscroll (#1062, touch-scroll.ts): while active, an invisible native scroller
+         covers the rows. Static, so the absolute .rows stay put while it scrolls. */
+      &[data-autoscroll] {
+        position: static;
+        overflow: hidden auto;
+        scrollbar-width: none;
+
+        &::after {
+          content: '';
+          display: block;
+          position: relative;
+          z-index: 2;
+          height: calc(100% + 4000px);
+        }
+      }
+
+      &[data-autoscroll~='x'] {
+        overflow-x: auto;
+
+        &::after {
+          width: calc(100% + 4000px);
+        }
+      }
+
+      /* Once autoscroll moves, the browser has bound it to this scroller: the cover stops taking
+         hover and clicks for as long as it lasts (Chromium needs it to take hits until then). */
+      &[data-autoscroll~='inert']::after {
+        pointer-events: none;
+      }
     }
 
     /* ========== Faux Scrollbar ========== */

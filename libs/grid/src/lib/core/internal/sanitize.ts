@@ -371,6 +371,26 @@ function tokenize(expr: string): Token[] | null {
   return tokens;
 }
 
+type BinaryOp = (a: unknown, b: unknown) => unknown;
+type Num = number;
+
+/** Binary operators by precedence, loosest first: equality, comparison, additive, multiplicative. */
+const BINARY_OPS: Record<string, BinaryOp>[] = [
+  { '===': (a, b) => a === b, '!==': (a, b) => a !== b, '==': (a, b) => a == b, '!=': (a, b) => a != b },
+  {
+    '<': (a, b) => (a as Num) < (b as Num),
+    '>': (a, b) => (a as Num) > (b as Num),
+    '<=': (a, b) => (a as Num) <= (b as Num),
+    '>=': (a, b) => (a as Num) >= (b as Num),
+  },
+  { '+': (a, b) => (a as Num) + (b as Num), '-': (a, b) => (a as Num) - (b as Num) },
+  {
+    '*': (a, b) => (a as Num) * (b as Num),
+    '/': (a, b) => (a as Num) / (b as Num),
+    '%': (a, b) => (a as Num) % (b as Num),
+  },
+];
+
 function safeEval(expr: string, ctx: EvalContext): unknown {
   const toks = tokenize(expr);
   if (!toks) return undefined;
@@ -430,89 +450,22 @@ function safeEval(expr: string, ctx: EvalContext): unknown {
   }
 
   function parseLogicalAnd(): unknown {
-    let left = parseEquality();
+    let left = parseBinary();
     while (match('op', '&&')) {
       advance();
-      left = left && parseEquality();
+      left = left && parseBinary();
     }
     return left;
   }
 
-  function parseEquality(): unknown {
-    let left = parseComparison();
-    while (true) {
-      const t = peek();
-      if (!t || t.type !== 'op') break;
-      if (t.v === '===') {
-        advance();
-        left = left === parseComparison();
-      } else if (t.v === '!==') {
-        advance();
-        left = left !== parseComparison();
-      } else if (t.v === '==') {
-        advance();
-        left = left == parseComparison();
-      } else if (t.v === '!=') {
-        advance();
-        left = left != parseComparison();
-      } else break;
-    }
-    return left;
-  }
-
-  function parseComparison(): unknown {
-    let left = parseAdditive();
-    while (true) {
-      const t = peek();
-      if (!t || t.type !== 'op') break;
-      if (t.v === '<') {
-        advance();
-        left = (left as number) < (parseAdditive() as number);
-      } else if (t.v === '>') {
-        advance();
-        left = (left as number) > (parseAdditive() as number);
-      } else if (t.v === '<=') {
-        advance();
-        left = (left as number) <= (parseAdditive() as number);
-      } else if (t.v === '>=') {
-        advance();
-        left = (left as number) >= (parseAdditive() as number);
-      } else break;
-    }
-    return left;
-  }
-
-  function parseAdditive(): unknown {
-    let left = parseMultiplicative();
-    while (true) {
-      const t = peek();
-      if (!t || t.type !== 'op') break;
-      if (t.v === '+') {
-        advance();
-        left = (left as number) + (parseMultiplicative() as number);
-      } else if (t.v === '-') {
-        advance();
-        left = (left as number) - (parseMultiplicative() as number);
-      } else break;
-    }
-    return left;
-  }
-
-  function parseMultiplicative(): unknown {
-    let left = parseUnary();
-    while (true) {
-      const t = peek();
-      if (!t || t.type !== 'op') break;
-      if (t.v === '*') {
-        advance();
-        left = (left as number) * (parseUnary() as number);
-      } else if (t.v === '/') {
-        advance();
-        left = (left as number) / (parseUnary() as number);
-      } else if (t.v === '%') {
-        advance();
-        left = (left as number) % (parseUnary() as number);
-      } else break;
+  /** Left-associative binary operators, one level per precedence (`BINARY_OPS`), down to unary. */
+  function parseBinary(level = 0): unknown {
+    if (level === BINARY_OPS.length) return parseUnary();
+    const ops = BINARY_OPS[level];
+    let left = parseBinary(level + 1);
+    for (let t = peek(); t?.type === 'op' && ops[t.v as string]; t = peek()) {
+      advance();
+      left = ops[t.v as string](left, parseBinary(level + 1));
     }
     return left;
   }
@@ -599,7 +552,7 @@ function replaceTemplateExpressions(raw: string, replacer: (expr: string) => str
       from = close + 1;
     }
   }
-  return last === 0 ? raw : out + raw.slice(last);
+  return out + raw.slice(last);
 }
 
 export function evalTemplateString(raw: string, ctx: EvalContext, options?: TemplateEvalOptions): string {

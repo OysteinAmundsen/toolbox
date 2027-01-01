@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getScrollAnimator } from './scroll-animator';
 import {
   cancelMomentum,
   createTouchScrollState,
@@ -6,7 +7,9 @@ import {
   handleTouchMove,
   handleTouchStart,
   resetTouchState,
+  setupMiddleClickAutoscroll,
   setupTouchScrollListeners,
+  setupWheelScrollListeners,
   type TouchScrollElements,
   type TouchScrollState,
 } from './touch-scroll';
@@ -494,10 +497,7 @@ describe('touch-scroll', () => {
 
       const decayRate = -Math.log(0.95) / 16;
       const integratedDistance = 2 * ((1 - Math.pow(0.95, 8 / 16)) / decayRate);
-      expect(elements.fauxScrollbar.scrollTop).toBeCloseTo(
-        120 + integratedDistance,
-        5,
-      );
+      expect(elements.fauxScrollbar.scrollTop).toBeCloseTo(120 + integratedDistance, 5);
       vi.restoreAllMocks();
     });
 
@@ -564,6 +564,51 @@ describe('touch-scroll', () => {
       frame?.(now);
 
       expect(rafSpy).toHaveBeenCalledTimes(2);
+      vi.restoreAllMocks();
+    });
+
+    it('yields to a newer wheel or key scroll animation (#1062)', () => {
+      let now = 1000;
+      const frames: FrameRequestCallback[] = [];
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+      state.velocityY = 2;
+      state.lastTime = now;
+      handleTouchEnd(state, elements);
+      // A notch or key press starts the shared animator on the same scroller (browser setting on).
+      const faux = elements.fauxScrollbar;
+      faux.scrollTo = vi.fn() as typeof faux.scrollTo;
+      getScrollAnimator(faux).to(420, true);
+      now += 16;
+      frames.shift()?.(now); // the fling's next frame
+      expect(faux.scrollTop).toBe(120);
+      expect(state.momentumRaf).toBe(0);
+      getScrollAnimator(faux).stop();
+      vi.restoreAllMocks();
+    });
+
+    it('yields to a newer horizontal (Shift+wheel) animation too', () => {
+      let now = 1000;
+      const frames: FrameRequestCallback[] = [];
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+      const scrollArea = document.createElement('div');
+      Object.defineProperties(scrollArea, {
+        scrollLeft: { value: 0, writable: true },
+        scrollWidth: { value: 2000 },
+        clientWidth: { value: 500 },
+      });
+      scrollArea.scrollTo = vi.fn() as typeof scrollArea.scrollTo;
+      elements.scrollArea = scrollArea;
+      state.velocityX = 2;
+      state.lastTime = now;
+      handleTouchEnd(state, elements);
+      getScrollAnimator(scrollArea, true).to(300, true);
+      now += 16;
+      frames.shift()?.(now);
+      expect(scrollArea.scrollLeft).toBe(0);
+      expect(state.momentumRaf).toBe(0);
+      getScrollAnimator(scrollArea, true).stop();
       vi.restoreAllMocks();
     });
   });
@@ -707,6 +752,244 @@ describe('touch-scroll', () => {
       gridContentEl.dispatchEvent(createPointerEvent('lostpointercapture', { pointerId: 1, pointerType: 'touch' }));
       expect(state.activePointerId).toBeNull();
       expect(state.locked).toBe(false);
+    });
+  });
+
+  // #1062: wheel follows the browser's smooth-scrolling setting; middle-click hands over to autoscroll.
+  describe('setupWheelScrollListeners', () => {
+    let gridContentEl: HTMLElement;
+    let fauxScrollbar: HTMLElement;
+    let controller: AbortController;
+    let frames: FrameRequestCallback[];
+
+    beforeEach(() => {
+      frames = [];
+      vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+      vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => (frames = []));
+      gridContentEl = document.createElement('div');
+      gridContentEl.style.setProperty('--tbw-animation-enabled', '1');
+      document.body.append(gridContentEl);
+      fauxScrollbar = document.createElement('div');
+      let top = 0;
+      Object.defineProperties(fauxScrollbar, {
+        scrollTop: { get: () => top, set: (v: number) => (top = Math.min(1000, Math.max(0, v))) },
+        scrollHeight: { value: 1400 },
+        clientHeight: { value: 400 },
+      });
+      // Browser setting on: the native smooth scroll has not moved yet when scrollTo returns.
+      fauxScrollbar.scrollTo = vi.fn() as typeof fauxScrollbar.scrollTo;
+      controller = new AbortController();
+      setupWheelScrollListeners(gridContentEl, { fauxScrollbar, scrollArea: null }, controller.signal);
+    });
+
+    afterEach(() => {
+      controller.abort();
+      gridContentEl.remove();
+      vi.restoreAllMocks();
+    });
+
+    function wheel(deltaY: number, legacy?: number, deltaMode = 0): WheelEvent {
+      const e = new WheelEvent('wheel', { deltaY, deltaMode, bubbles: true, cancelable: true });
+      if (legacy !== undefined) Object.defineProperty(e, 'wheelDeltaY', { value: legacy });
+      gridContentEl.dispatchEvent(e);
+      return e;
+    }
+
+    it('animates a notched wheel', () => {
+      const e = wheel(100, -120);
+      expect(e.defaultPrevented).toBe(true);
+      expect(fauxScrollbar.scrollTo).toHaveBeenCalledWith({ top: 100, behavior: 'smooth' });
+      expect(fauxScrollbar.scrollTop).toBe(0);
+      expect(frames).toHaveLength(1);
+    });
+
+    it('converts line deltas to pixels and treats them as notches', () => {
+      wheel(3, undefined, 1);
+      expect(fauxScrollbar.scrollTo).toHaveBeenCalledWith({ top: 120, behavior: 'smooth' });
+    });
+
+    it('writes touchpad and unclassifiable deltas 1:1', () => {
+      expect(wheel(7, -21).defaultPrevented).toBe(true); // touchpad: wheelDelta === -3 × delta
+      expect(fauxScrollbar.scrollTop).toBe(7);
+      wheel(5); // no legacy delta (e.g. a synthetic event)
+      expect(fauxScrollbar.scrollTop).toBe(12);
+      expect(fauxScrollbar.scrollTo).not.toHaveBeenCalled();
+      expect(frames).toHaveLength(0);
+    });
+
+    it('is instant under reduced motion', () => {
+      gridContentEl.style.setProperty('--tbw-animation-enabled', '0');
+      wheel(100, -120);
+      expect(fauxScrollbar.scrollTop).toBe(100);
+      expect(frames).toHaveLength(0);
+    });
+
+    it('keeps the wheel while animating, and hands it to the page once settled at the edge', () => {
+      fauxScrollbar.scrollTop = 1000;
+      expect(wheel(100, -120).defaultPrevented).toBe(false);
+      expect(wheel(-100, 120).defaultPrevented).toBe(true);
+      // Still at the bottom edge (animation pending), but the wheel belongs to the grid.
+      expect(fauxScrollbar.scrollTop).toBe(1000);
+      expect(wheel(100, -120).defaultPrevented).toBe(true);
+    });
+
+    it('a pointerdown interrupts a running animation', () => {
+      wheel(100, -120);
+      expect(frames).toHaveLength(1);
+      gridContentEl.dispatchEvent(createPointerEvent('pointerdown', { pointerId: 1, pointerType: 'mouse' }));
+      expect(frames).toHaveLength(0);
+    });
+  });
+
+  describe('setupMiddleClickAutoscroll', () => {
+    let host: HTMLElement;
+    let viewport: HTMLElement;
+    let cell: HTMLElement;
+    let fauxScrollbar: HTMLElement;
+    let controller: AbortController;
+
+    beforeEach(() => {
+      viewport = document.createElement('div');
+      viewport.className = 'rows-viewport';
+      cell = document.createElement('div');
+      viewport.append(cell);
+      host = document.createElement('div');
+      host.append(viewport);
+      document.body.append(host);
+      // The cover scroller: plenty of room once active.
+      Object.defineProperties(viewport, {
+        scrollTop: { value: 0, writable: true },
+        scrollLeft: { value: 0, writable: true },
+      });
+      fauxScrollbar = document.createElement('div');
+      Object.defineProperties(fauxScrollbar, {
+        scrollTop: { value: 500, writable: true },
+        scrollHeight: { value: 10_000, configurable: true },
+        clientHeight: { value: 400 },
+      });
+      controller = new AbortController();
+      setupMiddleClickAutoscroll(host, viewport, { fauxScrollbar, scrollArea: null }, controller.signal);
+    });
+
+    afterEach(() => {
+      controller.abort();
+      host.remove();
+      vi.useRealTimers();
+    });
+
+    function press(target: Element, button = 1): void {
+      target.dispatchEvent(
+        new PointerEvent('pointerdown', { button, pointerType: 'mouse', bubbles: true, cancelable: true }),
+      );
+    }
+
+    it('turns the viewport into a centred scroller and forwards its movement to the rows', () => {
+      press(cell);
+      expect(viewport.dataset.autoscroll).toBe('y');
+      expect(viewport.scrollTop).toBe(2000);
+      viewport.scrollTop = 2150;
+      viewport.dispatchEvent(new Event('scroll'));
+      expect(fauxScrollbar.scrollTop).toBe(650);
+      viewport.scrollTop = 2100;
+      viewport.dispatchEvent(new Event('scroll'));
+      expect(fauxScrollbar.scrollTop).toBe(600);
+      // Recentres far from the middle so it never runs out.
+      viewport.scrollTop = 3200;
+      viewport.dispatchEvent(new Event('scroll'));
+      expect(fauxScrollbar.scrollTop).toBe(1700);
+      expect(viewport.scrollTop).toBe(2000);
+    });
+
+    it('any other input removes the cover', () => {
+      press(cell);
+      window.dispatchEvent(new KeyboardEvent('keydown'));
+      expect(viewport.dataset.autoscroll).toBeUndefined();
+      press(cell);
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+      expect(viewport.dataset.autoscroll).toBeUndefined();
+    });
+
+    it('ignores other buttons, links and editors, and grids with nothing to scroll', () => {
+      press(cell, 0);
+      expect(viewport.dataset.autoscroll).toBeUndefined();
+      const link = document.createElement('a');
+      cell.append(link);
+      press(link);
+      expect(viewport.dataset.autoscroll).toBeUndefined();
+      Object.defineProperty(fauxScrollbar, 'scrollHeight', { value: 400 });
+      press(cell);
+      expect(viewport.dataset.autoscroll).toBeUndefined();
+    });
+
+    it('ignores a nested grid and controls inside shadow roots', () => {
+      const nested = document.createElement('div');
+      nested.setAttribute('data-tbw-grid', '');
+      const nestedHeader = document.createElement('div');
+      nested.append(nestedHeader);
+      cell.append(nested);
+      press(nestedHeader);
+      expect(viewport.dataset.autoscroll).toBeUndefined();
+      // A link in a cell renderer's shadow root: the event is retargeted to the renderer.
+      const renderer = document.createElement('div');
+      const link = document.createElement('a');
+      renderer.attachShadow({ mode: 'open' }).append(link);
+      cell.append(renderer);
+      link.dispatchEvent(
+        new PointerEvent('pointerdown', { button: 1, pointerType: 'mouse', bubbles: true, composed: true }),
+      );
+      expect(viewport.dataset.autoscroll).toBeUndefined();
+      // Positive control.
+      press(cell);
+      expect(viewport.dataset.autoscroll).toBe('y');
+    });
+
+    it('where the browser does not autoscroll, moving away removes the cover', () => {
+      vi.useFakeTimers();
+      press(cell);
+      window.dispatchEvent(new PointerEvent('pointermove', { clientX: 30, clientY: 0 }));
+      expect(viewport.dataset.autoscroll).toBe('y');
+      vi.advanceTimersByTime(150);
+      expect(viewport.dataset.autoscroll).toBeUndefined();
+    });
+
+    it('keeps the cover once autoscroll moves, and makes it inert', () => {
+      vi.useFakeTimers();
+      press(cell);
+      expect(viewport.dataset.autoscroll).toBe('y');
+      window.dispatchEvent(new PointerEvent('pointermove', { clientX: 100, clientY: 0 }));
+      viewport.scrollTop = 2010;
+      viewport.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(150);
+      expect(viewport.dataset.autoscroll).toBe('y inert');
+    });
+
+    it("a previous press's pending check never ends the next press", () => {
+      vi.useFakeTimers();
+      press(cell);
+      window.dispatchEvent(new PointerEvent('pointermove', { clientX: 30, clientY: 0 }));
+      vi.advanceTimersByTime(100);
+      press(cell); // a new gesture within 150 ms
+      vi.advanceTimersByTime(100);
+      expect(viewport.dataset.autoscroll).toBe('y');
+    });
+
+    it('a move inside the autoscroll dead zone keeps the cover', () => {
+      vi.useFakeTimers();
+      press(cell);
+      window.dispatchEvent(new PointerEvent('pointermove', { clientX: 12, clientY: 0 }));
+      vi.advanceTimersByTime(500);
+      expect(viewport.dataset.autoscroll).toBe('y');
+    });
+
+    it('releasing a hold-and-drag autoscroll removes the cover; a click-then-move release does not', () => {
+      const release = () => window.dispatchEvent(new PointerEvent('pointerup', { button: 1 }));
+      press(cell);
+      release(); // click-then-move: released before any scrolling
+      expect(viewport.dataset.autoscroll).toBe('y');
+      viewport.scrollTop = 2050;
+      viewport.dispatchEvent(new Event('scroll'));
+      release(); // released after scrolling: the browser's autoscroll is over
+      expect(viewport.dataset.autoscroll).toBeUndefined();
     });
   });
 });

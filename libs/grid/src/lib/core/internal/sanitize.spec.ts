@@ -45,6 +45,21 @@ describe('sanitize functions', () => {
     expect(blocked).toBe('');
   });
 
+  it('leaves unmatched or malformed delimiters as literal text', () => {
+    const ctx = { value: 'V', row: {} };
+    expect(evalTemplateString('a {{}} b {{ value', ctx)).toBe('a {{}} b {{ value');
+    expect(evalTemplateString('{ {{ value }} }', ctx)).toBe('{ V }');
+    expect(evalTemplateString('{{ x } y {{ value }}', ctx)).toBe('{{ x } y V');
+  });
+
+  it('scans unclosed `{{` runs in linear time (no polynomial ReDoS)', () => {
+    const ctx = { value: 'V', row: {} };
+    const inputs = ['{{' + ' '.repeat(50_000), '{{{{|' + ' '.repeat(50_000), '{{'.repeat(50_000) + ' '];
+    const start = performance.now();
+    for (const raw of inputs) expect(evalTemplateString(raw, ctx)).toBe(raw);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it('evaluates arithmetic expressions', () => {
     expect(evalTemplateString('{{ value + 2 }}', { value: 3, row: {} })).toBe('5');
     expect(evalTemplateString('{{ value * 10 }}', { value: 5, row: {} })).toBe('50');

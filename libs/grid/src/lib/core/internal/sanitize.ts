@@ -4,7 +4,6 @@
 import type { CompiledViewFunction, EvalContext, IconValue } from '../types';
 
 // #region Constants
-const EXPR_RE = /{{\s*([^}]+)\s*}}/g;
 const EMPTY_SENTINEL = '__DG_EMPTY__';
 const SAFE_EXPR = /^[\w$. '?+\-*/%:()!<>=,&|]+$/;
 
@@ -577,10 +576,36 @@ export interface TemplateEvalOptions {
   keepMarkupWhenEmpty?: boolean;
 }
 
+/**
+ * Replace every `{{ expr }}` in `raw` — same matches as `/{{([^}]+)}}/g` — in
+ * linear time. A regex retries every `{{` start and rescans to the next `}`,
+ * which is polynomial on unclosed `{{{{…` input (CodeQL js/polynomial-redos).
+ * Every start before the first `}` after a failed match fails on that same `}`,
+ * so the scan resumes past it instead.
+ */
+function replaceTemplateExpressions(raw: string, replacer: (expr: string) => string): string {
+  let out = '';
+  let last = 0;
+  let from = 0;
+  for (;;) {
+    const open = raw.indexOf('{{', from);
+    if (open === -1) break;
+    const close = raw.indexOf('}', open + 2);
+    if (close === -1) break;
+    if (close > open + 2 && raw.charCodeAt(close + 1) === 125 /* } */) {
+      out += raw.slice(last, open) + replacer(raw.slice(open + 2, close));
+      last = from = close + 2;
+    } else {
+      from = close + 1;
+    }
+  }
+  return last === 0 ? raw : out + raw.slice(last);
+}
+
 export function evalTemplateString(raw: string, ctx: EvalContext, options?: TemplateEvalOptions): string {
   if (!raw || raw.indexOf('{{') === -1) return raw; // fast path (no expressions)
   const parts: { expr: string; result: string }[] = [];
-  const evaluated = raw.replace(EXPR_RE, (_m, expr) => {
+  const evaluated = replaceTemplateExpressions(raw, (expr) => {
     const res = evalSingle(expr, ctx);
     parts.push({ expr: expr.trim(), result: res });
     // The template markup is author-controlled; the interpolated data is not.

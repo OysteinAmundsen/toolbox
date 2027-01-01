@@ -1,28 +1,29 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { nextFrame, waitUpgrade, withDispatchPath } from '../../../test/helpers';
+import { createGrid, nextFrame, waitUpgrade, withDispatchPath } from '../../../test/helpers';
 import '../../lib/core/grid';
 import type { DataGridElement } from '../../lib/core/grid';
 import type { BaseGridPlugin } from '../../lib/core/plugin/base-plugin';
 import type { ColumnConfig } from '../../lib/core/types';
+import { ColumnVirtualizationPlugin } from '../../lib/plugins/column-virtualization';
 import { EditingPlugin } from '../../lib/plugins/editing';
 import { ReorderPlugin } from '../../lib/plugins/reorder-columns';
-import { ResponsivePlugin } from '../../lib/plugins/responsive';
+import { type HiddenColumnConfig, ResponsivePlugin } from '../../lib/plugins/responsive';
 import { RowDragDropPlugin } from '../../lib/plugins/row-drag-drop';
 import { SelectionPlugin } from '../../lib/plugins/selection';
 import { ShellPlugin } from '../../lib/plugins/shell';
 
 /**
- * Arrow keys in card mode, on a real grid (#804). Core dispatches `onKeyDown` to plugins before its
+ * Keyboard navigation in card mode and breakpoint tables on a real grid. Core dispatches `onKeyDown` to plugins before its
  * own target guards, so Responsive has to tell navigation keys from keys typed into a control.
  */
-describe('ResponsivePlugin card-mode arrow keys (integration)', () => {
+describe('ResponsivePlugin keyboard navigation (integration)', () => {
   type Row = { a: string; b: string; c: string };
 
   const ARROWS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
 
   async function mountCards(
     options: {
-      hiddenColumns?: string[];
+      hiddenColumns?: HiddenColumnConfig[];
       plugins?: (responsive: ResponsivePlugin<Row>) => BaseGridPlugin[];
       columns?: ColumnConfig<Row>[];
     } = {},
@@ -144,6 +145,117 @@ describe('ResponsivePlugin card-mode arrow keys (integration)', () => {
 
     expectKeysLeftAlone(grid, input);
     expectKeysLeftAlone(grid, button);
+  });
+
+  async function mountBreakpointTable(fields: string[], hiddenColumns: string[], plugins: BaseGridPlugin[] = []) {
+    const grid = createGrid();
+    Object.defineProperty(grid, 'clientWidth', { configurable: true, value: 800 });
+    const responsive = new ResponsivePlugin({ breakpoints: [{ maxWidth: 800, hiddenColumns }], animation: false });
+    grid.gridConfig = {
+      columns: fields.map((field) => ({ field, width: 100 })),
+      fitMode: 'fixed',
+      plugins: [...plugins, responsive],
+    };
+    grid.rows = [Object.fromEntries(fields.map((field) => [field, field]))];
+    await waitUpgrade(grid);
+    // Re-evaluate the configured breakpoints since happy-dom does not deliver a resize.
+    responsive.setBreakpoint(800);
+    await waitUpgrade(grid);
+    expect(responsive.isResponsive()).toBe(false);
+    return grid;
+  }
+
+  it('skips hidden fields with horizontal arrows, Home and End in a breakpoint table', async () => {
+    const grid = await mountBreakpointTable(['a', 'b', 'c', 'd', 'e'], ['a', 'c', 'e']);
+    grid._focusRow = 0;
+    grid._focusCol = 1;
+    for (const [key, field] of [
+      ['ArrowRight', 'd'],
+      ['ArrowLeft', 'b'],
+      ['End', 'd'],
+      ['Home', 'b'],
+    ]) {
+      press(grid, key);
+      expect(grid._visibleColumns[grid._focusCol]?.field).toBe(field);
+    }
+  });
+
+  it('keeps Home and End on the displayed fields when both virtualized edges are hidden', async () => {
+    const fields = Array.from({ length: 60 }, (_, i) => `c${i}`);
+    const hidden = [...fields.slice(0, 25), ...fields.slice(-25)];
+    const virtualization = new ColumnVirtualizationPlugin();
+    const grid = await mountBreakpointTable(fields, hidden, [virtualization]);
+    const area = grid.querySelector<HTMLElement>('.tbw-scroll-area')!;
+    Object.defineProperties(area, {
+      clientWidth: { configurable: true, value: 800 },
+      scrollWidth: { configurable: true, value: fields.length * 100 },
+    });
+    expect(grid._visibleColumns.some((column) => column.field === 'c25')).toBe(false);
+    grid._focusRow = 0;
+    grid._focusCol = 0;
+
+    for (const [key, field] of [
+      ['Home', 'c25'],
+      ['End', 'c34'],
+    ]) {
+      press(grid, key);
+      // Deliver the scroll in happy-dom so the plugin recomputes the rendered window.
+      virtualization.onScroll({
+        scrollLeft: area.scrollLeft,
+        scrollTop: 0,
+        scrollWidth: area.scrollWidth,
+        clientWidth: area.clientWidth,
+        scrollHeight: 0,
+        clientHeight: 0,
+      });
+      await waitUpgrade(grid);
+      expect(grid._focusCol).not.toBe(-1);
+      expect(grid._visibleColumns[grid._focusCol]?.field).toBe(field);
+    }
+  });
+
+  it('uses displayed fields for Home, End and Tab across cards', async () => {
+    const grid = await mountCards({ hiddenColumns: ['a', { field: 'b', showValue: true }, 'c'] });
+    focusCell(grid, 1, 0);
+    press(grid, 'Home');
+    expect(focus(grid)).toEqual([1, 1]);
+    press(grid, 'End', { ctrlKey: true });
+    expect(focus(grid)).toEqual([2, 1]);
+    expect(press(grid, 'Tab').defaultPrevented).toBe(false);
+    expect(press(grid, 'Tab', { shiftKey: true }).defaultPrevented).toBe(true);
+    expect(focus(grid)).toEqual([1, 1]);
+    expect(press(grid, 'Tab').defaultPrevented).toBe(true);
+    expect(focus(grid)).toEqual([2, 1]);
+  });
+
+  it('tabs across a hidden field in either direction, including when starting on it', async () => {
+    const grid = await mountCards({ hiddenColumns: ['b'] });
+    focusCell(grid, 0, 0);
+    press(grid, 'Tab');
+    expect(focus(grid)).toEqual([0, 2]);
+    press(grid, 'Tab', { shiftKey: true });
+    expect(focus(grid)).toEqual([0, 0]);
+    focusCell(grid, 0, 1);
+    press(grid, 'Tab');
+    expect(focus(grid)).toEqual([0, 2]);
+
+    // The same configured field is displayed again in a wide table.
+    grid.getPluginByName('responsive')?.setResponsive(false);
+    await nextFrame(2);
+    press(grid, 'Tab', { shiftKey: true });
+    expect(focus(grid)).toEqual([0, 1]);
+  });
+
+  it('lets Tab leave and keeps the row when all fields are hidden', async () => {
+    const grid = await mountCards({ hiddenColumns: ['a', 'b', 'c'] });
+    focusCell(grid, 1, 1);
+    expect(press(grid, 'Tab').defaultPrevented).toBe(false);
+    expect(press(grid, 'Tab', { shiftKey: true }).defaultPrevented).toBe(false);
+    expect(focus(grid)).toEqual([1, 1]);
+    press(grid, 'Home', { ctrlKey: true });
+    expect(focus(grid)).toEqual([1, 1]);
+    press(grid, 'End', { metaKey: true });
+    expect(focus(grid)).toEqual([1, 1]);
   });
 
   it('skips hidden columns within a card and when wrapping to another card', async () => {

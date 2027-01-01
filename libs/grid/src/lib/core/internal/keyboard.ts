@@ -75,19 +75,16 @@ function shouldIgnoreKeyDown(grid: GridHost, e: KeyboardEvent, target: HTMLEleme
  */
 function navigateTab(grid: GridHost, e: KeyboardEvent, maxRow: number): boolean {
   if (maxRow < 0) return false;
-  const forward = !e.shiftKey;
-  if (!stepColumn(grid, forward ? 1 : -1)) {
-    if (forward) {
+  const step = e.shiftKey ? -1 : 1;
+  if (!stepColumn(grid, step)) {
+    if (!e.shiftKey) {
       tryCommitEdit(grid);
       if (grid._focusRow >= maxRow) return false;
-      grid._focusRow += 1;
-      focusEdgeColumn(grid, false);
     } else {
       if (grid._focusRow <= 0) return false;
       if (grid._activeEditRows === grid._focusRow) tryCommitEdit(grid);
-      grid._focusRow -= 1;
-      focusEdgeColumn(grid, true);
     }
+    if (!focusEdgeColumn(grid, e.shiftKey, grid._focusRow + step)) return false;
   }
   e.preventDefault();
   return true;
@@ -115,6 +112,13 @@ function fullColumns(grid: GridHost): readonly ColumnConfig[] {
   return grid._focusColumn ? (grid._columns ?? []).filter((c) => !c.hidden) : grid._visibleColumns;
 }
 
+/** Walk from the original position, even if the layout now hides the focused field. */
+function displayedColumn(grid: GridHost, columns: readonly ColumnConfig[], index: number, step: number): number {
+  const filters = grid.query?.<(field: string) => boolean>('navigation:skip-field');
+  while (columns[index] && filters?.some((skip) => skip(columns[index].field))) index += step;
+  return columns[index] ? index : -1;
+}
+
 /** Focus `columns[index]` (a {@link fullColumns} list). */
 function focusFullColumn(grid: GridHost, columns: readonly ColumnConfig[], index: number): void {
   if (grid._focusColumn) grid._focusColumn(columns[index]);
@@ -126,28 +130,34 @@ function stepColumn(grid: GridHost, delta: number): boolean {
   const columns = fullColumns(grid);
   const focused = grid._visibleColumns[grid._focusCol];
   const from = grid._focusColumn ? (focused ? indexOfColumn(columns, focused) : -1) : grid._focusCol;
-  const to = from + delta;
-  if (from < 0 || to < 0 || to >= columns.length) return false;
+  if (from < 0) return false;
+  const to = displayedColumn(grid, columns, from + delta, delta);
+  if (to < 0) return false;
   focusFullColumn(grid, columns, to);
   return true;
 }
 
-/** Focus the first or last column of the whole grid. */
-function focusEdgeColumn(grid: GridHost, toEnd: boolean): void {
+/** Focus the first or last displayed column. Only wrap to another row if it has a target. */
+function focusEdgeColumn(grid: GridHost, toEnd: boolean, row: number): 'edge' | 'inset' | undefined {
   const columns = fullColumns(grid);
-  if (columns.length > 0) focusFullColumn(grid, columns, toEnd ? columns.length - 1 : 0);
+  const edge = toEnd ? columns.length - 1 : 0;
+  const index = displayedColumn(grid, columns, edge, toEnd ? -1 : 1);
+  if (index < 0) return;
+  grid._focusRow = row;
+  focusFullColumn(grid, columns, index);
+  return index === edge ? 'edge' : 'inset';
 }
 // #endregion
 
-/** Commit any active row edit, then focus the first/last row (column unchanged). */
-function jumpToRowEdge(grid: GridHost, maxRow: number, toEnd: boolean): void {
+/** Commit any active row edit before resolving the first/last row. */
+function rowEdgeAfterCommit(grid: GridHost, maxRow: number, toEnd: boolean): number {
   if (isRowEditing(grid)) tryCommitEdit(grid);
-  grid._focusRow = toEnd ? maxRow : 0;
+  return toEnd ? maxRow : 0;
 }
 
 /** ArrowUp/ArrowDown: one row, or the first/last row with Ctrl/Cmd. */
 function navigateVertical(grid: GridHost, e: KeyboardEvent, maxRow: number, down: boolean): void {
-  if (e.ctrlKey || e.metaKey) jumpToRowEdge(grid, maxRow, down);
+  if (e.ctrlKey || e.metaKey) grid._focusRow = rowEdgeAfterCommit(grid, maxRow, down);
   else {
     if (isRowEditing(grid)) tryCommitEdit(grid);
     grid._focusRow = down ? Math.min(maxRow, grid._focusRow + 1) : Math.max(0, grid._focusRow - 1);
@@ -181,10 +191,13 @@ function pageTargetRow(grid: GridHost, maxRow: number, down: boolean): number {
 
 /** Home/End (plus Ctrl/Cmd variants which also jump to the first/last row). */
 function navigateRowEdge(grid: GridHost, e: KeyboardEvent, maxRow: number, toEnd: boolean): void {
-  if (e.ctrlKey || e.metaKey) jumpToRowEdge(grid, maxRow, toEnd);
-  focusEdgeColumn(grid, toEnd);
+  const row = e.ctrlKey || e.metaKey ? rowEdgeAfterCommit(grid, maxRow, toEnd) : grid._focusRow;
+  const target = focusEdgeColumn(grid, toEnd, row);
+  if (!target) return;
   e.preventDefault();
-  ensureCellVisible(grid, toEnd ? { forceScrollRight: true } : { forceScrollLeft: true });
+  // Scrolling to a collapsed edge can move the target outside the rendered column window.
+  if (target === 'edge') ensureCellVisible(grid, toEnd ? { forceScrollRight: true } : { forceScrollLeft: true });
+  else ensureCellVisible(grid);
 }
 
 /**
@@ -416,7 +429,7 @@ function scrollCellIntoViewHorizontally(
   const scrollArea = grid.querySelector('.tbw-scroll-area') as HTMLElement | null;
   if (!scrollArea) return;
 
-  // Home/End always scroll to the edge.
+  // Home/End can force a scroll to the physical edge.
   if (options?.forceScrollLeft) {
     scrollArea.scrollLeft = 0;
     return;

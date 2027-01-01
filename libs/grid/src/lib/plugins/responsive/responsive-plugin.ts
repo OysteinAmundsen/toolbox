@@ -214,6 +214,10 @@ export class ResponsivePlugin<T = unknown> extends BaseGridPlugin<ResponsivePlug
         type: 'isCardMode',
         description: 'Returns whether the grid is currently in responsive card mode',
       },
+      {
+        type: 'navigation:skip-field',
+        description: 'Returns a predicate for fields hidden by the current layout',
+      },
     ],
   };
 
@@ -684,6 +688,10 @@ export class ResponsivePlugin<T = unknown> extends BaseGridPlugin<ResponsivePlug
   override handleQuery(query: PluginQuery): unknown {
     if (query.type === 'isCardMode') {
       return this.#isResponsive;
+    }
+    if (query.type === 'navigation:skip-field') {
+      const hidden = this.#appliedHiddenFields;
+      return hidden.size ? (field: string) => hidden.has(field) : undefined;
     }
     return undefined;
   }

@@ -15,8 +15,8 @@
 // Set CHROME_EXE to a Chromium binary when Playwright's bundled one is not installed
 // (e.g. `%LOCALAPPDATA%\ms-playwright\chromium-*\chrome-win64\chrome.exe`).
 import { chromium } from 'playwright';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { extname, resolve } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { serveDist } from '../debug-browser/scripts/dist-page.mjs';
 
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const dumpTo = arg('dump');
@@ -26,27 +26,9 @@ if (!dumpTo && !compareWith) {
   process.exit(2);
 }
 
-const dist = resolve('dist/libs/grid');
-const mime = { '.js': 'text/javascript', '.css': 'text/css', '.map': 'application/json' };
 const browser = await chromium.launch(process.env.CHROME_EXE ? { executablePath: process.env.CHROME_EXE } : {});
 const page = await browser.newPage({ viewport: { width: 1200, height: 700 } });
-page.on('pageerror', (e) => console.log('PAGEERROR', e.message));
-await page.route('http://grid.test/**', (route) => {
-  const url = new URL(route.request().url());
-  if (url.pathname === '/') {
-    return route.fulfill({
-      contentType: 'text/html',
-      body: `<!doctype html><html><head>
-<script type="importmap">{"imports":{"@toolbox-web/grid":"/index.js"}}</script>
-<style>body{margin:0;font-family:sans-serif} tbw-grid{height:600px;display:block}</style>
-</head><body><tbw-grid></tbw-grid></body></html>`,
-    });
-  }
-  const file = resolve(dist, '.' + url.pathname);
-  if (!existsSync(file)) return route.fulfill({ status: 404, body: 'not found: ' + file });
-  return route.fulfill({ contentType: mime[extname(file)] ?? 'application/octet-stream', body: readFileSync(file) });
-});
-await page.goto('http://grid.test/');
+await serveDist(page, { style: 'tbw-grid{height:600px;display:block}' });
 // A representative fixture: sorted + grouped header, boolean/date cells, filter icons,
 // range selection with a focused cell, virtualized row count.
 await page.addScriptTag({

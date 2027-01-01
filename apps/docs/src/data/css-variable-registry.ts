@@ -45,7 +45,6 @@ export const CSS_VARIABLES: Record<string, CSSVariableDefinition[]> = {
     { name: '--tbw-color-selection', defaultValue: '#fff7d6', description: 'Selection background', type: 'color' },
     { name: '--tbw-color-row-alt', defaultValue: 'transparent', description: 'Alternating row color', type: 'color' },
     { name: '--tbw-color-row-hover', defaultValue: '#f0f6ff', description: 'Row hover color', type: 'color' },
-    { name: '--tbw-color-active-row-bg', defaultValue: '#fff7d6', description: 'Active row background', type: 'color' },
   ],
 
   Header: [
@@ -132,7 +131,6 @@ export const CSS_VARIABLES: Record<string, CSSVariableDefinition[]> = {
     },
     { name: '--tbw-row-divider', defaultValue: '1px solid #d0d0d4', description: 'Row divider border', type: 'size' },
     { name: '--tbw-row-hover-outline', defaultValue: '0', description: 'Row hover outline', type: 'size' },
-    { name: '--tbw-active-row-outline', defaultValue: '0', description: 'Active row outline', type: 'size' },
   ],
 
   Typography: [

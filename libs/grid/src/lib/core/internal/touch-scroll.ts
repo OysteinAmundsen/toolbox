@@ -18,7 +18,18 @@
  * changes during scrolling (e.g., responsive card mode with variable-height rows).
  */
 
-import { isRTL } from './utils';
+import { getScrollAnimator, isMotionEnabled } from './scroll-animator';
+import { GRID_HOST_SELECTOR, isRTL } from './utils';
+
+function canScrollVertically(el: HTMLElement, delta: number): boolean {
+  const { scrollTop, scrollHeight, clientHeight } = el;
+  return (delta > 0 && scrollTop < scrollHeight - clientHeight) || (delta < 0 && scrollTop > 0);
+}
+
+/** Whether `el` has content to scroll on the axis (vertical unless `horizontal`). */
+function overflows(el: HTMLElement | null, horizontal?: boolean): boolean {
+  return !!el && (horizontal ? el.scrollWidth > el.clientWidth : el.scrollHeight > el.clientHeight);
+}
 
 function canScrollHorizontally(scrollArea: HTMLElement, delta: number): boolean {
   if (!delta) return false;
@@ -148,10 +159,7 @@ export function handleTouchMove(
 
   // If already locked to grid scrolling, check boundaries before scrolling
   if (state.locked) {
-    const { scrollTop, scrollHeight, clientHeight } = elements.fauxScrollbar;
-    const canScrollY = (incrY > 0 && scrollTop < scrollHeight - clientHeight) || (incrY < 0 && scrollTop > 0);
-
-    if (canScrollY) {
+    if (canScrollVertically(elements.fauxScrollbar, incrY)) {
       elements.fauxScrollbar.scrollTop += incrY;
     } else if (incrY !== 0) {
       // At vertical boundary — propagate scroll to the page
@@ -183,16 +191,7 @@ export function handleTouchMove(
 
   // Check if grid has scrollable content in this axis.
   // Boundary position checks happen in the locked branch above.
-  const { scrollHeight, clientHeight } = elements.fauxScrollbar;
-  const hasVerticalScroll = scrollHeight - clientHeight > 0;
-
-  let hasHorizontalScroll = false;
-  if (elements.scrollArea) {
-    const { scrollWidth, clientWidth } = elements.scrollArea;
-    hasHorizontalScroll = scrollWidth - clientWidth > 0;
-  }
-
-  if ((isVerticalGesture && hasVerticalScroll) || (!isVerticalGesture && hasHorizontalScroll)) {
+  if (isVerticalGesture ? overflows(elements.fauxScrollbar) : overflows(elements.scrollArea, true)) {
     // Lock to grid scrolling for the rest of this gesture
     state.locked = true;
     elements.fauxScrollbar.scrollTop += incrY;
@@ -249,6 +248,14 @@ function startMomentumScroll(state: TouchScrollState, elements: TouchScrollEleme
   let lastFrameTime = performance.now();
 
   const animate = () => {
+    // A newer wheel or key scroll owns the rows now (either axis): the fling must not make it yield.
+    const { fauxScrollbar, scrollArea } = elements;
+    if (
+      getScrollAnimator(fauxScrollbar).target !== undefined ||
+      (scrollArea && getScrollAnimator(scrollArea, true).target !== undefined)
+    ) {
+      return void (state.momentumRaf = 0);
+    }
     const now = performance.now();
     const elapsed = Math.min(now - lastFrameTime, 50);
     lastFrameTime = now;
@@ -263,8 +270,8 @@ function startMomentumScroll(state: TouchScrollState, elements: TouchScrollEleme
 
     // Integrate the exponential velocity curve over the elapsed interval.
     const decayRate = -Math.log(friction) / 16;
-    const scrollY = decayRate > 0 ? (initialVelocityY * (1 - decay)) / decayRate : 0;
-    const scrollX = decayRate > 0 ? (initialVelocityX * (1 - decay)) / decayRate : 0;
+    const scrollY = (initialVelocityY * (1 - decay)) / decayRate;
+    const scrollX = (initialVelocityX * (1 - decay)) / decayRate;
 
     const movingY = Math.abs(state.velocityY * 16) >= minFrameScroll;
     const movingX = Math.abs(state.velocityX * 16) >= minFrameScroll;
@@ -332,36 +339,19 @@ export function setupTouchScrollListeners(
     { passive: false, signal },
   );
 
-  gridContentEl.addEventListener(
-    'pointerup',
-    (e: PointerEvent) => {
-      if (e.pointerId !== state.activePointerId) return;
-      state.activePointerId = null;
-      handleTouchEnd(state, elements);
-    },
-    { passive: true, signal },
-  );
-
-  gridContentEl.addEventListener(
-    'pointercancel',
-    (e: PointerEvent) => {
-      if (e.pointerId !== state.activePointerId) return;
-      state.activePointerId = null;
-      resetTouchState(state);
-    },
-    { passive: true, signal },
-  );
-
-  // Safety net: if pointer capture is lost unexpectedly, clean up
-  gridContentEl.addEventListener(
-    'lostpointercapture',
-    (e: PointerEvent) => {
-      if (e.pointerId !== state.activePointerId) return;
-      state.activePointerId = null;
-      resetTouchState(state);
-    },
-    { passive: true, signal },
-  );
+  // `pointercancel`, and lost capture as a safety net, end the gesture without momentum.
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    gridContentEl.addEventListener(
+      type,
+      (e) => {
+        if ((e as PointerEvent).pointerId !== state.activePointerId) return;
+        state.activePointerId = null;
+        if (type === 'pointerup') handleTouchEnd(state, elements);
+        else resetTouchState(state);
+      },
+      { passive: true, signal },
+    );
+  }
 }
 
 /**
@@ -370,6 +360,9 @@ export function setupTouchScrollListeners(
  * The content area never scrolls natively (rows are positioned via transforms), so
  * without this the mouse wheel would do nothing over the grid. When the target axis
  * is already at its limit the event is left to bubble so the page scrolls instead.
+ *
+ * Notched wheels animate when the user's browser scrolls smoothly (#1062); touchpads and
+ * high-resolution wheels are already fine-grained, so easing them would only add delay.
  */
 export function setupWheelScrollListeners(
   gridContentEl: HTMLElement,
@@ -377,35 +370,161 @@ export function setupWheelScrollListeners(
   signal: AbortSignal,
 ): void {
   const { fauxScrollbar, scrollArea } = elements;
+  const stop = (): void => {
+    getScrollAnimator(fauxScrollbar).stop();
+    if (scrollArea) getScrollAnimator(scrollArea, true).stop();
+  };
+  signal.addEventListener('abort', stop);
+  // Any other scroll input wins over a running animation.
+  gridContentEl.addEventListener('pointerdown', stop, { passive: true, signal });
   gridContentEl.addEventListener(
     'wheel',
-    (e: WheelEvent) => {
+    (e: WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number }) => {
       // A native <select> picker renders in the top layer but its wheel events still
       // target the grid content; scrolling the grid would close the picker.
       try {
-        if (gridContentEl.querySelector('select:open')) return;
+        if (gridContentEl.querySelector('select:open')) return stop();
       } catch {
         /* :open pseudo-class not supported — ignore */
       }
 
       const isHorizontal = e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY);
-
-      if (isHorizontal && scrollArea) {
-        const delta = e.shiftKey ? e.deltaY : e.deltaX;
-        if (canScrollHorizontally(scrollArea, delta)) {
-          e.preventDefault();
-          scrollArea.scrollLeft += delta;
-        }
-      } else if (!isHorizontal) {
-        const { scrollTop, scrollHeight, clientHeight } = fauxScrollbar;
-        const canScroll = (e.deltaY > 0 && scrollTop < scrollHeight - clientHeight) || (e.deltaY < 0 && scrollTop > 0);
-        if (canScroll) {
-          e.preventDefault();
-          fauxScrollbar.scrollTop += e.deltaY;
-        }
+      const target = isHorizontal ? scrollArea : fauxScrollbar;
+      if (!target) return;
+      const useY = !isHorizontal || e.shiftKey;
+      // Read the delta before `deltaMode`: reading `deltaMode` first switches Firefox to line units.
+      const raw = useY ? e.deltaY : e.deltaX;
+      const legacy = useY ? e.wheelDeltaY : e.wheelDeltaX;
+      const mode = e.deltaMode;
+      const delta = raw * (mode ? (mode < 2 ? 40 : isHorizontal ? target.clientWidth : target.clientHeight) : 1);
+      const animator = getScrollAnimator(target, isHorizontal);
+      // Keep the wheel while animating; once settled at an edge, let the page scroll.
+      if (
+        animator.target === undefined &&
+        !(isHorizontal ? canScrollHorizontally(target, delta) : canScrollVertically(target, delta))
+      ) {
+        return;
       }
+      e.preventDefault();
+      // No standard tells a notched wheel from a touchpad. A notch reports `wheelDelta` in multiples
+      // of 120 that are not the touchpad's `-3 × delta`; anything ambiguous keeps the instant path.
+      const notched = mode !== 0 || (!!legacy && legacy % 120 === 0 && legacy !== -3 * raw);
+      animator.by(delta, notched && isMotionEnabled(gridContentEl));
     },
     { passive: false, signal },
+  );
+}
+
+/**
+ * Let the browser's own middle-click autoscroll drive the rows (#1062).
+ *
+ * The vertical scroller is a sibling of the rows, so a middle press over them would
+ * autoscroll the page instead. While a press is active, `.rows-viewport` becomes an
+ * invisible native scroller covering the rows (`[data-autoscroll]` in `base.css`), and its
+ * movement is forwarded as deltas. The icon, speed, platform rules and the user's
+ * preference all stay the browser's: where it does not autoscroll, nothing scrolls.
+ */
+export function setupMiddleClickAutoscroll(
+  host: Element,
+  viewport: HTMLElement,
+  elements: TouchScrollElements,
+  signal: AbortSignal,
+): void {
+  const { fauxScrollbar, scrollArea } = elements;
+  const center = 2000;
+  let active = false;
+  let scrolled = false;
+  let horizontal = false;
+  let y = 0;
+  let x = 0;
+  let startX = 0;
+  let startY = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const recenter = (): void => {
+    viewport.scrollTop = center;
+    viewport.scrollLeft = isRTL(viewport) ? -center : center;
+    y = viewport.scrollTop;
+    x = viewport.scrollLeft;
+  };
+  const end = (): void => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!active) return;
+    active = false;
+    viewport.scrollTop = viewport.scrollLeft = 0;
+    delete viewport.dataset.autoscroll;
+  };
+  // While active the cover blocks hover and clicks, so any other input removes it. `blur` is the
+  // window's own (non-capture): element blurs, such as the press moving focus, must not end it.
+  for (const type of ['pointerdown', 'keydown', 'wheel', 'blur']) {
+    window.addEventListener(type, end, { capture: type !== 'blur', signal });
+  }
+  // Hold-and-drag autoscroll ends on release; a click-then-move press releases before any scrolling.
+  // Once autoscroll moves, the cover turns inert (`data-autoscroll~=inert`): Chromium and WebKit
+  // swallow the click that ends click-then-move autoscroll, so the cover may outlast it, invisibly.
+  window.addEventListener('pointerup', (e) => e.button === 1 && scrolled && end(), { capture: true, signal });
+  signal.addEventListener('abort', end);
+
+  viewport.addEventListener(
+    'pointerdown',
+    (e: PointerEvent) => {
+      if (e.button !== 1 || e.pointerType !== 'mouse') return;
+      // A nested grid (rows, header or scrollbar) handles its own press; keep middle-click on links
+      // (new tab), editors and other controls. The composed path also sees inside shadow roots.
+      for (const node of e.composedPath()) {
+        if (node === host) break;
+        if (
+          (node as Element).matches?.(`${GRID_HOST_SELECTOR},a,button,input,select,textarea,[contenteditable],.editing`)
+        )
+          return;
+      }
+      horizontal = overflows(scrollArea, true);
+      // Nothing to scroll: leave autoscroll to the page.
+      if (!horizontal && !overflows(fauxScrollbar)) return;
+      active = true;
+      scrolled = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      viewport.dataset.autoscroll = horizontal ? 'x' : 'y';
+      recenter();
+    },
+    { signal },
+  );
+
+  viewport.addEventListener(
+    'scroll',
+    () => {
+      if (!active) return;
+      const dy = viewport.scrollTop - y;
+      const dx = viewport.scrollLeft - x;
+      if (!dy && !dx) return;
+      // The browser's autoscroll is bound to this scroller now: the cover can stop taking hits.
+      scrolled = true;
+      viewport.dataset.autoscroll = (horizontal ? 'x' : 'y') + ' inert';
+      // Forward movement, never position: copying the grid's position in failed deep in the grid.
+      fauxScrollbar.scrollTop += dy;
+      if (scrollArea) scrollArea.scrollLeft += dx;
+      y += dy;
+      x += dx;
+      // Never run out of room.
+      if (Math.abs(y - center) > 1000 || (horizontal && Math.abs(Math.abs(x) - center) > 1000)) recenter();
+    },
+    { passive: true, signal },
+  );
+
+  // The pointer moved past the browsers' ~15 px autoscroll dead zone, yet nothing scrolled: this
+  // browser does not autoscroll here. Its first step lands within ~60 ms, so wait 150 ms. A move
+  // inside the dead zone cannot be told apart from "not started yet" (ending then breaks Chromium).
+  // On window: the pointer may leave the viewport straight away.
+  window.addEventListener(
+    'pointermove',
+    (e: PointerEvent) => {
+      if (active && !scrolled && !timer && Math.hypot(e.clientX - startX, e.clientY - startY) > 24) {
+        timer = setTimeout(() => scrolled || end(), 150);
+      }
+    },
+    { passive: true, signal },
   );
 }
 // #endregion

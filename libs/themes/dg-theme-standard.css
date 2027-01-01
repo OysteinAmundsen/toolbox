@@ -39,7 +39,6 @@
     --tbw-color-selection: light-dark(#eff6ff, #1e3a5f);
     --tbw-color-row-alt: light-dark(#f9fafb, #1f2225);
     --tbw-color-row-hover: light-dark(#f0f7ff, #252a32);
-    --tbw-color-active-row-bg: light-dark(#dbeafe, #1e3a5f);
 
     /* Header with subtle distinction */
     --tbw-color-header-bg: light-dark(#f8fafc, #21242a);

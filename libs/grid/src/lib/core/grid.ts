@@ -47,6 +47,7 @@ import {
   cancelMomentum,
   createTouchScrollState,
   resetTouchState,
+  setupMiddleClickAutoscroll,
   setupTouchScrollListeners,
   setupWheelScrollListeners,
   type TouchScrollState,
@@ -1732,6 +1733,8 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
         const scrollElements = { fauxScrollbar, scrollArea: this.#scrollAreaEl };
         setupWheelScrollListeners(gridContentEl, scrollElements, scrollSignal);
         setupTouchScrollListeners(gridContentEl, this.#touchState, scrollElements, scrollSignal);
+        const viewportEl = this._virtualization.viewportEl;
+        if (viewportEl) setupMiddleClickAutoscroll(this, viewportEl, scrollElements, scrollSignal);
       }
     }
 

@@ -569,25 +569,17 @@ export function updateTemplate(grid: GridHost): void {
   //  - 'fixed':   max-content
   const mode = grid.effectiveConfig?.fitMode || grid.fitMode || FitModeEnum.STRETCH;
 
-  if (mode === FitModeEnum.STRETCH) {
-    grid._gridTemplate = grid._visibleColumns
-      .map((c: ColumnInternal) => {
-        if (c.width != null) return resolveWidth(c.width, c.field);
-        // Flexible column: pure 1fr unless minWidth specified
-        const min = c.minWidth;
-        return min != null ? `minmax(${min}px, 1fr)` : '1fr';
-      })
-      .join(' ')
-      .trim();
-  } else {
-    // fixed mode: explicit pixel widths or max-content for content-based sizing
-    grid._gridTemplate = grid._visibleColumns
-      .map((c: ColumnInternal) => {
-        if (c.width != null) return resolveWidth(c.width, c.field);
-        return 'max-content';
-      })
-      .join(' ');
-  }
+  grid._gridTemplate = grid._visibleColumns
+    .map((c: ColumnInternal) => {
+      if (c.width != null) return resolveWidth(c.width, c.field);
+      // fixed mode: max-content for content-based sizing
+      if (mode !== FitModeEnum.STRETCH) return 'max-content';
+      // Flexible column: pure 1fr unless minWidth specified
+      const min = c.minWidth;
+      return min != null ? `minmax(${min}px, 1fr)` : '1fr';
+    })
+    .join(' ')
+    .trim();
   grid.style.setProperty('--tbw-column-template', grid._gridTemplate);
 }
 // #endregion

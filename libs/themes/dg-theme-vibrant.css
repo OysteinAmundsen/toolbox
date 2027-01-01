@@ -32,7 +32,6 @@
     --tbw-color-selection: light-dark(#ede9fe, #312e5a);
     --tbw-color-row-alt: light-dark(#f8f7ff, #1e2130);
     --tbw-color-row-hover: light-dark(#f0edff, #262a40);
-    --tbw-color-active-row-bg: light-dark(#e9e4ff, #352f5c);
 
     /* Header with subtle gradient feel */
     --tbw-color-header-bg: light-dark(#f5f3ff, #1f2235);
@@ -68,7 +67,6 @@
 
     /* Subtle hover outline for rows */
     --tbw-row-hover-outline: 1px solid rgba(from var(--tbw-color-accent) r g b / 20%);
-    --tbw-active-row-outline: 2px solid rgba(from var(--tbw-color-accent) r g b / 40%);
 
     /* ========== Resize Handle ========== */
     --tbw-resize-handle-color: transparent;

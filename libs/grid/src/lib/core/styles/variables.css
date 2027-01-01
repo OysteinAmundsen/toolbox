@@ -92,8 +92,6 @@
     --tbw-border-header: var(--tbw-border-width) var(--tbw-border-style) var(--tbw-color-border-header);
     --tbw-row-divider: var(--tbw-border-width) var(--tbw-border-style) var(--tbw-color-border-cell);
     --tbw-row-hover-outline: 0;
-    --tbw-color-active-row-bg: var(--tbw-color-selection);
-    --tbw-active-row-outline: 0;
 
     /* ========== Focus & Outline ========== */
     --tbw-focus-outline-width: 2px;

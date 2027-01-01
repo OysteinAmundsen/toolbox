@@ -450,7 +450,14 @@ The grid respects the `prefers-reduced-motion: reduce` user preference automatic
 - **Disables row animations** ([row animation API](/grid/core/#row-animation) skips transitions)
 - **Disables expand/collapse transitions** in tree, grouping, and master-detail plugins
 - **Disables scroll smoothing** in programmatic `scrollToRow()` / `scrollToCell()` calls (jumps instead of animating)
+- **Disables smooth wheel and keyboard scrolling** (see below)
 - **Disables loading-state crossfade** (instant swap instead)
+
+### Smooth scrolling follows the browser setting
+
+Scrolling with a mouse-wheel notch or a single key press (arrows, `PageUp`/`PageDown`, `Ctrl+Home`/`Ctrl+End`) follows the user's own **smooth scrolling** setting in their browser (Firefox: _Use smooth scrolling_; Chromium: `#smooth-scrolling`). With the setting on, the grid glides to the target and keeps pace with the wheel: it never trails more than one viewport behind, and fast scrolling tightens up instead of queueing. With the setting off, under `prefers-reduced-motion: reduce` (default `animation.mode`), or with `animation.mode: 'off'`, it jumps instantly.
+
+Some input is never eased, because it is already continuous and easing would only add delay: scrollbar dragging, touchpads and high-resolution wheels, touch panning, and a held-down key, which scrolls instantly so the focused row stays visible ([SC 2.4.11 Focus Not Obscured](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html)). Middle-click autoscroll is the browser's own (see [Touch & Pointer Input](/grid/guides/touch-input/#gesture-map)). No configuration is needed.
 
 You don't need to do anything to opt in. If you have custom renderers or plugins that animate, honor the preference:
 

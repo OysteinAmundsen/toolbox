@@ -8,19 +8,28 @@
  */
 
 @layer tbw-base {
-  /* Loading backdrop overlay */
-  .tbw-loading-overlay {
+  /* Loading backdrops: grid-level, and the custom cell-loading renderer's host */
+  .tbw-loading-overlay,
+  .tbw-cell-loading-overlay {
     position: absolute;
     inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: light-dark(rgba(255, 255, 255, 0.7), rgba(0, 0, 0, 0.5));
-    z-index: 1000;
-    pointer-events: all;
 
     /* Fade in animation */
     animation: tbw-fade-in 0.15s ease-out;
+  }
+
+  .tbw-loading-overlay {
+    background: light-dark(rgba(255, 255, 255, 0.7), rgba(0, 0, 0, 0.5));
+    z-index: 1000;
+    pointer-events: all;
+  }
+
+  .tbw-cell-loading-overlay {
+    z-index: 27;
+    pointer-events: none;
   }
 
   /* Default spinner (used when no custom loadingRenderer provided) */
@@ -49,29 +58,33 @@
     --tbw-spinner-border-width: 2px;
   }
 
-  /* Row loading state - uses real DOM elements instead of ::before/::after
+  /* Row and cell loading states. Rows use real DOM elements instead of ::before/::after
      because the selection plugin uses ::after on rows for border styling. */
-  .data-grid-row.tbw-row-loading {
+  .data-grid-row.tbw-row-loading,
+  .cell.tbw-cell-loading {
     position: relative;
     pointer-events: none;
   }
 
-  /* Row loading backdrop overlay (real DOM element) */
-  .tbw-row-loading-overlay {
+  /* Row / cell loading backdrop — must be above sticky columns (z-index: 25) */
+  .tbw-row-loading-overlay,
+  .cell.tbw-cell-loading::before {
     position: absolute;
     inset: 0;
     background: light-dark(rgba(255, 255, 255, 0.7), rgba(0, 0, 0, 0.5));
     z-index: 26;
     animation: tbw-fade-in 0.15s ease-out;
+  }
+
+  .tbw-row-loading-overlay {
     pointer-events: none;
     display: flex;
     align-items: center;
   }
 
-  /* Row loading spinner (real DOM element) */
-  .tbw-row-loading-spinner {
-    --_spinner-size: calc(var(--tbw-row-height) * 0.6);
-    margin-left: var(--tbw-spacing-md);
+  /* Row / cell loading spinner - same style as .tbw-spinner but smaller */
+  .tbw-row-loading-spinner,
+  .cell.tbw-cell-loading::after {
     width: var(--_spinner-size);
     height: var(--_spinner-size);
     border: 2px solid var(--tbw-spinner-track-color, var(--tbw-color-border));
@@ -80,22 +93,16 @@
     animation: tbw-spin 0.8s linear infinite;
   }
 
-  /* Cell loading state - uses same spinner style as grid-level loading */
-  .cell.tbw-cell-loading {
-    position: relative;
-    pointer-events: none;
+  .tbw-row-loading-spinner {
+    --_spinner-size: calc(var(--tbw-row-height) * 0.6);
+    margin-left: var(--tbw-spacing-md);
+  }
 
-    /* Backdrop overlay — must be above sticky columns (z-index: 25) */
+  .cell.tbw-cell-loading {
     &::before {
       content: '';
-      position: absolute;
-      inset: 0;
-      background: light-dark(rgba(255, 255, 255, 0.7), rgba(0, 0, 0, 0.5));
-      z-index: 26;
-      animation: tbw-fade-in 0.15s ease-out;
     }
 
-    /* Spinner - same style as .tbw-spinner but smaller */
     &::after {
       --_spinner-size: calc(var(--tbw-row-height) * 0.5);
       content: '';
@@ -104,28 +111,11 @@
       top: 0;
       bottom: 0;
       margin: auto 0;
-      width: var(--_spinner-size);
-      height: var(--_spinner-size);
-      border: 2px solid var(--tbw-spinner-track-color, var(--tbw-color-border));
-      border-top-color: var(--tbw-spinner-color, var(--tbw-color-accent));
-      border-radius: 50%;
-      animation: tbw-spin 0.8s linear infinite;
       z-index: 27;
     }
   }
 
   .cell.tbw-cell-loading-custom::after {
     display: none;
-  }
-
-  .tbw-cell-loading-overlay {
-    position: absolute;
-    inset: 0;
-    z-index: 27;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    animation: tbw-fade-in 0.15s ease-out;
-    pointer-events: none;
   }
 }

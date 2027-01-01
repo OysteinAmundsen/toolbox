@@ -872,17 +872,18 @@ export class ConfigManager<T = unknown> {
 
     col.hidden = !visible;
     col.__visibilitySet = true;
+    this.#visibilityChanged({ field, visible });
+    return true;
+  }
 
+  /** Emit `column-visibility` with the visible fields, then rebuild the rows for the new columns. */
+  #visibilityChanged(detail?: { field: string; visible: boolean }): void {
     this.#grid._emit('column-visibility', {
-      field,
-      visible,
-      visibleColumns: allCols.filter((c) => !c.hidden).map((c) => c.field),
+      ...detail,
+      visibleColumns: this.columns.filter((c) => !c.hidden).map((c) => c.field),
     });
-
     this.#grid._clearRowPool();
     this.#grid._setup();
-
-    return true;
   }
 
   /**
@@ -912,13 +913,7 @@ export class ConfigManager<T = unknown> {
       if (c.hidden) c.__visibilitySet = true;
       c.hidden = false;
     }
-
-    this.#grid._emit('column-visibility', {
-      visibleColumns: allCols.map((c) => c.field),
-    });
-
-    this.#grid._clearRowPool();
-    this.#grid._setup();
+    this.#visibilityChanged();
   }
 
   /**

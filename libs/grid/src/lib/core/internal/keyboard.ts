@@ -5,6 +5,7 @@
 import { FOCUSABLE_EDITOR_SELECTOR, GridClasses } from '../constants';
 import type { CellClickEvent } from '../plugin/types';
 import type { CellActivateTrigger, ColumnConfig, GridHost, ScrollToRowOptions } from '../types';
+import { getScrollAnimator, isMotionEnabled } from './scroll-animator';
 import { clearCellFocus, indexOfColumn, isHeaderControlEvent, isOwnTarget, isRTL } from './utils';
 import { readCellField } from './value-accessor';
 import { fromVirtualScrollTop, getRowIndexAtOffset, toVirtualScrollTop } from './virtualization';
@@ -190,14 +191,15 @@ function pageTargetRow(grid: GridHost, maxRow: number, down: boolean): number {
 }
 
 /** Home/End (plus Ctrl/Cmd variants which also jump to the first/last row). */
-function navigateRowEdge(grid: GridHost, e: KeyboardEvent, maxRow: number, toEnd: boolean): void {
+function navigateRowEdge(grid: GridHost, e: KeyboardEvent, maxRow: number, toEnd: boolean, smooth: boolean): void {
   const row = e.ctrlKey || e.metaKey ? rowEdgeAfterCommit(grid, maxRow, toEnd) : grid._focusRow;
   const target = focusEdgeColumn(grid, toEnd, row);
   if (!target) return;
   e.preventDefault();
   // Scrolling to a collapsed edge can move the target outside the rendered column window.
-  if (target === 'edge') ensureCellVisible(grid, toEnd ? { forceScrollRight: true } : { forceScrollLeft: true });
-  else ensureCellVisible(grid);
+  if (target === 'edge')
+    ensureCellVisible(grid, toEnd ? { forceScrollRight: true, smooth } : { forceScrollLeft: true, smooth });
+  else ensureCellVisible(grid, { smooth });
 }
 
 /**
@@ -261,6 +263,10 @@ export function handleGridKeyDown(grid: GridHost, e: KeyboardEvent): void {
   if (grid._focusCol < 0) return;
 
   const maxRow = grid._rows.length - 1;
+  // Single presses follow the browser's smooth-scrolling setting. A held key, or any key while editing
+  // (decided before the key commits the edit), stays instant so the focused row never trails out of
+  // view (SC 2.4.11).
+  const smooth = !e.repeat && !isRowEditing(grid) && !grid._isGridEditMode;
 
   switch (e.key) {
     case 'Tab':
@@ -279,10 +285,10 @@ export function handleGridKeyDown(grid: GridHost, e: KeyboardEvent): void {
       navigateHorizontal(grid, e, false);
       break;
     case 'Home':
-      navigateRowEdge(grid, e, maxRow, false);
+      navigateRowEdge(grid, e, maxRow, false, smooth);
       return;
     case 'End':
-      navigateRowEdge(grid, e, maxRow, true);
+      navigateRowEdge(grid, e, maxRow, true, smooth);
       return;
     case 'PageDown':
       grid._focusRow = pageTargetRow(grid, maxRow, true);
@@ -307,7 +313,7 @@ export function handleGridKeyDown(grid: GridHost, e: KeyboardEvent): void {
     default:
       return;
   }
-  ensureCellVisible(grid);
+  ensureCellVisible(grid, { smooth });
 }
 // #endregion
 
@@ -322,6 +328,8 @@ interface EnsureCellVisibleOptions {
   forceScrollRight?: boolean;
   /** Force horizontal scroll even in edit mode (for Tab navigation) */
   forceHorizontalScroll?: boolean;
+  /** Animate the vertical scroll per the user's settings (single key presses; never while editing) */
+  smooth?: boolean;
 }
 
 /**
@@ -356,12 +364,18 @@ export function scrollRowIntoView(grid: GridHost, rowIndex: number, options?: Sc
 
   const offsets = grid._pluginManager?.getVerticalScrollOffsets(idx) ?? { top: 0, bottom: 0 };
   if (offsets.skipScroll) return;
+  // While an animation runs, a smooth request measures from where it is heading; anything else
+  // stops it and measures from where it is (a held key must not wait for an old glide).
+  const animator = getScrollAnimator(scrollEl);
+  // An explicit `behavior: 'smooth'` still yields to the user's motion preference and browser setting.
+  const smooth = options?.behavior === 'smooth' && isMotionEnabled(grid);
+  if (!smooth) animator.stop();
   // A malformed or oversized report must never invert the visible band.
   const obscuredTop = Math.max(0, offsets.top);
   const usableH = viewportH - obscuredTop - Math.max(0, offsets.bottom);
   if (usableH <= 0) return;
 
-  const viewTop = toVirtualScrollTop(scrollEl.scrollTop, virt.scrollMapping) + obscuredTop;
+  const viewTop = toVirtualScrollTop(animator.target ?? scrollEl.scrollTop, virt.scrollMapping) + obscuredTop;
   const rowBottom = rowTop + rowH;
 
   let target: number;
@@ -384,15 +398,7 @@ export function scrollRowIntoView(grid: GridHost, rowIndex: number, options?: Sc
   // Translate from virtual row-content space into native scrollTop (clamped spacer space).
   const nativeTarget = fromVirtualScrollTop(Math.max(0, target), virt.scrollMapping);
 
-  // An explicit `behavior: 'smooth'` still yields to the user's motion preference.
-  if (
-    options?.behavior === 'smooth' &&
-    getComputedStyle(grid).getPropertyValue('--tbw-animation-enabled').trim() !== '0'
-  ) {
-    scrollEl.scrollTo({ top: nativeTarget, behavior: 'smooth' });
-  } else {
-    scrollEl.scrollTop = nativeTarget;
-  }
+  animator.to(nativeTarget, smooth);
 }
 
 /**
@@ -428,6 +434,8 @@ function scrollCellIntoViewHorizontally(
 ): void {
   const scrollArea = grid.querySelector('.tbw-scroll-area') as HTMLElement | null;
   if (!scrollArea) return;
+  // Focus moves win over a running wheel glide, which could carry the focused cell out of view.
+  getScrollAnimator(scrollArea, true).stop();
 
   // Home/End can force a scroll to the physical edge.
   if (options?.forceScrollLeft) {
@@ -518,9 +526,9 @@ function applyFocusTarget(grid: GridHost, cell: HTMLElement, isEditing: boolean)
  * and apply visual focus styling / tabindex management.
  */
 export function ensureCellVisible(grid: GridHost, options?: EnsureCellVisibleOptions): void {
-  scrollRowIntoView(grid, grid._focusRow);
-
   const isEditing = isRowEditing(grid) || !!grid._isGridEditMode;
+  scrollRowIntoView(grid, grid._focusRow, options?.smooth && !isEditing ? { behavior: 'smooth' } : undefined);
+
   // Skip refreshVirtualWindow when in edit mode to avoid wiping editors
   const windowChanged = !isEditing && grid.refreshVirtualWindow(false);
 
@@ -540,6 +548,22 @@ export function ensureCellVisible(grid: GridHost, options?: EnsureCellVisibleOpt
   if (windowChanged) grid._pluginManager?.onScrollRender();
 
   const focused = findFocusedCell(grid);
+  // A long animated jump renders the row later: finish (horizontal scroll, DOM focus) once it lands,
+  // unless focus has since left the grid — for a registered external control too, which
+  // `applyFocusTarget` would steal back (a recycled cell only drops it to <body>). A newer request
+  // that finds its cell replaces any older pending completion (e.g. Home during Ctrl+End).
+  const scrollEl = grid._virtualization?.container as HTMLElement | undefined;
+  const animator = scrollEl && getScrollAnimator(scrollEl);
+  if (animator) {
+    animator.settle =
+      focused || animator.target === undefined
+        ? undefined
+        : () => {
+            const active = document.activeElement;
+            if (active && active !== document.body && !grid.contains(active)) return;
+            ensureCellVisible(grid, { ...options, smooth: false });
+          };
+  }
   if (!focused) return;
   const { rowEl, cell } = focused;
 

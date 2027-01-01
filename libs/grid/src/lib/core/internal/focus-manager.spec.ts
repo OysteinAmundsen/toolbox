@@ -20,6 +20,8 @@ const VIEWPORT_H = 300; // 10 rows
 
 interface ScrollStub {
   scrollTop: number;
+  scrollHeight?: number;
+  clientHeight?: number;
   scrollTo: (options: ScrollToOptions) => void;
 }
 
@@ -164,7 +166,13 @@ describe('FocusManager.scrollToRow — reduced motion', () => {
   // Needs a real, attached element: the guard reads `--tbw-animation-enabled` off
   // the host, and happy-dom only resolves custom properties once it is in the tree.
   function createHostBackedManager(animationEnabled: string) {
-    const scrollEl: ScrollStub = { scrollTop: 0, scrollTo: vi.fn() };
+    // Smooth scrolling needs the scroll range to aim inside it.
+    const scrollEl: ScrollStub = {
+      scrollTop: 0,
+      scrollHeight: 100 * ROW_H,
+      clientHeight: VIEWPORT_H,
+      scrollTo: vi.fn(),
+    };
     const host = document.createElement('div');
     host.style.setProperty('--tbw-animation-enabled', animationEnabled);
     document.body.append(host);

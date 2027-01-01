@@ -56,7 +56,7 @@
         padding: var(--tbw-cell-padding-header);
         background-color: var(--tbw-color-header-bg);
         font-weight: var(--tbw-font-weight-header);
-        border-right: 1px solid var(--tbw-color-border-cell);
+        border-right: 1px solid var(--tbw-color-header-separator);
         /* overflow: visible allows resize handles to extend past cell boundary */
         overflow: visible;
         min-width: 0;

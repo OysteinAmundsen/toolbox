@@ -349,6 +349,20 @@ For operations that need to wait for render cycles:
 
 ## Step 5: Common Debugging Workflows
 
+### "Scrolling feels wrong" (wheel / keyboard / middle-click)
+
+Reproduce headless against the built `dist/` (no dev server needed) with the bundled Playwright scripts:
+
+```bash
+bun nx build grid
+node .github/skills/debug-browser/scripts/scroll-input-check.mjs               # smooth setting on
+node .github/skills/debug-browser/scripts/scroll-input-check.mjs --no-smooth   # setting off
+node .github/skills/debug-browser/scripts/scroll-input-check.mjs --reduced     # prefers-reduced-motion
+node .github/skills/debug-browser/scripts/autoscroll-check.mjs firefox 100000 --rtl
+```
+
+The first prints per-frame offsets per input (native smooth baseline, notched/touchpad wheel, PageDown, held ArrowDown, Ctrl+End). The second drives middle-click autoscroll in Chromium/Firefox/WebKit. Policy and invariants: `.github/knowledge/grid-input.md` → "smooth scroll & middle-click autoscroll".
+
 ### "Component renders incorrectly"
 
 1. `navigate_page` to the page showing the issue

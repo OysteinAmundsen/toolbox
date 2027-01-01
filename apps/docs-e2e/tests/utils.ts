@@ -337,12 +337,39 @@ export async function wheelScroll(page: Page, target: Locator, deltaX: number, d
   await target.hover();
   if (PROMO) {
     await smoothWheel(target, deltaX, deltaY);
-    return;
+  } else {
+    for (let i = 0; i < steps; i++) {
+      await page.mouse.wheel(deltaX / steps, deltaY / steps);
+      await page.waitForTimeout(16);
+    }
   }
-  for (let i = 0; i < steps; i++) {
-    await page.mouse.wheel(deltaX / steps, deltaY / steps);
-    await page.waitForTimeout(16);
-  }
+  await scrollSettled(target);
+}
+
+/**
+ * Wait until the grid's rows stop moving. Chromium's `mouse.wheel` reports a notched wheel
+ * (`wheelDelta` ±120), which the grid animates when the browser scrolls smoothly (#1062), so
+ * the glide outlasts the last event. The next pointerdown on the grid would stop it midway.
+ */
+async function scrollSettled(target: Locator) {
+  await target.evaluate(
+    (host) =>
+      new Promise<void>((done) => {
+        const faux = host.querySelector('.faux-vscroll');
+        const area = host.querySelector('.tbw-scroll-area');
+        const position = () => `${faux?.scrollTop}:${area?.scrollLeft}`;
+        let last = position();
+        let still = 0;
+        const check = () => {
+          const now = position();
+          still = now === last ? still + 1 : 0;
+          last = now;
+          if (still >= 5) done();
+          else requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      }),
+  );
 }
 
 /** Eased, frame-rate wheel ramp dispatched inside the page. See {@link wheelScroll}. */

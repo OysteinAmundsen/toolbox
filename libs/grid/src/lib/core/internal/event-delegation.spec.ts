@@ -175,6 +175,52 @@ describe('event-delegation', () => {
       // preventDefault SHOULD be called for normal cells
       expect(event.defaultPrevented).toBe(true);
     });
+
+    it('leaves the middle button to the browser (autoscroll, #1062)', async () => {
+      setupCellEventDelegation(grid, bodyEl, abortController.signal);
+
+      const cell = bodyEl.querySelector('.cell[data-row="0"][data-col="0"]') as HTMLElement;
+      cell.tabIndex = -1;
+      const outside = document.createElement('button');
+      document.body.append(outside);
+      outside.focus();
+      const event = new MouseEvent('mousedown', { button: 1, bubbles: true, cancelable: true });
+      cell.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(false);
+      // The browser's default then focuses the cell; focus stays where it was.
+      cell.focus();
+      expect(document.activeElement).toBe(outside);
+      // Only for that press: later focus moves are untouched.
+      await new Promise((r) => setTimeout(r));
+      cell.focus();
+      expect(document.activeElement).toBe(cell);
+
+      // A control inside the cell keeps the focus the press gives it (e.g. a Linux middle-click paste).
+      const input = document.createElement('input');
+      cell.append(input);
+      outside.focus();
+      input.dispatchEvent(new MouseEvent('mousedown', { button: 1, bubbles: true, cancelable: true }));
+      input.focus();
+      expect(document.activeElement).toBe(input);
+      outside.remove();
+    });
+
+    it('restores focus to the deep active element inside a shadow root', () => {
+      setupCellEventDelegation(grid, bodyEl, abortController.signal);
+
+      const cell = bodyEl.querySelector('.cell[data-row="0"][data-col="0"]') as HTMLElement;
+      cell.tabIndex = -1;
+      const host = document.createElement('div');
+      document.body.append(host);
+      const inner = document.createElement('input');
+      host.attachShadow({ mode: 'open' }).append(inner);
+      inner.focus();
+      cell.dispatchEvent(new MouseEvent('mousedown', { button: 1, bubbles: true, cancelable: true }));
+      cell.focus();
+      expect(host.shadowRoot?.activeElement).toBe(inner);
+      host.remove();
+    });
   });
 
   describe('event delegation efficiency', () => {

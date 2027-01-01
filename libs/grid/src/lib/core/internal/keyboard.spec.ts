@@ -1,6 +1,21 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleGridKeyDown } from './keyboard';
+import { getScrollAnimator } from './scroll-animator';
 import { createIdentityScrollMapping } from './virtualization';
+
+/**
+ * The mock grids below are plain objects, but a single key press reads the motion preference
+ * off the host (#1062). Resolve them as reduced motion so the scroll geometry is applied instantly.
+ */
+function treatMockGridsAsReducedMotion(): void {
+  const reduced = document.createElement('div');
+  reduced.style.setProperty('--tbw-animation-enabled', '0');
+  document.body.append(reduced);
+  const real = globalThis.getComputedStyle;
+  vi.spyOn(globalThis, 'getComputedStyle').mockImplementation((el, pseudo) =>
+    real(el instanceof Element ? el : reduced, pseudo),
+  );
+}
 
 function key(grid: any, k: string, opts: any = {}) {
   const e: any = new KeyboardEvent('keydown', {
@@ -20,6 +35,12 @@ function key(grid: any, k: string, opts: any = {}) {
 }
 
 describe('keyboard navigation', () => {
+  beforeEach(treatMockGridsAsReducedMotion);
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+  });
+
   function makeGrid(rows = 5, cols = 3) {
     const grid: any = {
       _rows: Array.from({ length: rows }, (_, i) => ({ id: i, v: i })),
@@ -811,6 +832,171 @@ describe('keyboard navigation', () => {
       key(grid, 'ArrowUp'); // → row 0 at y=0; 0 - 60 would be negative
 
       expect(scrollEl.scrollTop).toBe(0);
+    });
+  });
+
+  // #1062: a single press follows the browser's smooth-scrolling setting; a held key stays instant.
+  describe('smooth single presses (#1062)', () => {
+    const ROW_H = 30;
+    let frames: FrameRequestCallback[];
+    let now: number;
+
+    beforeEach(() => {
+      frames = [];
+      now = 0;
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+      vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => (frames = []));
+    });
+
+    /** A real host (the motion preference is read off it) with 100 rows and rows 0–9 rendered. */
+    function makeHostGrid() {
+      const host = document.createElement('div');
+      host.style.setProperty('--tbw-animation-enabled', '1');
+      document.body.append(host);
+      const scrollEl = document.createElement('div');
+      let top = 0;
+      Object.defineProperties(scrollEl, {
+        scrollTop: { get: () => top, set: (v: number) => (top = Math.min(2700, Math.max(0, v))) },
+        scrollHeight: { value: 3000 },
+        clientHeight: { value: 300 },
+      });
+      // Browser setting on: the native smooth scroll has not moved when scrollTo returns.
+      scrollEl.scrollTo = vi.fn() as typeof scrollEl.scrollTo;
+      const bodyEl = document.createElement('div');
+      for (let i = 0; i < 10; i++) {
+        bodyEl.insertAdjacentHTML(
+          'beforeend',
+          '<div class="data-grid-row"><div class="cell" data-col="0"></div></div>',
+        );
+      }
+      const grid = Object.assign(host, {
+        _rows: Array.from({ length: 100 }, (_, i) => ({ id: i })),
+        _columns: [{ field: 'c0' }],
+        _visibleColumns: [{ field: 'c0' }],
+        _focusRow: 0,
+        _focusCol: 0,
+        _virtualization: {
+          enabled: true,
+          rowHeight: ROW_H,
+          container: scrollEl,
+          viewportEl: scrollEl,
+          scrollMapping: createIdentityScrollMapping(),
+          start: 0,
+          end: 10,
+        },
+        _bodyEl: bodyEl,
+        refreshVirtualWindow: () => false,
+      });
+      return { grid, scrollEl, bodyEl };
+    }
+
+    /** Run animation frames until the scroll animation settles. */
+    const runFrames = () => {
+      for (let i = 0; i < 200 && frames.length; i++) {
+        now += 16;
+        frames.splice(0).forEach((cb) => cb(now));
+      }
+    };
+
+    const press = (grid: HTMLElement, k: string, init: KeyboardEventInit = {}) =>
+      handleGridKeyDown(
+        grid as any,
+        new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init }),
+      );
+
+    it('animates a single press and applies focus once the animated row renders', () => {
+      const { grid, scrollEl, bodyEl } = makeHostGrid();
+      press(grid, 'End', { ctrlKey: true });
+      expect(grid._focusRow).toBe(99);
+      expect(scrollEl.scrollTo).toHaveBeenCalledWith({ top: 2700, behavior: 'smooth' });
+      expect(scrollEl.scrollTop).toBe(0);
+      // Row 99 is not rendered yet, so nothing carries the focus ring.
+      expect(bodyEl.querySelector('.cell-focus')).toBeNull();
+
+      // The scroll events render rows 90–99 while the animation runs.
+      grid._virtualization.start = 90;
+      grid._virtualization.end = 100;
+      runFrames();
+      expect(scrollEl.scrollTop).toBe(2700);
+      expect(bodyEl.children[9].querySelector('.cell')?.classList.contains('cell-focus')).toBe(true);
+    });
+
+    it('does not pull focus back when it left the grid during the animation', () => {
+      const { grid, scrollEl, bodyEl } = makeHostGrid();
+      // Even into a registered external focus container, which containsFocus accepts.
+      Object.assign(grid, { containsFocus: () => true });
+      press(grid, 'End', { ctrlKey: true });
+      const outside = document.createElement('input');
+      document.body.append(outside);
+      outside.focus();
+      grid._virtualization.start = 90;
+      grid._virtualization.end = 100;
+      runFrames();
+      expect(scrollEl.scrollTop).toBe(2700);
+      expect(document.activeElement).toBe(outside);
+      expect(bodyEl.querySelector('.cell-focus')).toBeNull();
+    });
+
+    it('a held key cancels a running animation and scrolls from where it is', () => {
+      const { grid, scrollEl } = makeHostGrid();
+      press(grid, 'End', { ctrlKey: true });
+      expect(scrollEl.scrollTop).toBe(0);
+      // The row is visible at the animation's destination, not yet on screen.
+      press(grid, 'End', { ctrlKey: true, repeat: true });
+      expect(scrollEl.scrollTop).toBe(2700);
+      expect(frames).toHaveLength(0);
+    });
+
+    it('a newer request that finds its cell replaces a pending completion (Home during Ctrl+End)', () => {
+      const { grid, scrollEl } = makeHostGrid();
+      press(grid, 'End', { ctrlKey: true });
+      expect(getScrollAnimator(scrollEl).settle).toBeDefined();
+      // Row 99 rendered mid-glide; Home now finds its cell straight away.
+      grid._virtualization.start = 90;
+      grid._virtualization.end = 100;
+      press(grid, 'Home');
+      expect(getScrollAnimator(scrollEl).settle).toBeUndefined();
+    });
+
+    it('a focus move stops a running horizontal wheel glide', () => {
+      const { grid } = makeHostGrid();
+      const scrollArea = document.createElement('div');
+      scrollArea.className = 'tbw-scroll-area';
+      Object.defineProperties(scrollArea, { scrollWidth: { value: 2000 }, clientWidth: { value: 500 } });
+      scrollArea.scrollTo = vi.fn() as typeof scrollArea.scrollTo;
+      grid.append(scrollArea);
+      grid._bodyEl.remove();
+      scrollArea.append(grid._bodyEl);
+      const glide = getScrollAnimator(scrollArea, true);
+      glide.by(300, true);
+      expect(glide.target).toBe(300);
+      press(grid, 'ArrowDown'); // row 1: visible, no vertical scroll
+      expect(glide.target).toBeUndefined();
+    });
+
+    it('scrolls instantly for a key pressed while editing, even when the key commits the edit', () => {
+      const { grid, scrollEl } = makeHostGrid();
+      Object.assign(grid, {
+        _activeEditRows: 0,
+        commitActiveRowEdit: () => Object.assign(grid, { _activeEditRows: -1 }),
+      });
+      press(grid, 'End', { ctrlKey: true });
+      expect(grid._focusRow).toBe(99);
+      expect(scrollEl.scrollTop).toBe(2700);
+      expect(scrollEl.scrollTo).not.toHaveBeenCalled();
+    });
+
+    it('scrolls instantly while a key is held', () => {
+      const { grid, scrollEl } = makeHostGrid();
+      grid._focusRow = 9;
+      press(grid, 'ArrowDown', { repeat: true });
+      expect(grid._focusRow).toBe(10);
+      expect(scrollEl.scrollTop).toBe(30);
+      expect(scrollEl.scrollTo).not.toHaveBeenCalled();
+      // Positive control: the same press, not held, animates.
+      press(grid, 'ArrowDown');
+      expect(scrollEl.scrollTo).toHaveBeenCalledWith({ top: 60, behavior: 'smooth' });
     });
   });
 });

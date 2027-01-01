@@ -640,12 +640,7 @@ export function renderVisibleRows(
       const rowIndex = start + i;
       const rowData = grid._rows[rowIndex];
       const rowEl = grid._rowPool[i] as RowElementInternal;
-      if (!varHeightFn && rowEl.__rowHeightOverride) {
-        if (rowEl.style.getPropertyValue('--tbw-row-height') === rowEl.__rowHeightOverride) {
-          rowEl.style.removeProperty('--tbw-row-height');
-        }
-        rowEl.__rowHeightOverride = undefined;
-      }
+      if (!varHeightFn) clearRowHeightOverride(rowEl);
 
       // aria-rowindex is 1-based and accounts for header rows. Pooled rows keep the
       // same index across most renders (only scrolling shifts them), so guard the
@@ -668,12 +663,7 @@ export function renderVisibleRows(
         // adapter-mounted loader has to be released first — even when the row object is
         // unchanged (e.g. toggling ResponsivePlugin's card layout). The hook may still
         // decline the row, so snapshot the cells now and only release once it claims it.
-        if (rowEl.__rowHeightOverride && isSyntheticRow(rowData)) {
-          if (rowEl.style.getPropertyValue('--tbw-row-height') === rowEl.__rowHeightOverride) {
-            rowEl.style.removeProperty('--tbw-row-height');
-          }
-          rowEl.__rowHeightOverride = undefined;
-        }
+        if (isSyntheticRow(rowData)) clearRowHeightOverride(rowEl);
         const loadingCells = rowEl.__hasCellLoading ? Array.from(rowEl.children) : undefined;
         const wasBusy = rowEl.hasAttribute('aria-busy');
         // A recycled element can still carry the previous row's loading state (a
@@ -765,6 +755,15 @@ function hasSpecialColumns(grid: GridHost, columns: ColumnInternal[], colsLen: n
   }
   grid.__hasSpecialColumns = special;
   return special;
+}
+
+/** Drop a per-row height override (rowHeight fn gone, or a synthetic row recycled the element). */
+function clearRowHeightOverride(rowEl: RowElementInternal): void {
+  if (!rowEl.__rowHeightOverride) return;
+  if (rowEl.style.getPropertyValue('--tbw-row-height') === rowEl.__rowHeightOverride) {
+    rowEl.style.removeProperty('--tbw-row-height');
+  }
+  rowEl.__rowHeightOverride = undefined;
 }
 
 /**

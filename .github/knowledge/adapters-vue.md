@@ -49,6 +49,7 @@ related: [adapters, adapters-react, adapters-angular, grid-core, grid-features]
 ## vue-internal-helpers
 
 - `createTeleportContainer(className)` in `vue-grid-adapter.ts`; `makeFlushFocusedInput(container)` (separate impl from React for tree-shake).
+- DECIDED (#824, React parity): `TbwGrid.vue` `featureValueSignature` records callbacks reached through plain objects/arrays as slot paths (`function:arity:N`, no identity token); plugins get latest-ref wrappers (`feature-callback-slots.ts`). The update `watch` source reads each slot's callback path (plus `featurePlugins` to resubscribe on rebuild), so both a template inline arrow on parent re-render and in-place mutation of a reactive config update the slot + `grid.requestRender()` without re-creating plugins. `seen` is ancestors-only so shared sub-objects are slotted at every path. Callbacks in class instances / Map / Set / VNodes / components (`__name`, `setup`) keep tokens. Master-detail re-renders open VNode panels via `registerCallbackRefresh`. Tests: `TbwGrid.spec.ts` "#824" ×3.
 - INVARIANT: `createEditor` (slot-path) MUST resolve `gridEl` eagerly via `element.closest('tbw-grid')`, NOT via `attachBeforeEditCloseFlush`'s `queueMicrotask`. WHY: tests/user code dispatch `before-edit-close` synchronously during editor's first render — microtask installs listener too late. `createConfig*Editor` family MUST use microtask path (containers built before DOM attach). Both share `makeFlushFocusedInput`.
 
 ## vue-typed-slots

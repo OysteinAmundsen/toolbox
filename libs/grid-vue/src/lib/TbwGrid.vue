@@ -122,6 +122,13 @@ import {
 } from 'vue';
 import { applyColumnDefaults, normalizeColumns, type ColumnShorthand } from './column-shorthand';
 import { getFeaturePropKeys } from './feature-prop-keys';
+import {
+  bindSlotOwners,
+  resolveFeatureCallback,
+  updateFeatureCallbackSlots,
+  wrapFeatureCallback,
+  type FeatureCallbackSlot,
+} from './feature-callback-slots';
 import { useGridIcons } from './grid-icon-registry';
 import { useGridTypeDefaults } from './grid-type-registry';
 import { setTeleportManager } from './teleport-bridge';
@@ -576,7 +583,28 @@ const featureObjectTokens = new WeakMap<object, number>();
 let nextFeatureCallbackToken = 0;
 let nextFeatureObjectToken = 0;
 
-function featureValueSignature(value: unknown, seen: WeakMap<object, number>, circular: number[]): string {
+/**
+ * VNodes and component objects are plain objects, but copying them or wrapping `setup`
+ * (Vue reads `setup.length`) would break them, so their callbacks keep identity tokens.
+ */
+function isVueComponentLike(value: object): boolean {
+  const record = value as Record<string, unknown>;
+  return '__v_isVNode' in record || '__name' in record || typeof record['setup'] === 'function';
+}
+
+/**
+ * Serialize feature props for change detection. Callbacks reached through plain objects
+ * and arrays are recorded in `slotPaths` and served from latest-ref slots, so their
+ * identity stays out of the signature (#824); other callbacks keep an identity token.
+ */
+function featureValueSignature(
+  value: unknown,
+  seen: WeakMap<object, number>,
+  circular: number[],
+  slotPaths: string[][],
+  path: string[] = [],
+  wrappable = true,
+): string {
   if (value === null) return 'null';
   switch (typeof value) {
     case 'undefined':
@@ -592,6 +620,12 @@ function featureValueSignature(value: unknown, seen: WeakMap<object, number>, ci
     case 'symbol':
       return `symbol:${String(value)}`;
     case 'function': {
+      // path[0] is the feature name; a feature value that is itself a function stays tokenized.
+      if (wrappable && path.length > 1) {
+        slotPaths.push(path);
+        // Bridges branch on arity (imperative `(container, params)` filter panels), so it stays in the key.
+        return `function:arity:${value.length}`;
+      }
       let token = featureCallbackTokens.get(value);
       if (token === undefined) {
         token = ++nextFeatureCallbackToken;
@@ -611,18 +645,35 @@ function featureValueSignature(value: unknown, seen: WeakMap<object, number>, ci
   } else {
     return `cycle:${seenId}`;
   }
+  // `seen` holds ancestors only: a shared, non-cyclic object is described (and its callbacks
+  // slotted) at every path that reaches it.
+  try {
+    return objectSignature(value, seen, circular, slotPaths, path, wrappable);
+  } finally {
+    seen.delete(value);
+  }
+}
 
+function objectSignature(
+  value: object,
+  seen: WeakMap<object, number>,
+  circular: number[],
+  slotPaths: string[][],
+  path: string[],
+  wrappable: boolean,
+): string {
   if (Array.isArray(value)) {
-    return `array:[${value.map((item) => featureValueSignature(item, seen, circular)).join(',')}]`;
+    return `array:[${value.map((item, index) => featureValueSignature(item, seen, circular, slotPaths, [...path, String(index)], wrappable)).join(',')}]`;
   }
   if (value instanceof Map) {
     return `map:{${Array.from(
       value.entries(),
-      ([key, item]) => `${featureValueSignature(key, seen, circular)}=>${featureValueSignature(item, seen, circular)}`,
+      ([key, item]) =>
+        `${featureValueSignature(key, seen, circular, slotPaths, path, false)}=>${featureValueSignature(item, seen, circular, slotPaths, path, false)}`,
     ).join(',')}}`;
   }
   if (value instanceof Set) {
-    return `set:{${Array.from(value, (item) => featureValueSignature(item, seen, circular)).join(',')}}`;
+    return `set:{${Array.from(value, (item) => featureValueSignature(item, seen, circular, slotPaths, path, false)).join(',')}}`;
   }
   if (value instanceof Date) return `date:${value.getTime()}`;
   if (value instanceof RegExp) return `regexp:${value.toString()}`;
@@ -641,7 +692,7 @@ function featureValueSignature(value: unknown, seen: WeakMap<object, number>, ci
     .sort()
     .map(
       (key) =>
-        `${JSON.stringify(key)}:${featureValueSignature((value as Record<string, unknown>)[key], seen, circular)}`,
+        `${JSON.stringify(key)}:${featureValueSignature((value as Record<string, unknown>)[key], seen, circular, slotPaths, [...path, key], wrappable && !isVueComponentLike(value))}`,
     );
   return `object:{${entries.join(',')}}`;
 }
@@ -693,10 +744,9 @@ function createFeaturePlugins(featureProps: Record<string, unknown>): BaseGridPl
 
 let cachedFeatureKey: string | undefined;
 let cachedFeaturePlugins: BaseGridPlugin[] = [];
+let featureCallbackSlots: FeatureCallbackSlot[] = [];
 
-const featurePlugins = computed(() => {
-  if (props.plugins) return [] as BaseGridPlugin[];
-
+function collectFeatureProps(): Record<string, unknown> {
   const featureProps: Record<string, unknown> = { ...featureAttrs.value };
   for (const feature of getFeaturePropKeys()) {
     const propValue = props[feature as keyof typeof props];
@@ -704,15 +754,41 @@ const featurePlugins = computed(() => {
       featureProps[feature] = propValue;
     }
   }
+  return featureProps;
+}
 
+const featurePlugins = computed(() => {
+  if (props.plugins) return [] as BaseGridPlugin[];
+
+  const featureProps = collectFeatureProps();
   void featureAttrsVersion.value;
-  const key = featureValueSignature(featureProps, new WeakMap(), []);
+  const slotPaths: string[][] = [];
+  const key = featureValueSignature(featureProps, new WeakMap(), [], slotPaths);
   if (key !== cachedFeatureKey) {
     cachedFeatureKey = key;
-    cachedFeaturePlugins = createFeaturePlugins(featureProps);
+    const slots: FeatureCallbackSlot[] = [];
+    let wrapped: unknown = featureProps;
+    for (const path of slotPaths) wrapped = wrapFeatureCallback(wrapped, path, slots);
+    bindSlotOwners(slots, wrapped, featureProps);
+    featureCallbackSlots = slots;
+    cachedFeaturePlugins = createFeaturePlugins(wrapped as Record<string, unknown>);
   }
   return cachedFeaturePlugins;
 });
+
+// A new callback identity with an unchanged signature re-processes rows instead of re-creating plugins (#824).
+// The source reads each slot's callback path, so in-place mutation of a reactive config is tracked too;
+// reading `featurePlugins` re-subscribes when the slots are rebuilt.
+watch(
+  () => {
+    void featurePlugins.value;
+    const featureProps = collectFeatureProps();
+    return featureCallbackSlots.map((slot) => resolveFeatureCallback(featureProps, slot.path));
+  },
+  () => {
+    if (updateFeatureCallbackSlots(featureCallbackSlots, collectFeatureProps())) gridRef.value?.requestRender();
+  },
+);
 
 // Merged config with feature plugins
 const mergedConfig = computed<GridConfig<TRow> | undefined>(() => {

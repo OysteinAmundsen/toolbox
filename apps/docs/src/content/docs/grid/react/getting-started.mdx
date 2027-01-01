@@ -742,6 +742,19 @@ const StatusBadge = React.memo(function StatusBadge({ status }: { status: string
 });
 ```
 
+### Inline Callbacks in Feature Props
+
+Inline callbacks in feature props are safe. A new function on a re-render does not re-create any plugin, so selection, expanded groups and the server-side cache survive. The grid always calls the latest callback. Each new callback identity does re-process the rows, so hoist or `useCallback` callbacks such as `groupOn` when the parent re-renders often over large data:
+
+```tsx
+// ✅ Works — plugins are kept; rows are re-processed on each parent render
+<DataGrid groupingRows={{ groupOn: (row) => row.department }} />
+
+// ✅ Cheapest — a stable callback skips the row re-process
+const groupOn = (row: Employee) => row.department;
+<DataGrid groupingRows={{ groupOn }} />
+```
+
 ## Troubleshooting
 
 ### Feature prop not working

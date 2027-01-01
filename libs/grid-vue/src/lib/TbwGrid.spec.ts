@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, inject, KeepAlive, nextTick, reactive, ref, type App } from 'vue';
 import '../features/editing';
 import '../features/filtering';
+import '../features/master-detail';
 import '../features/selection';
 import { useGridSelection } from '../features/selection';
 import '../features/server-side';
@@ -233,6 +234,92 @@ describe('TbwGrid integration', () => {
 
     expect(grid.getPluginByName('selection')).toBe(selectionBefore);
     expect(grid.getPluginByName('filtering')).toBe(filteringBefore);
+  });
+
+  it('keeps feature plugins when a parent re-render passes a new inline callback (#824)', async () => {
+    const extra = ref('first');
+    app = createApp({
+      setup: () => () =>
+        h(TbwGrid, {
+          rows: [{ id: 1, name: 'Alice' }],
+          selection: { mode: 'row', isSelectable: () => extra.value !== 'none' },
+          filtering: true,
+          'data-extra': extra.value,
+        }),
+    });
+
+    app.mount(mountEl);
+    const grid = mountEl.querySelector('tbw-grid') as DataGridElement;
+    await vi.waitFor(() => expect(grid.getPluginByName('selection')).toBeDefined());
+    const selectionBefore = grid.getPluginByName('selection');
+    const filteringBefore = grid.getPluginByName('filtering');
+    const requestRender = vi.spyOn(grid, 'requestRender');
+
+    extra.value = 'none';
+    await nextTick();
+    await nextTick();
+
+    expect(grid.getPluginByName('selection')).toBe(selectionBefore);
+    expect(grid.getPluginByName('filtering')).toBe(filteringBefore);
+    expect(selectionBefore!.resolvedConfig.isSelectable?.({ id: 1, name: 'Alice' }, 0)).toBe(false);
+    expect(requestRender).toHaveBeenCalled();
+  });
+
+  it('uses a callback assigned in place on a reactive feature config (#824)', async () => {
+    // `mode` is a ref inside the reactive config: the adapter's copy must see the unwrapped value.
+    const selection = reactive({ mode: ref<'row'>('row'), isSelectable: () => true });
+    app = createApp({ setup: () => () => h(TbwGrid, { rows: [{ id: 1, name: 'Alice' }], selection }) });
+
+    app.mount(mountEl);
+    const grid = mountEl.querySelector('tbw-grid') as DataGridElement;
+    await vi.waitFor(() => expect(grid.getPluginByName('selection')).toBeDefined());
+    const plugin = grid.getPluginByName('selection');
+    expect(plugin!.resolvedConfig.mode).toBe('row');
+    const requestRender = vi.spyOn(grid, 'requestRender');
+
+    selection.isSelectable = () => false;
+    await nextTick();
+    await nextTick();
+
+    expect(grid.getPluginByName('selection')).toBe(plugin);
+    expect(plugin!.resolvedConfig.isSelectable?.({ id: 1, name: 'Alice' }, 0)).toBe(false);
+    expect(requestRender).toHaveBeenCalled();
+  });
+
+  it('re-renders an open detail panel when an inline renderer changes (#824)', async () => {
+    const label = ref<string | null>(null);
+    const rows = [{ id: 1, name: 'Alice' }];
+    const columns = [{ field: 'name' }];
+    app = createApp({
+      setup: () => () => {
+        const text = label.value;
+        return h(TbwGrid, {
+          rows,
+          columns,
+          masterDetail: {
+            detailRenderer: (row: { name: string }) => (text ? h('b', `${text} ${row.name}`) : null),
+          },
+        });
+      },
+    });
+
+    app.mount(mountEl);
+    const grid = mountEl.querySelector('tbw-grid') as DataGridElement;
+    await vi.waitFor(() => expect(grid.getPluginByName('masterDetail')).toBeDefined());
+    const plugin = grid.getPluginByName('masterDetail')!;
+    plugin.expand(0);
+    await vi.waitFor(() => expect(mountEl.querySelector('.master-detail-cell')).not.toBeNull());
+    label.value = 'first';
+    await vi.waitFor(() => expect(mountEl.textContent).toContain('first Alice'));
+
+    label.value = 'second';
+    await vi.waitFor(() => expect(mountEl.textContent).toContain('second Alice'));
+    expect(grid.getPluginByName('masterDetail')).toBe(plugin);
+    expect(plugin.isExpanded(0)).toBe(true);
+    label.value = null;
+    await vi.waitFor(() => expect(mountEl.textContent).not.toContain('second Alice'));
+    label.value = 'third';
+    await vi.waitFor(() => expect(mountEl.textContent).toContain('third Alice'));
   });
 
   it('recreates a server-side feature plugin when its class-based data source instance changes', async () => {

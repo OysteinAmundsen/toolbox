@@ -625,6 +625,18 @@ const columns = computed(() => markRaw([
 ]));
 ```
 
+### Inline Callbacks in Feature Props
+
+Inline arrow functions in feature props are safe. A new function on a parent re-render does not re-create any plugin, so selection, expanded groups and the server-side cache survive. The grid always calls the latest callback. Each new callback identity does re-process the rows, so define callbacks such as `groupOn` in `<script setup>` when the parent re-renders often over large data:
+
+```vue
+<!-- ✅ Works — plugins are kept; rows are re-processed on each parent render -->
+<TbwGrid :grouping-rows="{ groupOn: (row) => row.department }" />
+
+<!-- ✅ Cheapest — a stable callback skips the row re-process -->
+<TbwGrid :grouping-rows="{ groupOn }" />
+```
+
 ## Troubleshooting
 
 ### Feature prop not working

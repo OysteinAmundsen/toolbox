@@ -623,7 +623,7 @@ describe('DataGrid feature props', () => {
     await unmount(root, container);
   });
 
-  it('reconfigures a feature when an unregistered callback changes', async () => {
+  it('regroups with a changed unregistered callback without replacing the plugin', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -633,10 +633,119 @@ describe('DataGrid feature props', () => {
 
     await act(async () => root.render(<DataGrid rows={rows} groupingRows={{ groupOn: byDepartment }} />));
     const grid = container.querySelector('tbw-grid') as DataGridElement;
+    await act(async () => vi.waitFor(() => expect(container.textContent).toContain('Engineering')));
+    expect(container.textContent).not.toContain('Alice');
     const plugin = grid.getPluginByName('groupingRows');
     await act(async () => root.render(<DataGrid rows={rows} groupingRows={{ groupOn: byName }} />));
     await act(async () => vi.waitFor(() => expect(container.textContent).toContain('Alice')));
-    expect(grid.getPluginByName('groupingRows')).not.toBe(plugin);
+    expect(grid.getPluginByName('groupingRows')).toBe(plugin);
+
+    await unmount(root, container);
+  });
+
+  it('keeps every plugin when a parent re-render passes a new inline callback (#824)', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const rows = [{ department: 'Engineering', name: 'Alice' }];
+    const render = () =>
+      root.render(
+        <DataGrid
+          rows={rows}
+          selection="row"
+          groupingRows={{ groupOn: (row: (typeof rows)[number]) => row.department }}
+        />,
+      );
+
+    await act(async () => render());
+    const grid = container.querySelector('tbw-grid') as DataGridElement;
+    await act(async () => vi.waitFor(() => expect(grid.getPluginByName('selection')).toBeDefined()));
+    const selection = grid.getPluginByName('selection');
+    const grouping = grid.getPluginByName('groupingRows');
+    const assign = vi.fn();
+    const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(grid), 'gridConfig')!;
+    Object.defineProperty(grid, 'gridConfig', {
+      configurable: true,
+      get: () => descriptor.get!.call(grid),
+      set: (value) => {
+        assign();
+        descriptor.set!.call(grid, value);
+      },
+    });
+
+    await act(async () => render());
+    await act(async () => render());
+    expect(assign).not.toHaveBeenCalled();
+    expect(grid.getPluginByName('selection')).toBe(selection);
+    expect(grid.getPluginByName('groupingRows')).toBe(grouping);
+
+    await unmount(root, container);
+  });
+
+  it('re-renders an open detail panel when an inline renderer changes (#824)', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const rows = [{ id: 1, name: 'Alice' }];
+    const render = (label: string | null) =>
+      root.render(
+        <DataGrid
+          rows={rows}
+          columns={[{ field: 'name' }]}
+          masterDetail={{
+            detailRenderer: (row: (typeof rows)[number]) => (label ? <b>{`${label} ${row.name}`}</b> : null),
+          }}
+        />,
+      );
+
+    await act(async () => render(null));
+    const grid = container.querySelector('tbw-grid') as DataGridElement;
+    await act(async () => vi.waitFor(() => expect(grid.getPluginByName('masterDetail')).toBeDefined()));
+    const plugin = grid.getPluginByName('masterDetail')!;
+    await act(async () => plugin.expand(0));
+    await act(async () => vi.waitFor(() => expect(container.querySelector('.master-detail-cell')).not.toBeNull()));
+    await act(async () => render('first'));
+    await act(async () => vi.waitFor(() => expect(container.textContent).toContain('first Alice')));
+
+    await act(async () => render('second'));
+    await act(async () => vi.waitFor(() => expect(container.textContent).toContain('second Alice')));
+    expect(grid.getPluginByName('masterDetail')).toBe(plugin);
+    expect(plugin.isExpanded(0)).toBe(true);
+    await act(async () => render(null));
+    await act(async () => vi.waitFor(() => expect(container.textContent).not.toContain('second Alice')));
+    await act(async () => render('third'));
+    await act(async () => vi.waitFor(() => expect(container.textContent).toContain('third Alice')));
+
+    await unmount(root, container);
+  });
+
+  it('passes the current row index when refreshing a detail panel after reordering (#824)', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const alice = { id: 1, name: 'Alice' };
+    const bob = { id: 2, name: 'Bob' };
+    const columns = [{ field: 'name' }];
+    const render = (rows: (typeof alice)[], label: string) =>
+      root.render(
+        <DataGrid
+          rows={rows}
+          columns={columns}
+          masterDetail={{
+            detailRenderer: (row: typeof alice, index: number) => <b>{`${label} ${row.name} ${index}`}</b>,
+          }}
+        />,
+      );
+
+    await act(async () => render([alice, bob], 'first'));
+    const grid = container.querySelector('tbw-grid') as DataGridElement;
+    await act(async () => vi.waitFor(() => expect(grid.getPluginByName('masterDetail')).toBeDefined()));
+    await act(async () => grid.getPluginByName('masterDetail')!.expand(1));
+    await act(async () => vi.waitFor(() => expect(container.textContent).toContain('first Bob 1')));
+    await act(async () => render([bob, alice], 'first'));
+    await act(async () => vi.waitFor(() => expect(grid.rows[0]).toBe(bob)));
+    await act(async () => render([bob, alice], 'second'));
+    await act(async () => vi.waitFor(() => expect(container.textContent).toContain('second Bob 0')));
 
     await unmount(root, container);
   });

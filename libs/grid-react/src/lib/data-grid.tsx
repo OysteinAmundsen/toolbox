@@ -16,6 +16,7 @@ import { childFeatureRecordsEqual, detectChildFeatures, registerChildFeatureDete
 import { applyColumnDefaults, normalizeColumns, type ColumnShorthand } from './column-shorthand';
 import { EVENT_PROP_MAP, type EventProps } from './event-props';
 import {
+  bindSlotOwners,
   collectFeatureCallbacks,
   getRefToken,
   updateFeatureCallbackSlots,
@@ -456,7 +457,8 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
 
   // Create a stable key from feature prop values to detect actual changes
   // This avoids infinite loops from `rest` object reference changing each render.
-  // Record function identities separately because JSON normally omits them.
+  // Callbacks are served from latest-ref slots, so their identity stays out of
+  // the key and an inline callback does not re-create plugins (#824).
   // `JSON.stringify` is wrapped because third-party features registered via
   // `registerFeaturePropKey` may pass non-serializable values (BigInt, cycles)
   // — falling back to a reference-token keeps render from throwing. Cache
@@ -464,16 +466,18 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
   // reference changes, which matches React's normal expectation for opaque
   // values.
   const featureInput = useMemo(() => {
-    const stablePaths = new Map<string, string[][]>();
+    const slotPaths = new Map<string, string[][]>();
     const key = JSON.stringify(
       getFeaturePropKeys()
         .map((key) => {
           const value = (rest as Record<string, unknown>)[key];
           if (value === undefined) return undefined;
-          const callbacks: Array<[string[], number]> = [];
+          const callbacks: Array<[string[], number | string]> = [];
+          const featurePaths: string[][] = [];
+          slotPaths.set(key, featurePaths);
           let serialized: string;
           try {
-            collectFeatureCallbacks(value, key, stablePaths, callbacks);
+            collectFeatureCallbacks(value, featurePaths, callbacks);
             serialized =
               JSON.stringify(value, (_property, item: unknown) => (typeof item === 'function' ? null : item)) ??
               'undefined';
@@ -488,7 +492,7 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
         })
         .filter(Boolean),
     );
-    return { key, stablePaths };
+    return { key, slotPaths };
   }, [rest]);
 
   // Extract feature props - only recalculate when the stable key changes
@@ -501,9 +505,11 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
       const value = restRecord[key];
       if (value !== undefined) {
         let config: unknown = value;
-        for (const path of featureInput.stablePaths.get(key) ?? []) {
+        const start = slots.length;
+        for (const path of featureInput.slotPaths.get(key) ?? []) {
           config = wrapFeatureCallback(config, key, path, slots);
         }
+        bindSlotOwners(slots.slice(start), config, value);
         features[key] = config;
       }
     }
@@ -513,8 +519,9 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
   }, [featureInput.key]);
 
   useLayoutEffect(() => {
-    if (updateFeatureCallbackSlots(callbackSlots, rest as Record<string, unknown>))
-      gridRef.current?.requestAfterRender();
+    const phase = updateFeatureCallbackSlots(callbackSlots, rest as Record<string, unknown>);
+    if (phase === 'rows') gridRef.current?.requestRender();
+    else if (phase === 'style') gridRef.current?.requestAfterRender();
   });
 
   // Detect child components (GridDetailPanel, GridResponsiveCard) and merge with feature props

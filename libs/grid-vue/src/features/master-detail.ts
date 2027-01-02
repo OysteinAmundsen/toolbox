@@ -31,6 +31,7 @@ import type { DataGridElement } from '@toolbox-web/grid/all';
 import { MasterDetailPlugin, type MasterDetailConfig } from '@toolbox-web/grid/plugins/master-detail';
 import type { VNode } from 'vue';
 import { detailRegistry, type DetailPanelContext } from '../lib/detail-panel-registry';
+import { registerCallbackRefresh } from '../lib/feature-callback-slots';
 import type { MasterDetailConfig as VueMasterDetailConfig } from '../lib/feature-props';
 import { registerFeature } from '../lib/feature-registry';
 import { removeFromContainer, renderToContainer } from '../lib/teleport-bridge';
@@ -80,9 +81,11 @@ registerPostMountRefresh('masterDetail', ({ gridEl }) => {
  */
 class MasterDetailPluginWithCleanup extends MasterDetailPlugin {
   #teleportKeys: Set<string>;
-  constructor(config: MasterDetailConfig, teleportKeys: Set<string>) {
+  #onDetach?: () => void;
+  constructor(config: MasterDetailConfig, teleportKeys: Set<string>, onDetach?: () => void) {
     super(config);
     this.#teleportKeys = teleportKeys;
+    this.#onDetach = onDetach;
   }
   override detach(): void {
     super.detach();
@@ -94,6 +97,7 @@ class MasterDetailPluginWithCleanup extends MasterDetailPlugin {
       }
     }
     this.#teleportKeys.clear();
+    this.#onDetach?.();
   }
 }
 
@@ -111,23 +115,64 @@ registerFeature(
     }
 
     const teleportKeys = new Set<string>();
+    type RendererResult = VNode | HTMLElement | string | null | undefined;
+    type Panel = { key?: string; row: Record<string, unknown>; rowIndex: number };
+    const render = userRenderer as (r: Record<string, unknown>, i: number) => RendererResult;
+    // Every framework host is tracked, including empty ones, so loading → content transitions refresh too.
+    const panels = new Map<HTMLElement, Panel>();
+    let prunePending = false;
+    const clear = (panel: Panel) => {
+      if (!panel.key) return;
+      removeFromContainer(panel.key);
+      teleportKeys.delete(panel.key);
+      panel.key = undefined;
+    };
+    const prune = () => {
+      prunePending = false;
+      for (const [host, panel] of panels) {
+        if (host.isConnected) continue;
+        clear(panel);
+        panels.delete(host);
+      }
+    };
+    const show = (host: HTMLElement, panel: Panel, vnode: VNode | null | undefined) => {
+      if (vnode == null) return clear(panel);
+      panel.key = renderToContainer(host, vnode, panel.key);
+      teleportKeys.add(panel.key);
+    };
+    // A new renderer identity re-renders open panels in place, keeping expansion state (#824).
+    // String/element output is owned by the plugin, so a switch to it applies on the next expand.
+    const refresh = () => {
+      prune();
+      for (const [host, panel] of panels) {
+        // Sorting or filtering can move the row after expansion; pass its current processed index.
+        const index = host.closest<DataGridElement>('tbw-grid')?.rows.indexOf(panel.row) ?? -1;
+        if (index >= 0) panel.rowIndex = index;
+        const result = render(panel.row, panel.rowIndex);
+        if (typeof result !== 'string' && !(result instanceof HTMLElement)) show(host, panel, result);
+      }
+    };
     const bridged: MasterDetailConfig['detailRenderer'] = (row, rowIndex) => {
-      const result = (
-        userRenderer as (r: Record<string, unknown>, i: number) => VNode | HTMLElement | string | null | undefined
-      )(row, rowIndex);
-      if (result == null) return document.createElement('div');
+      registerCallbackRefresh(userRenderer, refresh);
+      const result = render(row, rowIndex);
       if (typeof result === 'string') return result;
       if (result instanceof HTMLElement) return result;
       const host = document.createElement('div');
       host.className = 'vue-detail-panel';
-      const key = renderToContainer(host, result as VNode);
-      teleportKeys.add(key);
+      const panel: Panel = { row, rowIndex };
+      show(host, panel, result);
+      panels.set(host, panel);
+      if (!prunePending) {
+        prunePending = true;
+        queueMicrotask(prune);
+      }
       return host;
     };
 
     return new MasterDetailPluginWithCleanup(
       { ...(options as MasterDetailConfig), detailRenderer: bridged },
       teleportKeys,
+      () => panels.clear(),
     );
   },
   { override: true },

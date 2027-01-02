@@ -36,9 +36,15 @@ import type { DataGridElement } from '@toolbox-web/grid/all';
 import { MasterDetailPlugin, type MasterDetailConfig } from '@toolbox-web/grid/plugins/master-detail';
 import type { ReactNode } from 'react';
 import type { MasterDetailConfig as ReactMasterDetailConfig } from '../lib/feature-props';
+import { registerCallbackRefresh } from '../lib/feature-callback-slots';
 import { registerFeature } from '../lib/feature-registry';
 import { getDetailRenderer, type DetailPanelContext } from '../lib/grid-detail-panel';
-import { createGridResolver, removeFromContainer, renderToContainer } from '../lib/portal-bridge';
+import {
+  createGridResolver,
+  registerStableFeatureCallback,
+  removeFromContainer,
+  renderToContainer,
+} from '../lib/portal-bridge';
 import { registerPostMountRefresh } from '../lib/post-mount-refresh-hooks';
 import { registerDetailRendererBridge } from '../lib/react-grid-adapter';
 
@@ -85,9 +91,11 @@ registerPostMountRefresh('masterDetail', ({ gridEl }) => {
  */
 class MasterDetailPluginWithCleanup extends MasterDetailPlugin {
   #portalKeys: Set<string>;
-  constructor(config: MasterDetailConfig, portalKeys: Set<string>) {
+  #onDetach?: () => void;
+  constructor(config: MasterDetailConfig, portalKeys: Set<string>, onDetach?: () => void) {
     super(config);
     this.#portalKeys = portalKeys;
+    this.#onDetach = onDetach;
   }
   override detach(): void {
     super.detach();
@@ -99,6 +107,7 @@ class MasterDetailPluginWithCleanup extends MasterDetailPlugin {
       }
     }
     this.#portalKeys.clear();
+    this.#onDetach?.();
   }
 }
 
@@ -117,24 +126,70 @@ registerFeature(
     }
 
     const portalKeys = new Set<string>();
+    type RendererResult = ReactNode | HTMLElement | string;
+    type Panel = { key?: string; row: Record<string, unknown>; rowIndex: number };
+    const render = userRenderer as (r: Record<string, unknown>, i: number) => RendererResult;
+    // Every framework host is tracked, including empty ones, so loading → content transitions refresh too.
+    const panels = new Map<HTMLElement, Panel>();
+    let prunePending = false;
+    const prune = () => {
+      prunePending = false;
+      for (const [host, panel] of panels) {
+        if (host.isConnected) continue;
+        if (panel.key) {
+          removeFromContainer(panel.key, { sync: false });
+          portalKeys.delete(panel.key);
+        }
+        panels.delete(host);
+      }
+    };
+    const show = (host: HTMLElement, panel: Panel, node: ReactNode) => {
+      if (node == null || node === false) {
+        if (panel.key) renderToContainer(host, null, panel.key, owner.resolve());
+        return;
+      }
+      panel.key = renderToContainer(host, node, panel.key, owner.resolve());
+      portalKeys.add(panel.key);
+    };
+    // A new renderer identity re-renders open panels in place, keeping expansion state (#824).
+    // String/element output is owned by the plugin, so a switch to it applies on the next expand.
+    const refresh = () => {
+      prune();
+      for (const [host, panel] of panels) {
+        // Sorting or filtering can move the row after expansion; pass its current processed index.
+        const index = host.closest<DataGridElement>('tbw-grid')?.rows.indexOf(panel.row) ?? -1;
+        if (index >= 0) panel.rowIndex = index;
+        const result = render(panel.row, panel.rowIndex);
+        if (typeof result !== 'string' && !(result instanceof HTMLElement)) show(host, panel, result);
+      }
+      return false;
+    };
     const bridged: MasterDetailConfig['detailRenderer'] = (row, rowIndex) => {
-      const result = (userRenderer as (r: Record<string, unknown>, i: number) => ReactNode | HTMLElement | string)(
-        row,
-        rowIndex,
-      );
-      if (result == null || result === false) return document.createElement('div');
+      registerCallbackRefresh(userRenderer, refresh);
+      const result = render(row, rowIndex);
       if (typeof result === 'string') return result;
       if (result instanceof HTMLElement) return result;
       const host = document.createElement('div');
       host.className = 'react-detail-panel';
-      const key = renderToContainer(host, result as ReactNode, undefined, owner.resolve());
-      portalKeys.add(key);
+      const panel: Panel = { row, rowIndex };
+      show(host, panel, result);
+      panels.set(host, panel);
+      if (!prunePending) {
+        prunePending = true;
+        queueMicrotask(prune);
+      }
       return host;
     };
 
     return owner.track(
-      new MasterDetailPluginWithCleanup({ ...(options as MasterDetailConfig), detailRenderer: bridged }, portalKeys),
+      new MasterDetailPluginWithCleanup(
+        { ...(options as MasterDetailConfig), detailRenderer: bridged },
+        portalKeys,
+        () => panels.clear(),
+      ),
     );
   },
   { override: true },
 );
+
+registerStableFeatureCallback('masterDetail', ['detailRenderer']);

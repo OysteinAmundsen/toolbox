@@ -652,10 +652,11 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
   // Sync rows — with smart diffing when getRowId is configured.
   //
   // When the same rows appear in the same order and only their values changed,
-  // we route through updateRows() instead of replacing el.rows entirely. This
-  // triggers only RenderPhase.VIRTUALIZATION (patching visible cells in place)
-  // rather than the heavier ROWS phase, which rebuilds the row model and
-  // re-applies sort/filter. Scroll position and the row model are preserved.
+  // we hand the new array over through _syncRows() instead of assigning el.rows.
+  // The grid takes the new row objects (it never writes into the previous ones,
+  // which the host may pass back, #1080), and data plugins treat each changed
+  // value as authoritative host data: editing re-baselines it instead of
+  // marking the row dirty.
   //
   // Any structural change — rows added, removed, or reordered, no getRowId, a
   // previous array that was mutated in place, or the initial load — falls
@@ -667,24 +668,20 @@ export const DataGrid = forwardRef<DataGridRef, DataGridProps>(function DataGrid
     const getId = getRowIdRef.current;
     const prev = prevRowsRef.current;
     const diff = getId && isUnmutated(prev, prevRowsCopyRef.current) ? computeRowDiff(rows, prev, getId) : null;
+    // Same rows with the same values: nothing is handed over, so the rows the grid holds stay the
+    // diff baseline (a later grid edit to them must still compare as a change).
+    if (diff?.length === 0) return;
     prevRowsRef.current = rows ?? [];
     prevRowsCopyRef.current = getId ? [...prevRowsRef.current] : [];
 
     if (diff !== null) {
-      if (diff.length > 0) {
-        // 'sync' source: authoritative host data, not a user edit — editing
-        // plugin skips dirty marking / undo history for it.
-        try {
-          el.updateRows(diff, 'sync');
-        } catch {
-          // getRowId changed in the same render as rows (the grid's row-id map
-          // is still built from the previous resolver) or an id vanished, so
-          // updateRows() can't resolve the new ids. Fall back to a full
-          // replace, which reapplies the whole array under the current resolver.
-          el.rows = rows;
-        }
+      try {
+        el._syncRows(rows, diff);
+      } catch {
+        // The grid could not resolve the rows it holds (e.g. a `getRowId` that throws on a
+        // group row): a full replace still applies the new array.
+        el.rows = rows;
       }
-      // Same rows in the same order — skip the full el.rows assignment.
       return;
     }
 

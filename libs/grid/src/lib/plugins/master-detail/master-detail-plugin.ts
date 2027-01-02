@@ -122,6 +122,7 @@ export class MasterDetailPlugin extends BaseGridPlugin<MasterDetailConfig> {
   static override readonly dependencies = [
     { name: 'serverSide', required: false, reason: 'Fetches detail data via datasource:fetch-children on expand' },
     { name: 'pivot', required: false, reason: 'Queries columns:is-replaced to omit the expander while pivoting' },
+    { name: 'tree', required: false, reason: 'Queries rows:resolve-source-rows to follow synced Tree rows' },
   ];
 
   /** Typed internal grid accessor. */
@@ -188,6 +189,64 @@ export class MasterDetailPlugin extends BaseGridPlugin<MasterDetailConfig> {
     this.on('datasource:data', (detail: unknown) => {
       this.#rootDataReplaced = detail as DataSourceDataDetail;
     });
+
+    // A host sync (#1080) swapped same-ID copies into the view: per-row state follows them.
+    this.on('row-sync', () => this.#followSyncedRows());
+  }
+
+  /**
+   * Move expansion state from rows a host sync replaced to their replacements (found
+   * by ID in the full source, so filtered-out and collapsed Tree rows keep theirs). Rendered panels
+   * are NOT moved: `#pruneDetachedDetails` drops them and the panel renders again with the new row.
+   * Skipped while ServerSide is active: it owns the rows (and every detail load) and restores
+   * its own objects on the next render.
+   */
+  #followSyncedRows(): void {
+    if (this.queryBoolean('datasource:is-active')) return;
+    const host: GridHost = this.grid;
+    const idOf = (row: unknown): string | undefined => {
+      try {
+        return this.grid.getRowId(row);
+      } catch {
+        return undefined; // a row without an ID cannot be followed
+      }
+    };
+    // Visible rows resolve in O(1); misses share ONE index of the full source (Tree descendants
+    // included via a single `rows:resolve-source-rows` query).
+    let sourceIndex: Map<string, unknown> | undefined;
+    // Editing keeps a row in active row edit as its OLD object in the view (PR #1024): its state stays.
+    const retained = host.query?.<ReadonlyMap<string, unknown> | undefined>('getRowSubstitutes', null)?.[0];
+    const replacement = (row: unknown): unknown => {
+      const id = idOf(row);
+      if (id == null || retained?.get(id) === row) return undefined;
+      let next: unknown = host._getRowEntry(id)?.row;
+      if (next === undefined) {
+        if (!sourceIndex) {
+          sourceIndex = new Map();
+          const roots = this.sourceRows;
+          for (const source of host.query?.<unknown[]>('rows:resolve-source-rows', { all: true, roots })?.[0] ??
+            roots) {
+            const sourceId = idOf(source);
+            if (sourceId != null) sourceIndex.set(sourceId, source);
+          }
+        }
+        next = sourceIndex.get(id);
+      }
+      return next === row ? undefined : next;
+    };
+    const moved = new Map<unknown, unknown>();
+    for (const row of new Set([...this.expandedRows, ...this.detailElements.keys()])) {
+      const next = replacement(row);
+      if (next !== undefined) moved.set(row, next);
+    }
+    if (!moved.size) return;
+    this.expandedRows = new Set([...this.expandedRows].map((row) => moved.get(row) ?? row));
+    for (const [row, next] of moved) {
+      const height = this.measuredDetailHeights.get(row);
+      if (height !== undefined) this.measuredDetailHeights.set(next, height);
+      if (this.#expandAllExcluded.has(row as object)) this.#expandAllExcluded.add(next as object);
+      if (this.rowsToAnimate.delete(row)) this.rowsToAnimate.add(next);
+    }
   }
 
   /**

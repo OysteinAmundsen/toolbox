@@ -29,7 +29,7 @@ related:
 
 ### row-identity (ALL row-model plugins)
 
-- DECIDED (Apr 2026): plugins MUST NOT spread/clone row objects in `processRows`. Output is either `===` the input refs or genuinely synthetic (group headers, pivot aggregates, ServerSide `__loading`/`managedNodes`). Decorate via parallel structures — `WeakMap<row,meta>` or wrappers (`RenderRow{kind:'data',row}`). WHY: `RowManager.updateRow` mutates `_rows[i]` in place; the next `processRows` rebuild discards clones. Audit: `expect(grid._rows[i]).toBe(sourceRows[i])`. Tests: `tree-row-update.spec.ts`.
+- DECIDED (Apr 2026): plugins MUST NOT spread/clone row objects in `processRows`. Output is either `===` the input refs or genuinely synthetic (group headers, pivot aggregates, ServerSide `__loading`/`managedNodes`). Decorate via parallel structures — `WeakMap<row,meta>` or wrappers (`RenderRow{kind:'data',row}`). WHY: `updateRow(s)` mutates `_rows[i]` in place; the next `processRows` rebuild discards clones. Audit: `expect(grid._rows[i]).toBe(sourceRows[i])`. Tests: `tree-row-update.spec.ts`.
 - DECIDED (Apr 2026, sortHandler dispatch): plugins sorting USER DATA ROWS MUST resolve through `gridConfig.sortHandler ?? builtInSort`; async handlers can't be awaited in sync `processRows` → fall back to `builtInSort` (honors `sortComparator` + `valueAccessor`). EXCEPTIONS: GroupingRows (group nodes by agg), Pivot (row keys), clipboard/context-menu/excel-styles (indices), ServerSide (`managedNodes` is plugin-owned). Rules: (1) shallow-copy `[...rows]` when input could be user-owned (`TreePlugin#sortLevel`, MultiSort); (2) a Promise-returning handler needs `void result.catch(() => undefined)` BEFORE the sync fallback, and MUST NOT splice the resolved result into `managedNodes` async. PENDING: MultiSort `sortRowsInPlace` ignores `sortHandler` (signature mismatch).
 - DECIDED (Apr 2026, public sort API): `column.sortComparator` is RECOMMENDED — survives every sort path (core/multi-sort/tree/server-side `sortMode:'local'`). `gridConfig.sortHandler` is an escape hatch only (bypassed by MultiSort, one field at a time). Server-side: `dataSource.getRows({sortModel})`.
 
@@ -67,7 +67,7 @@ OWNS: column group structure. HOOKS: processColumns.
 OWNS: `sortModel[]`, cached sort result. HOOKS: processRows, onHeaderClick. QUERIES: `sort:get-model`, `sort:set-model`. EVENTS: `sort-change`.
 
 - INVARIANT: MultiSort is the AUTHORITATIVE sort source — Tree and GroupingRows must query `sort:get-model` when it is loaded, never keep independent sort state.
-- TENSION: caches the sort during a row edit so the edited row doesn't jump.
+- TENSION: caches the sort during a row edit so the edited row doesn't jump. The frozen order takes the INCOMING row objects (`#refreshFrozen`: identity, then ID; no match → re-sort), else a host sync (#1080) or same-length `rows =` mid-edit reverted rows to old objects.
 - DECIDED (#521): `processRows`: empty model OR `datasource:sort-mode` `'server'` → return input UNTOUCHED (data source sorted via `getRows({sortModel})`, placeholders keep block positions; a copy made ServerSide see every block load as derived). Else sort ONE own copy (`[...rows]` + `sortRowsInPlace`). WHY: plugin-manager does NOT copy between stages — input may BE consumer `grid.sourceRows`; in-place sort reordered it and `clearSort()` couldn't restore. Tests: `integration/server-side-sorting.spec.ts`, `multi-sort-source-rows.spec.ts`.
 - Tree honors `datasource:sort-mode` too (#524) → grid-plugins-hierarchy.md (Tree).
 

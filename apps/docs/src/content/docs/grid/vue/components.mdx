@@ -100,8 +100,8 @@ under its native name, with the original `CustomEvent` as the payload — for ex
 - Treat `rows` as immutable: assign a new array to update the grid. Row contents aren't
   watched, so don't rely on in-place changes such as `rows.value.push(row)` to render.
 - When `getRowId` is configured and `rows` is replaced with a new array reference, the
-  component diffs by value and calls `updateRows()` with source `'sync'` so unchanged
-  rows are not marked dirty.
+  component diffs by value and syncs the changed rows with source `'sync'`, so they are
+  not marked dirty. The grid takes the new row objects and never writes into earlier ones.
 - A teleport manager mounts renderers with the parent component's context, so
   `provide`/`inject`, Pinia, Vue Router, and i18n work inside cells, editors, detail
   panels, and tool panels.

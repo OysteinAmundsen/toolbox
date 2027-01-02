@@ -582,12 +582,17 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
 
     // Listen for datasource:data from ServerSidePlugin — claim data for tree processing
     this.on('datasource:data', (detail: unknown) => {
-      const d = detail as DataSourceDataDetail;
-      if (!d.claimed) {
-        d.claimed = true;
-      }
+      (detail as DataSourceDataDetail).claimed = true;
       // Data flows through processRows pipeline — Tree receives it via the rows parameter
       // since ServerSide's processRows (hookPriority -10) runs first and returns managedNodes[]
+    });
+
+    // A host sync (#1080) replaced the rows: a load for a row it dropped would merge children
+    // into the host's earlier object before the next render cancels it, so cancel it now.
+    this.on('row-sync', (rows: unknown) => {
+      if (!this.#loads.size || this.queryBoolean('datasource:is-active')) return; // ServerSide owns its parents
+      const live = new Set(listTreeRows(rows as TreeRow[], this.config.childrenField ?? 'children'));
+      for (const [key, load] of [...this.#loads]) if (!live.has(load.row)) this.#cancelLoad(key);
     });
 
     // Listen for datasource:children — consume child rows from ServerSide
@@ -819,9 +824,7 @@ export class TreePlugin extends BaseGridPlugin<TreeConfig> implements HierarchyC
       if (!this.previousVisibleKeys.has(meta.key) && meta.depth > 0) {
         this.keysToAnimate.add(meta.key);
       }
-      if (this.#needsReconcile(meta)) {
-        this.#queueReconcile(meta);
-      }
+      if (this.#needsReconcile(meta)) this.#queueReconcile(meta);
     }
     this.previousVisibleKeys = currentKeys;
     this.#keys.end();

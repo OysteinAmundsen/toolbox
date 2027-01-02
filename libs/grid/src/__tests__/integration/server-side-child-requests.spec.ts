@@ -92,6 +92,19 @@ describe('ServerSide child requests from GroupingRows / MasterDetail (#531)', ()
       expect(plugin.getDetailData(0)).toBeUndefined();
     });
 
+    it('keeps an expanded server row and its pending load when a host sync swaps in a same-ID row (#1080)', async () => {
+      const { grid, plugin, getChildRows } = await createGrid(() => new Promise<GetChildRowsResult>(() => undefined));
+      plugin['toggleAndEmit'](grid.rows[0], 0);
+      const { signal } = getChildRows.mock.calls[0][0];
+
+      const next = [{ id: 1, name: 'Alice2' }];
+      grid._syncRows(next, [{ id: '1', row: next[0] }]);
+      await nextFrame(3);
+
+      expect(signal.aborted).toBe(false);
+      expect(plugin.isExpanded(0)).toBe(true);
+    });
+
     it('fetches detail data on programmatic expand() (#532)', async () => {
       const { grid, plugin, getChildRows } = await createGrid(async () => ({ rows: [{ id: 10 }] }));
 

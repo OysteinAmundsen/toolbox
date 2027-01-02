@@ -149,7 +149,7 @@ describe('Grid rows input (#1071)', () => {
     const grid = document.createElement('tbw-grid') as DataGridElement<Row>;
     state.grid = grid;
     document.body.appendChild(grid);
-    const updateRows = vi.spyOn(grid, 'updateRows').mockImplementation(() => undefined);
+    const syncRows = vi.spyOn(grid, '_syncRows').mockImplementation(() => undefined);
 
     let rows: Row[] = [{ id: 1, name: 'a' }];
     const directive = new Grid();
@@ -169,7 +169,50 @@ describe('Grid rows input (#1071)', () => {
     // The replaced array is a clean baseline again.
     rows = [{ id: 1, name: 'A' }, rows[1]];
     runEffects();
-    expect(updateRows).toHaveBeenCalledExactlyOnceWith([{ id: '1', changes: rows[0] }], 'sync');
+    expect(syncRows).toHaveBeenCalledExactlyOnceWith(rows, [{ id: '1', row: rows[0] }]);
+
+    // Equal values in new objects hand nothing over and keep the held rows as the baseline.
+    const held = rows;
+    rows = held.map((row) => ({ ...row }));
+    runEffects();
+    expect(syncRows).toHaveBeenCalledTimes(1);
+    held[0].name = 'edited'; // a grid edit to the row it holds
+    rows = held.map((row) => ({ ...row, name: row.id === 1 ? 'A' : row.name }));
+    runEffects();
+    expect(syncRows).toHaveBeenCalledTimes(2);
+
+    // A sync the grid cannot resolve falls back to a full replace.
+    syncRows.mockImplementation(() => {
+      throw new Error('getRowId failed on a group row');
+    });
+    rows = [rows[0], { id: 2, name: 'B' }];
+    runEffects();
+    expect(grid.sourceRows).toBe(rows);
+  });
+
+  it('renders an earlier rows array passed back after a value-only update (#1080)', async () => {
+    type Row = { id: number; name: string };
+    const grid = document.createElement('tbw-grid') as DataGridElement<Row>;
+    state.grid = grid;
+    document.body.appendChild(grid);
+    const original: Row[] = [{ id: 1, name: 'orig' }];
+    let rows = original;
+    const directive = new Grid();
+    Object.defineProperty(directive, 'gridConfig', { value: () => ({ getRowId: (row: Row) => String(row.id) }) });
+    Object.defineProperty(directive, 'rows', { value: () => rows });
+    const renderedRows = () => [...grid.querySelectorAll('.data-grid-row')].map((row) => row.textContent);
+    const runEffects = () => state.effects.forEach((run) => run());
+    runEffects();
+    await vi.waitFor(() => expect(renderedRows()).toEqual(['1orig']));
+
+    rows = [{ id: 1, name: 'optimistic' }];
+    runEffects();
+    await vi.waitFor(() => expect(renderedRows()).toEqual(['1optimistic']));
+    expect(original[0].name).toBe('orig');
+
+    rows = original;
+    runEffects();
+    await vi.waitFor(() => expect(renderedRows()).toEqual(['1orig']));
   });
 });
 

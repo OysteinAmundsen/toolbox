@@ -374,6 +374,9 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     (root) => this.#queryHierarchy({ all: true, roots: [root] }),
   );
 
+  /** Replaced rows synced in this task by tracked ID, whose `dirty-change` waits for all their fields. */
+  #syncedRows: Map<unknown, T> | undefined;
+
   /**
    * Cells currently mid-`cell-commit`, keyed `` `${rowId ?? rowIndex}\0${field}` ``.
    * A `cell-commit` listener commonly cascades by calling `updateRow`, which
@@ -890,6 +893,7 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
     this.#resetActiveEdit();
     this.#rowEditSnapshots.clear();
     this.#dirty.clear();
+    this.#syncedRows = undefined; // a queued sync report belongs to this attachment
     this.clearAllInvalid();
     this.#editingCells.clear();
     this.#editorValueCallbacks.clear();
@@ -981,9 +985,12 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       // Resolve the baseline owner BEFORE writing so a synced ID change still finds it.
       // A hierarchy plugin may name the nested row that owns a dotted write (its baseline
       // is shared by every ancestor snapshot) plus the remaining path segments.
-      const rowId = this.#tracksDirty ? this.#trackedId(rowData) : undefined;
+      // A replaced row's ID is the adapter-matched `ctx.rowId`: `getRowId` may change with `rows`.
+      const rowId = this.#tracksDirty ? (ctx.replaced ? ctx.rowId : this.#trackedId(rowData)) : undefined;
+      // A literal dotted key the host dropped is no path into the hierarchy.
+      const droppedKey = ctx.replaced && ctx.field.includes('.') && !Object.hasOwn(rowData as object, ctx.field);
       const owner =
-        rowId == null
+        rowId == null || droppedKey
           ? undefined
           : this.#queryRows<{ row: T; path: string[]; structural: boolean }>('rows:resolve-sync-owner', {
               row: rowData,
@@ -993,10 +1000,13 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
       let target: T = owner?.row ?? rowData;
       const targetId = target === rowData ? rowId : this.#trackedId(target);
       const previousId = this.#validation.hasAny ? this.#safeGetRowId(target) : undefined;
-      this.#writeField(rowData, ctx.field, ctx.newValue, targetId != null);
+      // A replaced row already holds the value (it may be frozen): never write into it.
+      if (!ctx.replaced) this.#writeField(rowData, ctx.field, ctx.newValue, targetId != null);
       if (targetId != null) {
         const value = ctx.newValue;
-        this.#dirty.rebaselineCell(targetId, owner?.path ?? ctx.field, value, owner?.structural, target);
+        // A replaced row's field is an own key, never a path (a literal dotted key stays literal).
+        const path = owner?.path ?? (ctx.replaced ? [ctx.field] : ctx.field);
+        this.#dirty.rebaselineCell(targetId, path, value, owner?.structural, target);
         // A whole-row replacement leaves the written object in the owner's place.
         if (owner && !owner.path.length) target = value as T;
         this.#dirty.displaced.delete(targetId); // the owner may be another object now
@@ -1005,7 +1015,41 @@ export class EditingPlugin<T = unknown> extends BaseGridPlugin<EditingConfig> {
         if (syncedId != null && syncedId !== previousId) {
           this.#validation.moveRow(previousId as string, syncedId); // a nested owner: `#writeField` only follows `rowData`
         }
-        for (const changedRow of new Set([rowData, target])) this.#refreshDirty(changedRow);
+        if (!ctx.replaced) {
+          for (const changedRow of new Set([rowData, target])) this.#refreshDirty(changedRow);
+        } else {
+          // A replaced row already holds every synced value: report it once all are re-baselined,
+          // and only its latest replacement (a row synced twice in one task).
+          const pending = (this.#syncedRows ??= new Map());
+          if (!pending.size) {
+            queueMicrotask(() => {
+              if (this.#syncedRows !== pending) return; // detached since
+              this.#syncedRows = undefined;
+              const signal = this.disconnectSignal; // a `dirty-change` listener may detach mid-report
+              // The current row (filtered-out ones too): a later sync of equal values commits nothing
+              // to record it, and a row renamed mid-sync may be pending under both IDs.
+              const rows = new Map<T, unknown>(); // current row → its pending key
+              const resolve = this.#createSourceRowResolver(); // hidden rows are indexed once
+              pending.forEach((row, id) => {
+                let current: T | undefined;
+                try {
+                  current = typeof id === 'string' ? resolve(id) : undefined;
+                } catch {
+                  // the grid's `getRowId` cannot read the rows yet (it changes with them)
+                }
+                rows.set(current ?? row, id);
+              });
+              for (const [row, id] of rows) {
+                if (signal.aborted) return;
+                // A listener's nested sync queued this row again: that batch reports its current object.
+                const requeued = this.#syncedRows as typeof pending | undefined; // not narrowed: listeners run
+                if (!requeued?.has(id)) this.#refreshDirty(row);
+              }
+            });
+          }
+          for (const changedRow of [rowData, target])
+            pending.set(this.#trackedId(changedRow) ?? changedRow, changedRow);
+        }
       }
       return true;
     }

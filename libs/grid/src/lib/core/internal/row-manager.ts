@@ -5,7 +5,7 @@
  * Owns:
  * - Row ID resolution (tryResolveRowId, resolveRowIdOrThrow)
  * - Row lookup (getRow)
- * - Row mutation (updateRow, updateRows, insertRow, removeRow)
+ * - Row mutation (updateRows, syncRows, insertRow, removeRow; grid.updateRow forwards to updateRows)
  *
  * Takes the grid reference directly (tightly coupled — this manager
  * can never live outside the grid).
@@ -15,7 +15,7 @@ import { MISSING_ROW_ID, ROW_NOT_FOUND, throwDiagnostic, warnDiagnostic } from '
 import { RenderPhase } from './render-scheduler';
 import { animateRow } from './row-animation';
 import { invalidateCellCache } from './rows';
-import { invalidateAccessorCache, readCellField, writeCellField } from './value-accessor';
+import { invalidateAccessorCache, isUnsafeKey, readCellField, writeCellField } from './value-accessor';
 
 // #region Standalone Row ID Helpers
 
@@ -41,8 +41,8 @@ export function tryResolveRowId<T>(row: T, getRowId?: (row: T) => string): strin
   }
 
   // Fallback: common ID fields
-  if ('id' in r && r.id != null) return String(r.id);
-  if ('_id' in r && r._id != null) return String(r._id);
+  if (r.id != null) return String(r.id);
+  if (r._id != null) return String(r._id);
 
   return undefined;
 }
@@ -73,6 +73,8 @@ function removeRowsByIdentity<T>(rows: T[], removals: readonly T[]): T[] {
 
   return pendingRemovals.size === initialSize ? rows : remainingRows;
 }
+
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 type TransactionRowEntry<T> = { row: T; index: number };
 
@@ -110,9 +112,12 @@ export class RowManager<T = any> {
    * - `true` → a plugin applied AND tracked the value itself; core must not re-apply.
    * - _(no response)_ → not handled; core applies the value in place (legacy path).
    *
-   * Emits `cell-change` for each field that actually changed and returns the list
+   * Emits `cell-change` for each field that actually changed and returns their count
    * so callers can decide whether to schedule a render. `commit: false` skips the
-   * plugin query and always applies in place (transaction updates).
+   * plugin query and always applies in place (transaction updates). A `prev` row
+   * that `row` replaces supplies the old values: `changes` is then a snapshot of `row` taken
+   * before any hook ran, and the keys of both are compared (a key only `prev` has was dropped);
+   * a veto cannot undo the replacement, and core writes into neither row.
    */
   #applyRowChanges(
     id: string,
@@ -121,17 +126,27 @@ export class RowManager<T = any> {
     changes: Partial<T>,
     source: UpdateSource,
     commit = true,
-  ): Array<{ field: string; oldValue: unknown; newValue: unknown }> {
+    prev = row,
+  ): number {
     const grid = this.#grid;
-    const changedFields: Array<{ field: string; oldValue: unknown; newValue: unknown }> = [];
+    let changed = 0;
     let rowId: string | undefined = id;
+    const replaced = prev !== row;
 
-    for (const [field, newValue] of Object.entries(changes)) {
+    // Entries are read up front: a listener may change `changes` (e.g. it is another row) mid-loop.
+    for (const [field, value] of Object.entries(replaced ? { ...prev, ...changes } : changes)) {
       // Guard against prototype-pollution keys before any read/query/write.
-      if (field === '__proto__' || field === 'constructor' || field === 'prototype') continue;
+      if (isUnsafeKey(field)) continue;
+      // A key only `prev` has was dropped by the host: its value is `undefined`, not `prev`'s.
+      const present = !replaced || Object.hasOwn(changes, field);
+      const newValue = present ? value : undefined;
 
-      const oldValue = readCellField(row, field);
-      if (oldValue === newValue) continue;
+      // A replaced row compares own keys (a literal dotted key is not a path, an inherited one is
+      // absent), and a key present on one side only is a change even when `undefined`.
+      const owned = replaced && Object.hasOwn(prev as object, field);
+      const oldValue = replaced ? (owned ? (prev as Record<string, unknown>)[field] : undefined) : readCellField(prev, field);
+      if (replaced ? Object.is(oldValue, newValue) && owned === present : oldValue === newValue)
+        continue;
 
       grid.__sortEpoch = undefined;
       const responses = commit
@@ -143,16 +158,18 @@ export class RowManager<T = any> {
             oldValue,
             newValue,
             source,
+            replaced,
           })
         : undefined;
       // A veto (`false`) from ANY plugin wins regardless of response order; a
       // `true` means a plugin applied AND tracked the value itself; otherwise
       // (no boolean response) core applies the value directly.
-      if (responses?.includes(false)) continue; // vetoed (validation/abortion)
+      if (!replaced && responses?.includes(false)) continue; // vetoed (validation/abortion)
 
-      const isCoreWrite = !responses?.includes(true);
+      const isCoreWrite = !replaced && !responses?.includes(true);
+      const getRowId = grid.effectiveConfig?.getRowId;
       // Not `rowId`: an edit or a `cell-change` handler may have changed the ID since.
-      const from = isCoreWrite ? tryResolveRowId(row, grid.effectiveConfig?.getRowId) : undefined;
+      const from = isCoreWrite ? tryResolveRowId(row, getRowId) : undefined;
       if (isCoreWrite) {
         // No data plugin handled it — apply in place (legacy behavior).
         writeCellField(row, field, newValue);
@@ -164,19 +181,24 @@ export class RowManager<T = any> {
       }
       // else: a data plugin already applied (and tracked) the value.
 
-      const nextRowId = tryResolveRowId(row, grid.effectiveConfig?.getRowId);
-      if (nextRowId !== rowId) {
-        rowId = nextRowId;
-        this.#rowIdVersion++;
-        grid._rebuildRowIdMap();
-      }
-      // Plugins that key state by row ID follow the row. One that applied the value has done so itself.
-      if (isCoreWrite && nextRowId !== from) {
-        grid._pluginManager?.emitPluginEvent('row-id-change', { row, from });
+      // A replaced row keeps its ID (the adapter diff matched it), and `getRowId` may change in
+      // the same host update, so the grid's resolver is not called on it.
+      if (!replaced) {
+        const nextRowId = tryResolveRowId(row, getRowId);
+        if (nextRowId !== rowId) {
+          rowId = nextRowId;
+          this.#rowIdVersion++;
+          grid._rebuildRowIdMap();
+        }
+        // Plugins that key state by row ID follow the row. One that applied the value has done so itself.
+        if (isCoreWrite && nextRowId !== from) {
+          grid._pluginManager?.emitPluginEvent('row-id-change', { row, from });
+        }
       }
 
-      changedFields.push({ field, oldValue, newValue });
+      changed++;
 
+      // Not `grid._emit`: that skips a disconnected grid, whose rows `updateRow` still changes.
       grid.dispatchEvent(
         new CustomEvent('cell-change', {
           detail: {
@@ -195,11 +217,7 @@ export class RowManager<T = any> {
       );
     }
 
-    return changedFields;
-  }
-
-  updateRow(id: string, changes: Partial<T>, source: UpdateSource = 'api'): void {
-    this.updateRows([{ id, changes }], source);
+    return changed;
   }
 
   updateRows(updates: Array<{ id: string; changes: Partial<T> }>, source: UpdateSource = 'api'): void {
@@ -226,8 +244,7 @@ export class RowManager<T = any> {
       }
 
       const { row, index } = entry;
-      const changedFields = this.#applyRowChanges(id, row, index, changes, source);
-      if (changedFields.length > 0) anyChanged = true;
+      if (this.#applyRowChanges(id, row, index, changes, source)) anyChanged = true;
     }
 
     // Schedule a single re-render for all changes.
@@ -242,6 +259,55 @@ export class RowManager<T = any> {
       grid._requestSchedulerPhase(RenderPhase.VIRTUALIZATION);
       grid._emitDataChange(idVersion === this.#rowIdVersion);
     }
+  }
+
+  /**
+   * Replace the source rows with a host's new array whose rows differ from the ones the
+   * grid holds only in values: same IDs, same order. `updates` names the replaced rows and
+   * their new objects from `rows`.
+   *
+   * Unlike `updateRows`, nothing is written into the rows the grid held: they belong to an
+   * earlier array of the host, which may pass that array back (#1080). Each changed field is
+   * still reported to data plugins as a `'sync'` commit against the NEW row (Editing
+   * re-baselines it) and emits `cell-change`. The source replacement rebuilds the row model.
+   */
+  syncRows(rows: T[], updates: ReadonlyArray<{ id: string; row: T }>): void {
+    const grid = this.#grid;
+    // Snapshot every change before any hook or listener runs (a cascade must not pass as host
+    // data). A row the grid didn't hold (e.g. removed through the API) simply arrives with `rows`.
+    // Each item is the `#applyRowChanges` arguments for one row.
+    const batch = updates.map(({ id, row }) => {
+      const entry = grid._getSourceRowEntry(id);
+      return entry && ([id, row, entry.index, { ...row }, 'sync', true, entry.row] as const);
+    });
+    const view = grid._rows;
+    const pairs = new Map(batch.map((args) => [args?.[6], args?.[1]]));
+    const getRowId = grid.effectiveConfig?.getRowId;
+    const idOf = (row: T): string | undefined => {
+      try {
+        return tryResolveRowId(row, getRowId);
+      } catch {
+        return undefined; // e.g. a group row
+      }
+    };
+    // The new rows by ID, with the descendants a hierarchy plugin lists (a replaced Tree parent
+    // brings new child objects too). The adapter's pairs come first: `getRowId` may change with
+    // `rows`, so the grid's resolver can disagree with the adapter's.
+    const next = new Map<string | undefined, T>();
+    for (const row of grid.query?.<T[]>('rows:resolve-source-rows', { all: true, roots: rows })?.[0] ?? rows) {
+      next.set(idOf(row), row);
+    }
+    next.delete(undefined);
+    // Not the `rows` setter: its queued update would put the view into source order before the
+    // ROWS rebuild. The swapped view keeps its order until then, so `cell-change` listeners (e.g. a
+    // cascading `updateRow`) resolve the new rows at consistent indices.
+    grid.sourceRows = rows;
+    grid._rows = view.map((row) => pairs.get(row) ?? next.get(idOf(row)) ?? row);
+    grid._requestSchedulerPhase(RenderPhase.ROWS);
+    // Plugins keyed by view index (Selection) note the swapped view (detail: the host's rows): the
+    // rebuild may re-sort or re-filter it (`row-set-change` follows).
+    grid._pluginManager?.emitPluginEvent('row-sync', rows);
+    for (const args of batch) if (args) this.#applyRowChanges(...args);
   }
 
   // --- Row mutation ---
@@ -269,7 +335,7 @@ export class RowManager<T = any> {
     grid._emitDataChange();
 
     if (animate) {
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await nextFrame();
       await animateRow(grid, idx, 'insert');
     }
   }
@@ -397,7 +463,7 @@ export class RowManager<T = any> {
       if (removedIds.has(id)) continue;
       const entry = rowResolver(id);
       // Transactions bypass the commitCellValue query: bulk data sync, not a user/API edit.
-      if (entry && this.#applyRowChanges(id, entry.row, entry.index, changes, 'api', false).length) {
+      if (entry && this.#applyRowChanges(id, entry.row, entry.index, changes, 'api', false)) {
         result.updated.push(entry.row);
       }
     }
@@ -475,7 +541,7 @@ export class RowManager<T = any> {
     const grid = this.#grid;
 
     if (result.added.length > 0) {
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await nextFrame();
       for (const row of result.added) {
         const idx = grid._rows.indexOf(row);
         if (idx >= 0) await animateRow(grid, idx, 'insert');

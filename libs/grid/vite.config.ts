@@ -589,11 +589,11 @@ export default defineConfig(({ command }) => ({
           bundleBudget({
             outDir,
             budgets: [
-              // Core: warn at 45 kB gzip, hard fail at 53 kB gzip / 170.5 kB raw (temporary: 52 kB gz for #910,
+              // Core: warn at 45 kB gzip, hard fail at 53 kB gzip / 175 kB raw (temporary: 52 kB gz for #910,
               // +1 kB gz / +0.5 kB raw for #1062 smooth scrolling + middle-click autoscroll and #1124's
-              // linear template scanner, after dedupe passes).
+              // linear template scanner, after dedupe passes; 175 kB raw approved for #1080's host row sync).
               // Keep core lean — push features to plugins unless they cost performance.
-              { path: 'index.js', maxSize: 170.5 * 1024, maxGzip: 53 * 1024, warnGzip: 45 * 1024 },
+              { path: 'index.js', maxSize: 175 * 1024, maxGzip: 53 * 1024, warnGzip: 45 * 1024 },
               // Plugins: 60 kB raw ceiling (raised from 55 kB for PR #993 so feature-rich
               // plugins — Editing, Filtering — keep room to grow). This is headroom, not a
               // target: still shrink plugins where possible and push new surface behind

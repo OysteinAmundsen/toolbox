@@ -530,6 +530,39 @@ describe('MultiSortPlugin', () => {
       // Should return cached result (same structure, shared object refs)
       expect(result2).toHaveLength(rows.length);
     });
+
+    it('keeps the frozen order with the incoming row objects while a row is edited (#1080)', () => {
+      const plugin = new MultiSortPlugin();
+      const rows = [
+        { id: 1, name: 'Charlie' },
+        { id: 2, name: 'Alice' },
+      ];
+      const grid = createGridMock(rows, sortableColumns);
+      grid._activeEditRows = 0;
+      grid._isGridEditMode = false;
+      Object.assign(grid, { getRowId: (row: { id: number }) => String(row.id) });
+      plugin.attach(grid as any);
+      plugin.setSortModel([{ field: 'name', direction: 'asc' }]);
+      plugin.processRows(rows); // Alice, Charlie
+
+      // A host sync hands a new Charlie object whose value would sort it first.
+      const next = [{ id: 1, name: 'Aaron' }, rows[1]];
+      const result = plugin.processRows(next);
+
+      expect(result).toEqual([rows[1], next[0]]); // order frozen, new object swapped in
+      expect(result[1]).toBe(next[0]);
+
+      // An unchanged `undefined` entry is an identity match, not a miss.
+      plugin['cachedSortResult'] = [undefined, next[0]];
+      const again = [{ id: 1, name: 'Aaron2' }];
+      expect(plugin.processRows([undefined, ...again])).toEqual([undefined, again[0]]);
+
+      // A hole reads like `undefined` (it must not break the ID index).
+      plugin['cachedSortResult'] = [undefined, again[0]];
+      const sparse: unknown[] = [];
+      sparse[1] = { id: 1, name: 'Aaron3' };
+      expect(plugin.processRows(sparse)).toEqual([undefined, sparse[1]]);
+    });
   });
 
   describe('afterRender', () => {

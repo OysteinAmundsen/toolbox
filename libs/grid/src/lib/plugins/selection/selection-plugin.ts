@@ -15,7 +15,7 @@ import { isHeaderControlEvent } from '../../core/internal/utils';
 import type { GridElement, HeaderClickEvent, PluginManifest, PluginQuery } from '../../core/plugin/base-plugin';
 import { BaseGridPlugin, CellClickEvent, CellMouseEvent } from '../../core/plugin/base-plugin';
 import { isExpanderColumn, isUtilityColumn } from '../../core/plugin/expander-column';
-import type { ColumnConfig } from '../../core/types';
+import type { ColumnConfig, GridHost } from '../../core/types';
 import type { ContextMenuParams, HeaderContextMenuItem } from '../context-menu/types';
 import {
   createDragAlternativeMenu,
@@ -609,6 +609,40 @@ export class SelectionPlugin extends BaseGridPlugin<SelectionConfig> {
       { signal: this.disconnectSignal },
     );
 
+    // A host sync (#1080) swaps new rows into the view (same order), and its rebuild can re-sort
+    // or re-filter them. Once a rebuilt view replaces the swapped one (not on a cascade's earlier
+    // `row-set-change`), follow the selected rows by ID.
+    let swapped: readonly unknown[] | undefined;
+    let syncedSource: unknown;
+    // Whether the pending sync changed any value (a nested Tree row reports its parent, and a
+    // second sync may replace a row again, so this is not tracked per row).
+    let changed = false;
+    this.on('row-sync', (rows) => {
+      swapped = this.rows;
+      syncedSource = rows;
+    });
+    grid.addEventListener(
+      'cell-change',
+      ((event: CustomEvent<{ source: string }>) => {
+        if (swapped && this.isOwnTarget(event) && event.detail.source === 'sync') changed = true;
+      }) as EventListener,
+      { signal: this.disconnectSignal },
+    );
+    this.on('row-set-change', () => {
+      if (!swapped || this.rows === swapped) return;
+      const view = swapped;
+      const source = syncedSource;
+      const valuesChanged = changed;
+      swapped = syncedSource = undefined; // hold no host data past the rebuild
+      // Reset before `#followRows`: its synchronous `selection-change` may start the next sync.
+      changed = false;
+      // A `rows` replacement overtook the sync before this rebuild (any length), or the sync dropped
+      // rows added through the API (`data-change` clears): it is not a sync to follow.
+      if (this.sourceRows !== source) return;
+      if (lastSourceRowCount !== -1 && this.sourceRows.length !== lastSourceRowCount) return;
+      this.#followRows(view, valuesChanged);
+    });
+
     // SC 2.5.7 fallback: without a ContextMenuPlugin there is no menu to
     // contribute "Extend selection to here" to, so host a bare one. Delegated
     // rather than per-cell — cells are recycled on every render.
@@ -737,6 +771,73 @@ export class SelectionPlugin extends BaseGridPlugin<SelectionConfig> {
     if (this.activeAxis !== 'column') {
       this.activeAxis = 'none';
     }
+    this.requestAfterRender();
+  }
+
+  /**
+   * Move a row-indexed selection from `view` (the swapped view its indices refer to, holding the
+   * new row objects) to where its rows are in the rebuilt view, by ID. A row that left the view is
+   * deselected. Ranges cover positions, not rows, so a range selection with a moved row is
+   * cleared. `selection-change` follows when the selection moved or the sync `changed` values:
+   * the selected rows may be new objects with new values.
+   */
+  #followRows(view: readonly unknown[], changed: boolean): void {
+    const host: GridHost = this.grid;
+    type Keyed = { __rowCacheKey?: unknown } | undefined;
+    const to = (index: number | null | undefined): number | null => {
+      if (index == null) return null;
+      const row = view[index];
+      // The same entry at an index both views hold (an untouched ID-less Tree child, a `null`) stays.
+      if (index < view.length && index < this.rows.length && this.rows[index] === row) return index;
+      // A synthetic row (e.g. a group header) has no real ID: it stays if its stable key does.
+      const key = (row as Keyed)?.__rowCacheKey;
+      if (key != null) return (this.rows[index] as Keyed)?.__rowCacheKey === key ? index : null;
+      let id: string | undefined;
+      try {
+        id = row == null ? undefined : this.grid.getRowId(row);
+      } catch {
+        // a row without an ID cannot be followed
+      }
+      return id == null ? null : (host._getRowEntry(id)?.index ?? null);
+    };
+    const moved = (index: number | null | undefined) => index != null && to(index) !== index;
+    // Range anchors (Shift+click/Arrow, "Extend selection to here") start from their record, not
+    // from its old index; cleared when it left the view.
+    const follow = (anchor: { row: number; col: number } | null) => {
+      const row = anchor && to(anchor.row);
+      return anchor && row != null ? { ...anchor, row } : null;
+    };
+    this.#extendAnchor = follow(this.#extendAnchor);
+    this.cellAnchor = follow(this.cellAnchor);
+    const indices = [...this.selected, this.selectedCell?.row, this.anchor, this.lastSelected];
+    if (!this.ranges.length && indices.every((index) => index == null)) return;
+    // Only indices in either view: a programmatic range may extend past either end.
+    const last = Math.max(view.length, this.rows.length) - 1;
+    const inRanges = (test: (index: number) => boolean) =>
+      this.ranges.some(({ startRow, endRow }) => {
+        const end = Math.min(last, Math.max(startRow, endRow));
+        for (let index = Math.max(0, Math.min(startRow, endRow)); index <= end; index++) {
+          if (test(index)) return true;
+        }
+        return false;
+      });
+    let quiet = false;
+    if (inRanges(moved)) {
+      const cellAnchor = this.cellAnchor;
+      this.clearSelectionSilent();
+      this.cellAnchor = cellAnchor; // the next Shift+click still extends from the (followed) anchor
+    } else if (indices.some(moved)) {
+      this.selected = new Set([...this.selected].map(to).filter((index): index is number => index != null));
+      this.anchor = to(this.anchor);
+      this.lastSelected = to(this.lastSelected);
+      const row = this.selectedCell && to(this.selectedCell.row);
+      this.selectedCell = row == null || !this.selectedCell ? null : { ...this.selectedCell, row };
+    } else if (!changed) {
+      return; // same rows with the same values
+    } else {
+      quiet = true; // only values changed: consumers need the new rows, screen readers hear nothing new
+    }
+    this.emit<SelectionChangeDetail>('selection-change', this.#buildEvent(quiet));
     this.requestAfterRender();
   }
 
@@ -2282,7 +2383,8 @@ export class SelectionPlugin extends BaseGridPlugin<SelectionConfig> {
    * ```
    */
   getSelection(): SelectionResult {
-    const event = this.#buildEvent();
+    // A read must not (re)schedule the screen-reader announcement or consume a pending one.
+    const event = this.#buildEvent(true);
     return {
       mode: this.config.mode,
       activeAxis: event.activeAxis,
@@ -2652,7 +2754,7 @@ export class SelectionPlugin extends BaseGridPlugin<SelectionConfig> {
 
   // #region Private Helpers
 
-  #buildEvent(): SelectionChangeDetail {
+  #buildEvent(quiet = false): SelectionChangeDetail {
     // Derive the axis from current state so all existing in-row code paths
     // (which mutate state then emit) report the correct axis without needing
     // to pre-set `this.activeAxis` themselves. Mutual exclusion is enforced
@@ -2705,6 +2807,7 @@ export class SelectionPlugin extends BaseGridPlugin<SelectionConfig> {
       this.columns.length,
       selectableColumnFields(this.#columnSpace().all),
     );
+    if (quiet) return event;
     // Debounced screen reader announcement for selection changes
     const span = this.#pendingSpanAnnouncement;
     this.#pendingSpanAnnouncement = null;

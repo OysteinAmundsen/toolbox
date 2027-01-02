@@ -107,6 +107,38 @@ describe('TbwGrid integration', () => {
     expect(typeof tm!.renderTeleport).toBe('function');
   });
 
+  it('renders an earlier reactive rows array passed back after a value-only update (#1080)', async () => {
+    type Row = { id: number; name: string };
+    const original: Row[] = [{ id: 1, name: 'orig' }];
+    const rows = ref<Row[]>(original);
+    app = createApp({
+      setup() {
+        return () =>
+          h(TbwGrid, {
+            rows: rows.value,
+            gridConfig: {
+              columns: [
+                { field: 'id', header: 'ID' },
+                { field: 'name', header: 'Name' },
+              ],
+              getRowId: (row: Row) => String(row.id),
+            },
+          });
+      },
+    });
+    app.mount(mountEl);
+    const renderedRows = () => [...mountEl.querySelectorAll('.data-grid-row')].map((row) => row.textContent);
+    await vi.waitFor(() => expect(renderedRows()).toEqual(['1orig']));
+    const held = rows.value;
+
+    rows.value = [{ id: 1, name: 'optimistic' }];
+    await vi.waitFor(() => expect(renderedRows()).toEqual(['1optimistic']));
+    expect(held[0].name).toBe('orig');
+
+    rows.value = held;
+    await vi.waitFor(() => expect(renderedRows()).toEqual(['1orig']));
+  });
+
   it('keeps each grid on its own GridTypeProvider when sibling grids use different providers (#957)', async () => {
     const rows = [{ id: 1, price: 5 }];
     const columns = [{ field: 'price', type: 'money' }];
@@ -843,7 +875,7 @@ type DiffRow = { id: number; name: string };
 /**
  * Smart row diffing: when `getRowId` is configured and only values changed
  * (same count, same IDs, same order), the adapter routes through
- * `grid.updateRows(..., 'sync')` instead of reassigning `grid.rows`. Structural
+ * `grid._syncRows(rows, updates)` instead of reassigning `grid.rows`. Structural
  * changes (add / remove / reorder) fall back to the full `grid.rows` replace.
  */
 describe('TbwGrid smart row diffing', () => {
@@ -882,10 +914,10 @@ describe('TbwGrid smart row diffing', () => {
     const gridEl = mountEl.querySelector('tbw-grid') as HTMLElement;
     expect(gridEl).not.toBeNull();
 
-    // Record updateRows() calls (do not call through — we only assert routing).
-    const updateRowsCalls: Array<[unknown, unknown]> = [];
-    (gridEl as unknown as { updateRows: unknown }).updateRows = (updates: unknown, source?: unknown) => {
-      updateRowsCalls.push([updates, source]);
+    // Record _syncRows() calls (do not call through — we only assert routing).
+    const syncRowsCalls: Array<[unknown, unknown]> = [];
+    (gridEl as unknown as { _syncRows: unknown })._syncRows = (rows: unknown, updates: unknown) => {
+      syncRowsCalls.push([rows, updates]);
     };
 
     // Count writes to the `rows` setter from this point (post-mount).
@@ -904,7 +936,7 @@ describe('TbwGrid smart row diffing', () => {
     return {
       gridEl,
       rowsRef,
-      updateRowsCalls,
+      syncRowsCalls,
       getRowsSetCount: () => rowsSetCount,
       setRows: async (r: DiffRow[]) => {
         rowsRef.value = r;
@@ -914,7 +946,7 @@ describe('TbwGrid smart row diffing', () => {
     };
   }
 
-  it("routes a value-only change through updateRows(..., 'sync') without reassigning grid.rows", async () => {
+  it('hands a value-only change to grid._syncRows() with the new row objects, without reassigning grid.rows', async () => {
     const spies = await mountWithSpies([
       { id: 1, name: 'a' },
       { id: 2, name: 'b' },
@@ -925,9 +957,35 @@ describe('TbwGrid smart row diffing', () => {
       { id: 2, name: 'b' },
     ]);
 
-    expect(spies.updateRowsCalls.length).toBe(1);
-    expect(spies.updateRowsCalls[0][1]).toBe('sync');
+    const next = spies.rowsRef.value;
+    // Row 2 is a new object with equal values: nothing to sync for it.
+    expect(spies.syncRowsCalls).toEqual([[next, [{ id: '1', row: next[0] }]]]);
+    expect(spies.syncRowsCalls[0][0]).toBe(next);
     expect(spies.getRowsSetCount()).toBe(0);
+  });
+
+  it('keeps the rows the grid holds as the diff baseline when equal values are skipped', async () => {
+    const spies = await mountWithSpies([{ id: 1, name: 'a' }]);
+    const held = spies.rowsRef.value[0];
+
+    await spies.setRows([{ id: 1, name: 'a' }]);
+    expect(spies.syncRowsCalls).toHaveLength(0);
+    held.name = 'edited'; // a grid edit to the row it holds
+    await spies.setRows([{ id: 1, name: 'a' }]);
+
+    expect(spies.syncRowsCalls).toHaveLength(1);
+  });
+
+  it('falls back to grid.rows assignment when grid._syncRows() throws', async () => {
+    const spies = await mountWithSpies([{ id: 1, name: 'a' }]);
+    (spies.gridEl as unknown as { _syncRows: () => void })._syncRows = () => {
+      throw new Error('getRowId failed on a group row');
+    };
+
+    await spies.setRows([{ id: 1, name: 'A' }]);
+
+    expect(spies.getRowsSetCount()).toBe(1);
+    expect((spies.gridEl as DataGridElement<DiffRow>).sourceRows).toBe(spies.rowsRef.value);
   });
 
   it('falls back to grid.rows assignment for a structural change (reorder)', async () => {
@@ -941,7 +999,7 @@ describe('TbwGrid smart row diffing', () => {
       { id: 1, name: 'a' },
     ]);
 
-    expect(spies.updateRowsCalls.length).toBe(0);
+    expect(spies.syncRowsCalls.length).toBe(0);
     expect(spies.getRowsSetCount()).toBeGreaterThan(0);
   });
 
@@ -954,17 +1012,6 @@ describe('TbwGrid smart row diffing', () => {
 
     await spies.setRows([{ id: 3, name: 'c' }]);
     expect(spies.getRowsSetCount()).toBe(1);
-  });
-
-  it('hands over the current array when a row is pushed after a value-only update (#839)', async () => {
-    const spies = await mountWithSpies([{ id: 1, name: 'a' }]);
-    await spies.setRows([{ id: 1, name: 'A' }]);
-    expect(spies.updateRowsCalls.length).toBe(1);
-
-    spies.rowsRef.value.push({ id: 2, name: 'b' });
-    await nextTick();
-
-    expect((spies.gridEl as DataGridElement<DiffRow>).sourceRows.map((row) => row.name)).toEqual(['A', 'b']);
   });
 
   it.each([
@@ -989,7 +1036,7 @@ describe('TbwGrid smart row diffing', () => {
       { id: 1, name: 'A' },
       { id: 2, name: 'b' },
     ]);
-    expect(spies.updateRowsCalls.length).toBe(1);
+    expect(spies.syncRowsCalls.length).toBe(1);
   });
 
   it('renders rows pushed into an array that was empty on mount (#839)', async () => {

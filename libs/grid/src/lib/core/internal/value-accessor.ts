@@ -39,7 +39,7 @@ export let accessorCacheRevision = 0;
 // Prototype-pollution guard applied to every path segment on read AND write.
 // Uses explicit `===` comparisons (not a Set lookup) so static analyzers
 // recognize the barrier guarding the assignments in `setByPath`/`writeCellField`.
-function isUnsafeKey(key: string): boolean {
+export function isUnsafeKey(key: string): boolean {
   return key === '__proto__' || key === 'constructor' || key === 'prototype';
 }
 

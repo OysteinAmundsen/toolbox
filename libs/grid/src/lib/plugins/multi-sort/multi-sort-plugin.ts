@@ -213,9 +213,8 @@ export class MultiSortPlugin extends BaseGridPlugin<MultiSortConfig> {
     // in-place value mutations are already visible) instead of unsorted input.
     const grid = this.#internalGrid;
     if (!grid._isGridEditMode && typeof grid._activeEditRows === 'number' && grid._activeEditRows !== -1) {
-      if (this.cachedSortResult && this.cachedSortResult.length === rows.length) {
-        return [...this.cachedSortResult];
-      }
+      const frozen = this.cachedSortResult && this.#refreshFrozen(this.cachedSortResult, rows);
+      if (frozen) return [...(this.cachedSortResult = frozen)];
     }
 
     // Sort a copy: with no earlier copying stage the input IS the consumer's
@@ -233,6 +232,41 @@ export class MultiSortPlugin extends BaseGridPlugin<MultiSortConfig> {
     }
     this.cachedSortResult = mutableRows;
     return mutableRows;
+  }
+
+  /**
+   * The frozen sort order with the incoming row objects: a host sync (#1080) or a `rows`
+   * replacement hands new objects for the same rows, matched by identity, then by ID.
+   * `null` when the rows no longer match the cached order (re-sort instead).
+   */
+  #refreshFrozen(cached: unknown[], rows: readonly unknown[]): unknown[] | null {
+    if (cached.length !== rows.length) return null;
+    const live = new Set(rows);
+    if (cached.every((row) => live.has(row))) return cached;
+    const idOf = (row: unknown): string | undefined => {
+      try {
+        return this.grid.getRowId(row);
+      } catch {
+        return undefined; // a row without an ID cannot be matched
+      }
+    };
+    const byId = new Map<string, unknown>();
+    for (const row of rows) {
+      // `for…of` reads a hole as `undefined` (no ID), unlike `rows.map`, which keeps it.
+      const id = idOf(row);
+      if (id !== undefined) byId.set(id, row);
+    }
+    let missed = false;
+    const fresh = cached.map((row) => {
+      if (live.has(row)) return row;
+      const id = idOf(row);
+      if (id === undefined || !byId.has(id)) {
+        missed = true;
+        return undefined;
+      }
+      return byId.get(id);
+    });
+    return missed ? null : fresh;
   }
 
   /** @internal */

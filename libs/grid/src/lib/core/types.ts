@@ -3580,9 +3580,16 @@ export interface TbwScrollDetail {
  * - `'cascade'`: Triggered by `updateRow()` in an event handler
  * - `'api'`: External programmatic update via `grid.updateRow()`
  * - `'sync'`: Declarative data replacement from the host (e.g. a framework
- *   adapter syncing its `rows` prop in place). Applied to the grid data but
- *   treated as authoritative external data, NOT a user edit: data plugins
- *   (e.g. editing) MUST NOT mark the row dirty or record undo/redo history.
+ *   adapter syncing a new `rows` array whose rows changed only in values).
+ *   The grid takes the host's new row objects; `ctx.row` / `cell-change.row` is
+ *   the new object, which held the value when the sync started (`ctx.newValue` /
+ *   `cell-change.newValue` come from the host's snapshot, so an earlier listener
+ *   may have changed the live row since; `updateRow(s)` called with
+ *   `'sync'` still writes in place). Treated as authoritative
+ *   external data, NOT a user edit: data plugins (e.g. editing) MUST NOT mark
+ *   the row dirty or record undo/redo history. An adapter replacement
+ *   (`ctx.replaced`) has already taken effect and cannot be vetoed;
+ *   `updateRow(s)` with `'sync'` still honors a veto.
  * - `'history'`: Re-application of a value by the undo/redo plugin. Data
  *   plugins (e.g. editing) apply the value but MUST NOT record a fresh
  *   history entry or mark the row changed — the undo stack owns this change.
@@ -3694,7 +3701,12 @@ export interface CellChangeDetail<TRow = unknown> {
   oldValue: unknown;
   /** Value after change */
   newValue: unknown;
-  /** All changes passed to updateRow/updateRows (for context) */
+  /**
+   * All changes passed to updateRow/updateRows (for context). For an adapter sync
+   * (`source: 'sync'` from a framework `rows` update) it is the shallow snapshot of
+   * the host's new row instead: unchanged keys included, dropped keys absent (even
+   * when `field` names one), so do not apply it as a patch.
+   */
   changes: Partial<TRow>;
   /** Origin of this change */
   source: UpdateSource;

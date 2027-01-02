@@ -620,7 +620,19 @@ export class DirtyTrackingManager<T> {
       return valueCopy;
     };
     const write = () => {
-      if (typeof field === 'string') writeCellField(baseline, field, copy());
+      // A plain key (no path) the host's replacement row dropped leaves the baseline too, or stays
+      // absent when the baseline never had it (`deepEqual` counts keys).
+      const key =
+        typeof field === 'string'
+          ? field.includes('.')
+            ? undefined
+            : field
+          : field.length === 1
+            ? field[0]
+            : undefined;
+      if (key !== undefined && value === undefined && !Object.prototype.propertyIsEnumerable.call(owner, key)) {
+        delete (baseline as Record<string, unknown>)[key];
+      } else if (typeof field === 'string') writeCellField(baseline, field, copy());
       else if (field.length) setByPath(baseline, field, copy());
       else assignClone(baseline, value as T);
     };

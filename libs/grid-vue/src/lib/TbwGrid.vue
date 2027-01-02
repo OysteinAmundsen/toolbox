@@ -948,15 +948,16 @@ onBeforeUnmount(() => {
 // Watch for prop changes
 //
 // Smart diff: when getRowId is configured and the same rows appear in the same
-// order with only their values changed, route through updateRows() to patch
-// in-place. This triggers only RenderPhase.VIRTUALIZATION instead of the
-// heavier ROWS phase (which rebuilds the row model and re-applies sort/filter).
-// Mirrors the React and Angular adapters.
+// order with only their values changed, hand the new array over through
+// _syncRows(): the grid takes the new row objects (it never writes into the
+// previous ones, which the host may pass back, #1080) and data plugins treat
+// each changed value as authoritative host data. Mirrors the React and Angular
+// adapters.
 //
 // Rows are immutable input: assign a new array to update the grid. This must not
 // be a deep watch, which would traverse every row and field (#839). `length` is
 // watched so in-place adds and removes still reach a grid that holds a different
-// array: one mounted with empty rows, or one patched through updateRows() below.
+// array: one mounted with empty rows, or one changed through insertRow() or a transaction.
 watch([() => props.rows, () => props.rows?.length] as const, ([newRows], [oldRows]) => {
   const grid = gridRef.value;
   if (!grid) return;
@@ -979,16 +980,15 @@ watch([() => props.rows, () => props.rows?.length] as const, ([newRows], [oldRow
       : null;
 
   if (diff !== null) {
-    if (diff.length > 0) {
-      // 'sync' source: authoritative host data, not a user edit — editing
-      // plugin skips dirty marking / undo history for it.
-      try {
-        grid.updateRows(diff, 'sync');
-      } catch {
-        // getRowId changed alongside rows (grid still resolving ids with the
-        // previous resolver) or an id vanished — fall back to a full replace.
-        grid.rows = newRows;
-      }
+    // Same rows with the same values: nothing is handed over, so the rows the grid holds stay the
+    // diff baseline (a later grid edit to them must still compare as a change).
+    if (diff.length === 0) return;
+    try {
+      grid._syncRows(newRows, diff);
+    } catch {
+      // The grid could not resolve the rows it holds (e.g. a `getRowId` that throws on a
+      // group row): a full replace still applies the new array.
+      grid.rows = newRows;
     }
     trackRows(newRows);
     return;

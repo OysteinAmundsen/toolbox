@@ -4049,6 +4049,329 @@ describe('EditingPlugin', () => {
       expect(undoPlugin.canUndo()).toBe(false);
     });
 
+    it('_syncRows re-baselines against the new (frozen) row without writing into either row (#1080)', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click', dirtyTracking: true });
+      const undoPlugin = new UndoRedoPlugin();
+      grid.gridConfig = {
+        columns: [{ field: 'name', header: 'Name', editable: true }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin, undoPlugin],
+      };
+      const original = [Object.freeze({ id: 1, name: 'orig' })];
+      grid.rows = original;
+      await waitUpgrade(grid);
+
+      const optimistic = [Object.freeze({ id: 1, name: 'optimistic' })];
+      grid._syncRows(optimistic, [{ id: '1', row: optimistic[0] }]);
+      await nextFrame();
+      expect(grid._rows[0]).toBe(optimistic[0]);
+      expect(editingPlugin.isDirty('1')).toBe(false);
+
+      // Rolling back to the earlier array restores its values, still pristine.
+      grid._syncRows(original, [{ id: '1', row: original[0] }]);
+      await nextFrame();
+      expect(grid._rows[0]).toBe(original[0]);
+      expect(original[0].name).toBe('orig');
+      expect(editingPlugin.isDirty('1')).toBe(false);
+      expect(undoPlugin.canUndo()).toBe(false);
+    });
+
+    it('_syncRows keeps a row pristine when the host drops or adds keys (#1080)', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click', dirtyTracking: true });
+      grid.gridConfig = {
+        columns: [{ field: 'name', header: 'Name', editable: true }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+      };
+      grid.rows = [{ id: 1, name: 'a', note: 'x' }];
+      await waitUpgrade(grid);
+
+      const sync = async (row: Record<string, unknown>) => {
+        grid._syncRows([row], [{ id: '1', row }]);
+        await nextFrame();
+      };
+      // Dropped key, then a key added as `undefined` (no value change at all).
+      await sync({ id: 1, name: 'a' });
+      expect(editingPlugin.isDirty('1')).toBe(false);
+      await sync({ id: 1, name: 'a', note: undefined });
+      expect(editingPlugin.isDirty('1')).toBe(false);
+      // The key turns non-enumerable: dropped for the diff, so it leaves the baseline too.
+      await sync({ id: 1, name: 'a', note: 'y' });
+      await sync(Object.defineProperty({ id: 1, name: 'a' }, 'note', { value: 'y', enumerable: false }));
+      expect(editingPlugin.isDirty('1')).toBe(false);
+    });
+
+    it('_syncRows neither writes into a frozen row nor follows a dropped literal dotted key as a path (#1080)', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click', dirtyTracking: true });
+      grid.gridConfig = {
+        columns: [{ field: 'name', header: 'Name' }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+      };
+      grid.rows = [{ id: 1, name: 'a', 'address.city': 'literal', address: { city: 'Oslo' } }];
+      await waitUpgrade(grid);
+
+      const next = [Object.freeze({ id: 1, name: 'b', address: Object.freeze({ city: 'Oslo' }) })];
+      expect(() => grid._syncRows(next, [{ id: '1', row: next[0] }])).not.toThrow();
+      await nextFrame();
+      expect(grid._rows[0]).toBe(next[0]);
+      expect(editingPlugin.isDirty('1')).toBe(false);
+
+      // Adding the literal key back re-baselines it, not the nested `address.city`.
+      const added = [{ ...next[0], 'address.city': 'literal' }];
+      grid._syncRows(added, [{ id: '1', row: added[0] }]);
+      await nextFrame();
+      expect(editingPlugin.isDirty('1')).toBe(false);
+    });
+
+    it('_syncRows reports a multi-field sync of a pristine row once, as pristine (#1080)', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click', dirtyTracking: true });
+      grid.gridConfig = {
+        columns: [{ field: 'name', header: 'Name' }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+      };
+      grid.rows = [{ id: 1, name: 'a', age: 1 }];
+      await waitUpgrade(grid);
+      const types: string[] = [];
+      grid.on('dirty-change', ({ type }: any) => types.push(type));
+
+      const row = { id: 1, name: 'b', age: 2 };
+      grid._syncRows([row], [{ id: '1', row }]);
+      await Promise.resolve();
+
+      expect(types).toEqual(['pristine']);
+
+      // Synced twice in one task: only the latest replacement is reported.
+      types.length = 0;
+      const first = { id: 1, name: 'c', age: 3 };
+      grid._syncRows([first], [{ id: '1', row: first }]);
+      const second = { id: 1, name: 'd', age: 3 };
+      grid._syncRows([second], [{ id: '1', row: second }]);
+      await Promise.resolve();
+      expect(types).toEqual(['pristine']);
+
+      // A second replacement with equal values commits nothing, yet the report names it.
+      const rows: unknown[] = [];
+      grid.on('dirty-change', ({ row: reported }: any) => rows.push(reported));
+      const changed = { id: 1, name: 'e', age: 3 };
+      grid._syncRows([changed], [{ id: '1', row: changed }]);
+      const equal = { ...changed };
+      grid._syncRows([equal], [{ id: '1', row: equal }]);
+      await Promise.resolve();
+      expect(rows).toEqual([equal]);
+      expect(rows[0]).toBe(equal);
+    });
+
+    it('_syncRows leaves a row a dirty-change listener syncs again to that sync’s report (#1080)', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click', dirtyTracking: true });
+      grid.gridConfig = {
+        columns: [{ field: 'name', header: 'Name' }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+      };
+      grid.rows = [
+        { id: 1, name: 'a' },
+        { id: 2, name: 'b' },
+      ];
+      await waitUpgrade(grid);
+      const reports: string[] = [];
+      grid.on('dirty-change', ({ rowId, type }: any) => {
+        reports.push(`${rowId}:${type}`);
+        if (reports.length > 1) return;
+        const newer = [grid.sourceRows[0], { id: 2, name: 'b3' }];
+        grid._syncRows(newer, [{ id: '2', row: newer[1] }]);
+      });
+
+      const rows = [
+        { id: 1, name: 'a2' },
+        { id: 2, name: 'b2' },
+      ];
+      grid._syncRows(rows, [
+        { id: '1', row: rows[0] },
+        { id: '2', row: rows[1] },
+      ]);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(reports).toEqual(['1:pristine', '2:pristine']);
+    });
+
+    it('_syncRows re-baselines under the adapter-matched ID while getRowId changes (#1080)', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click', dirtyTracking: true });
+      const config = {
+        columns: [{ field: 'name', header: 'Name' }],
+        getRowId: (row: any) => row.key.toLowerCase(),
+        plugins: [editingPlugin],
+      };
+      grid.gridConfig = config;
+      grid.rows = [{ key: 'A', id: 'a', name: 'old' }];
+      await waitUpgrade(grid);
+
+      // The host renames the ID field in the same update; the grid still has the old resolver.
+      const row = { id: 'a', name: 'new' };
+      grid._syncRows([row], [{ id: 'a', row }]);
+      grid.gridConfig = { ...config, getRowId: (r: any) => String(r.id) };
+      await nextFrame(2);
+      expect(editingPlugin.isDirty('a')).toBe(false);
+    });
+
+    it('_syncRows drops its queued dirty report when the plugin detaches mid-sync (#1080)', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click', dirtyTracking: true });
+      grid.gridConfig = {
+        columns: [{ field: 'name', header: 'Name' }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+      };
+      grid.rows = [{ id: 1, name: 'a' }];
+      await waitUpgrade(grid);
+      const emit = vi.spyOn(editingPlugin as any, 'emit');
+      grid.on('cell-change', ({ source }: any) => {
+        if (source === 'sync') editingPlugin.detach();
+      });
+
+      const row = { id: 1, name: 'b' };
+      grid._syncRows([row], [{ id: '1', row }]);
+      await Promise.resolve();
+      expect(emit.mock.calls.filter(([type]) => type === 'dirty-change')).toEqual([]);
+    });
+
+    it('_syncRows stops its dirty report when a dirty-change listener detaches the plugin (#1080)', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click', dirtyTracking: true });
+      grid.gridConfig = {
+        columns: [{ field: 'name', header: 'Name' }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+      };
+      grid.rows = [
+        { id: 1, name: 'a' },
+        { id: 2, name: 'b' },
+      ];
+      await waitUpgrade(grid);
+      const emit = vi.spyOn(editingPlugin as any, 'emit');
+      grid.on('dirty-change', () => editingPlugin.detach());
+
+      const rows = [
+        { id: 1, name: 'a2' },
+        { id: 2, name: 'b2' },
+      ];
+      grid._syncRows(rows, [
+        { id: '1', row: rows[0] },
+        { id: '2', row: rows[1] },
+      ]);
+      await Promise.resolve();
+      expect(emit.mock.calls.filter(([type]) => type === 'dirty-change')).toHaveLength(1);
+    });
+
+    it('_syncRows keeps the baseline of a row a listener renames mid-sync (#1080)', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click', dirtyTracking: true });
+      grid.gridConfig = {
+        columns: [{ field: 'name', header: 'Name' }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+      };
+      grid.rows = [{ id: 1, name: 'a', age: 1 }];
+      await waitUpgrade(grid);
+      let renamed = false;
+      grid.on('cell-change', ({ source }: any) => {
+        if (source !== 'sync' || renamed) return;
+        renamed = true;
+        grid.updateRow('1', { id: 7 }, 'sync');
+      });
+
+      const row = { id: 1, name: 'b', age: 2 };
+      grid._syncRows([row], [{ id: '1', row }]);
+      // Only the queued report remains (the rename reported itself): pending under both IDs, sent once.
+      const reports: unknown[] = [];
+      grid.on('dirty-change', ({ row: reported }: any) => reports.push(reported));
+      await nextFrame(2);
+      expect(editingPlugin.hasBaseline('7')).toBe(true);
+      expect(editingPlugin.isDirty('7')).toBe(false);
+      expect(reports).toEqual([row]);
+    });
+
+    it('_syncRows reports the latest replacement of a filtered-out row (#1080)', async () => {
+      class HideFirst extends BaseGridPlugin {
+        readonly name = 'hideFirst';
+        override processRows(rows: readonly any[]): any[] {
+          return rows.filter((row) => row.id !== 1);
+        }
+      }
+      const editingPlugin = new EditingPlugin({ editOn: 'click', dirtyTracking: true });
+      grid.gridConfig = {
+        columns: [{ field: 'name', header: 'Name' }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [new HideFirst(), editingPlugin],
+      };
+      grid.rows = [
+        { id: 1, name: 'a' },
+        { id: 2, name: 'b' },
+      ];
+      await waitUpgrade(grid);
+      const reports: unknown[] = [];
+      grid.on('dirty-change', ({ row: reported }: any) => reports.push(reported));
+
+      const changed = [{ id: 1, name: 'c' }, grid.sourceRows[1]];
+      grid._syncRows(changed, [{ id: '1', row: changed[0] }]);
+      const equal = [{ ...changed[0] }, grid.sourceRows[1]];
+      grid._syncRows(equal, [{ id: '1', row: equal[0] }]);
+      await Promise.resolve();
+      expect(reports).toHaveLength(1);
+      expect(reports[0]).toBe(equal[0]);
+    });
+
+    it('_syncRows keeps a key a local edit added absent when the host omits it (#1080)', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click', dirtyTracking: true });
+      grid.gridConfig = {
+        columns: [{ field: 'name', header: 'Name' }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+      };
+      grid.rows = [{ id: 1, name: 'a' }];
+      await waitUpgrade(grid);
+      grid.updateRow('1', { note: 'x' });
+      expect(editingPlugin.isDirty('1')).toBe(true);
+
+      const row = { id: 1, name: 'a' };
+      grid._syncRows([row], [{ id: '1', row }]);
+      await nextFrame(2);
+      expect(editingPlugin.isDirty('1')).toBe(false);
+    });
+
+    it('_syncRows drops an own key that the replacement only inherits (#1080)', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click', dirtyTracking: true });
+      grid.gridConfig = {
+        columns: [{ field: 'name', header: 'Name' }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [editingPlugin],
+      };
+      grid.rows = [{ id: 1, name: 'a', toString: 'custom' }];
+      await waitUpgrade(grid);
+
+      const row = { id: 1, name: 'a' };
+      grid._syncRows([row], [{ id: '1', row }]);
+      await nextFrame();
+      expect(editingPlugin.isDirty('1')).toBe(false);
+    });
+
+    it('_syncRows keeps a dropped literal `children.…` key out of the Tree (#1080)', async () => {
+      const editingPlugin = new EditingPlugin({ editOn: 'click', dirtyTracking: true });
+      grid.gridConfig = {
+        columns: [{ field: 'name', header: 'Name' }],
+        getRowId: (row: any) => String(row.id),
+        plugins: [new TreePlugin({ defaultExpanded: true }), editingPlugin],
+      };
+      const child = { id: 2, name: 'child' };
+      grid.rows = [{ id: 1, name: 'parent', 'children.0.name': 'literal', children: [child] }];
+      await waitUpgrade(grid);
+
+      const row = { id: 1, name: 'parent', children: [child] };
+      grid._syncRows([row], [{ id: '1', row }]);
+      await nextFrame();
+      expect(editingPlugin.isDirty('1')).toBe(false);
+      expect(editingPlugin.isDirty('2')).toBe(false);
+    });
+
     it('undo reverts a programmatic mutation and restores pristine state (no re-record loop)', async () => {
       const editingPlugin = new EditingPlugin({ editOn: 'click', dirtyTracking: true });
       const undoPlugin = new UndoRedoPlugin();

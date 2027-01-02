@@ -563,10 +563,11 @@ function removeFirst() {
 
 ### Smart Row Diffing
 
-When `getRowId` is configured in `:grid-config`, the adapter automatically diffs the previous and incoming `:rows` binding on every update. If only **values** changed — the row count and every row ID are the same — the adapter routes through `updateRows()` internally rather than replacing the whole array:
+When `getRowId` is configured in `:grid-config`, the adapter automatically diffs the previous and incoming `:rows` binding on every update. If only **values** changed — the row count and every row ID are the same — the adapter hands the new array to the grid as **host data** rather than a plain replacement:
 
-- **Lighter render** — only the `VIRTUALIZATION` phase runs instead of the full `ROWS` phase.
-- **Selection preserved** — the `SelectionPlugin` only clears selection when `sourceRowCount` changes, so value-only updates keep any active selection and scroll position intact.
+- **Not marked dirty** — with dirty tracking, the Editing plugin takes the changed values as the new pristine baseline and records no undo history. `cell-change` fires per changed field with `source: 'sync'`.
+- **Your rows stay untouched** — the grid takes the new row objects and never writes into the ones it held before, so passing an earlier array back (for example to roll back an optimistic update) shows its values again.
+- **Selection follows the rows** — the row model is rebuilt as for any new array, so sorting and filtering reflect the new values, and the `SelectionPlugin` moves a row or cell selection with its rows (by ID). A row that is filtered out is deselected, and a range selection whose rows moved is cleared. Scroll position is kept.
 
 Structural changes — rows added, removed, or **reordered**, or an ID appearing/disappearing — fall back to full replacement as before. The smart diff only runs when the row IDs match in the same order.
 
@@ -578,7 +579,7 @@ Structural changes — rows added, removed, or **reordered**, or an ID appearing
 />
 ```
 
-When `employees.value` is replaced with the same count and same IDs, the adapter calls `updateRows()` instead — selection stays.
+When `employees.value` is replaced with the same count and same IDs, the adapter syncs them as host data instead — selection stays.
 
 The diff compares row objects by reference, so give each changed row a new object as well as a new array:
 

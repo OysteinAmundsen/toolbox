@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TreePlugin } from './tree-plugin';
+import { BaseGridPlugin, type PluginQuery } from '../../core/plugin/base-plugin';
 import type { TreeConfig } from './types';
 
 // Import grid for full integration test
@@ -1292,6 +1293,59 @@ describe('tree plugin integration', () => {
 
       expect(grid.querySelector('.tbw-spinner--small')).toBeNull();
       expect(grid.querySelector('.data-grid-row')?.hasAttribute('aria-busy')).toBe(false);
+    });
+
+    it('cancels the load of a parent a host sync replaced, before it can resolve (#1080)', async () => {
+      let resolve!: (rows: Array<Record<string, unknown>>) => void;
+      const { grid, plugin } = await setup({ loadChildren: () => new Promise((r) => (resolve = r)) });
+      const ends: boolean[] = [];
+      grid.addEventListener('tree-load-end', (e) => ends.push((e as CustomEvent).detail.cancelled === true));
+      plugin.expand('p1');
+      await nextFrame();
+      const old = grid.sourceRows[0];
+
+      const next = [{ ...old, name: 'Parent2' }];
+      const sync = grid as GridElement & { _syncRows(rows: unknown[], updates: { id: string; row: unknown }[]): void };
+      sync._syncRows(next, [{ id: 'p1', row: next[0] }]);
+      resolve([{ id: 'c1', name: 'Child' }]);
+      await Promise.resolve();
+
+      expect(old.children).toBe(true); // the host's earlier row is untouched
+      expect(ends).toEqual([true]);
+    });
+
+    it('keeps pending loads on a host sync while ServerSide owns the parents (#1080)', async () => {
+      const signals: AbortSignal[] = [];
+      class FakeServerSide extends BaseGridPlugin {
+        readonly name = 'fakeServerSide';
+        static override readonly manifest = {
+          queries: [
+            { type: 'datasource:is-active', description: 'active' },
+            { type: 'datasource:fetch-children', description: 'never settles' },
+          ],
+        };
+        override handleQuery(query: PluginQuery): unknown {
+          if (query.type === 'datasource:is-active') return true;
+          if (query.type === 'datasource:fetch-children')
+            signals.push((query.context as { signal: AbortSignal }).signal);
+          return undefined;
+        }
+      }
+      const grid = document.createElement('tbw-grid') as GridElement;
+      document.body.appendChild(grid);
+      const plugin = new TreePlugin({ defaultExpanded: false, childrenField: 'children' });
+      grid.gridConfig = { columns: [{ field: 'name', header: 'Name' }], plugins: [new FakeServerSide(), plugin] };
+      grid.rows = [{ id: 'p1', name: 'Parent', children: true }];
+      await waitUpgrade(grid);
+      plugin.expand('p1');
+      await nextFrame();
+      expect(signals).toHaveLength(1);
+
+      const next = [{ id: 'other', name: 'Other' }];
+      const sync = grid as GridElement & { _syncRows(rows: unknown[], updates: { id: string; row: unknown }[]): void };
+      sync._syncRows(next, []);
+
+      expect(signals[0].aborted).toBe(false);
     });
 
     it('emits tree-load-error on rejection and allows a retry', async () => {

@@ -2986,7 +2986,7 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
    * ```
    */
   updateRow(id: string, changes: Partial<T>, source: UpdateSource = 'api'): void {
-    this.#rowManager.updateRow(id, changes, source);
+    this.#rowManager.updateRows([{ id, changes }], source);
   }
 
   /**
@@ -3021,6 +3021,18 @@ export class DataGridElement<T = any> extends HTMLElement implements InternalGri
    */
   updateRows(updates: Array<{ id: string; changes: Partial<T> }>, source: UpdateSource = 'api'): void {
     this.#rowManager.updateRows(updates, source);
+  }
+
+  /**
+   * Replace the rows with a framework adapter's new `rows` prop when only row values changed
+   * (same IDs in the same order). `updates` pairs each changed row's ID with its new object.
+   * Changed fields are committed with source `'sync'` against the new rows, so data plugins
+   * re-baseline them instead of marking them dirty, and the rows the grid held before are
+   * never written to (#1080).
+   * @internal Framework adapter use only.
+   */
+  _syncRows(rows: T[], updates: ReadonlyArray<{ id: string; row: T }>): void {
+    this.#rowManager.syncRows(rows, updates);
   }
 
   /**

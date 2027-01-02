@@ -232,10 +232,11 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
     // Effect to sync rows to the grid element
     //
     // Smart diff: when getRowId is configured and the same rows appear in the
-    // same order with only their values changed, route through updateRows() to
-    // patch in-place. This triggers only RenderPhase.VIRTUALIZATION instead of
-    // the heavier ROWS phase, which rebuilds the row model and re-applies
-    // sort/filter. Mirrors the React and Vue adapters.
+    // same order with only their values changed, hand the new array over through
+    // _syncRows(): the grid takes the new row objects (it never writes into the
+    // previous ones, which the host may pass back, #1080) and data plugins treat
+    // each changed value as authoritative host data. Mirrors the React and Vue
+    // adapters.
     effect(() => {
       const rowsValue = this.rows();
       if (rowsValue === undefined) return;
@@ -246,26 +247,22 @@ export class Grid implements OnInit, AfterContentInit, OnDestroy {
       // Read getRowId without registering as a signal dependency so this effect
       // only re-runs on rows changes, not on every gridConfig change.
       const getId = untracked(() => this.gridConfig()?.getRowId) as ((row: unknown) => string) | undefined;
+      const diff = getId && prevUnmutated ? computeRowDiff(rowsValue, prev, getId) : null;
+      // Same rows with the same values: nothing is handed over, so the rows the grid holds stay the
+      // diff baseline (a later grid edit to them must still compare as a change).
+      if (diff?.length === 0) return;
       this.prevRows = rowsValue ?? [];
       this.prevRowsCopy = getId ? [...this.prevRows] : [];
 
-      if (getId && prevUnmutated) {
-        const diff = computeRowDiff(rowsValue, prev, getId);
-        if (diff !== null) {
-          if (diff.length > 0) {
-            // 'sync' source: authoritative host data, not a user edit — editing
-            // plugin skips dirty marking / undo history for it.
-            try {
-              grid.updateRows(diff, 'sync');
-            } catch {
-              // getRowId changed alongside rows (grid still resolving ids with
-              // the previous resolver) or an id vanished — fall back to a full
-              // replace, which reapplies the whole array under the current resolver.
-              grid.rows = rowsValue;
-            }
-          }
-          return;
+      if (diff) {
+        try {
+          grid._syncRows(rowsValue, diff);
+        } catch {
+          // The grid could not resolve the rows it holds (e.g. a `getRowId` that throws on a
+          // group row): a full replace still applies the new array.
+          grid.rows = rowsValue;
         }
+        return;
       }
 
       // Structural change (adds/removes/reorder), previous array mutated in place,

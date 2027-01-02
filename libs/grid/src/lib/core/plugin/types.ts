@@ -347,6 +347,15 @@ export interface CommitCellValueContext {
   newValue: unknown;
   /** Origin of the mutation (see {@link UpdateSource}). */
   source: UpdateSource;
+  /**
+   * `row` is a framework adapter's replacement object for the row the grid held, and
+   * held `newValue` when the sync started: plugins MUST NOT write into it. `row` is
+   * live (an earlier `cell-change` listener may have updated the field since), while
+   * `newValue` comes from the host's snapshot. `field` is an own key of `row` or of
+   * the replaced row (never a path), and the change cannot be vetoed.
+   * @since 3.15.0
+   */
+  replaced?: boolean;
 }
 // #endregion
 

@@ -1519,7 +1519,7 @@ describe('DataGrid documented inputs (#828)', () => {
 /**
  * Smart row diffing: when `getRowId` is configured and only values changed
  * (same count, same IDs, same order), the adapter routes through
- * `el.updateRows(..., 'sync')` instead of reassigning `el.rows`. Structural
+ * `el._syncRows(rows, updates)` instead of reassigning `el.rows`. Structural
  * changes (add / remove / reorder) fall back to the full `el.rows` replace.
  */
 describe('DataGrid smart row diffing', () => {
@@ -1554,10 +1554,10 @@ describe('DataGrid smart row diffing', () => {
     const gridEl = container.querySelector('tbw-grid') as DataGridElement<Row>;
     expect(gridEl).toBeTruthy();
 
-    // Record updateRows() calls (do not call through — we only assert routing).
-    const updateRowsCalls: Array<[unknown, unknown]> = [];
-    (gridEl as unknown as { updateRows: unknown }).updateRows = (updates: unknown, source?: unknown) => {
-      updateRowsCalls.push([updates, source]);
+    // Record _syncRows() calls (do not call through — we only assert routing).
+    const syncRowsCalls: Array<[unknown, unknown]> = [];
+    (gridEl as unknown as { _syncRows: unknown })._syncRows = (rows: unknown, updates: unknown) => {
+      syncRowsCalls.push([rows, updates]);
     };
 
     // Count writes to the `rows` setter from this point (post-mount).
@@ -1576,28 +1576,60 @@ describe('DataGrid smart row diffing', () => {
     return {
       gridEl,
       renderedRows: () => [...gridEl.querySelectorAll('.data-grid-row')].map((row) => row.textContent),
-      updateRowsCalls,
+      syncRowsCalls,
       getRowsSetCount: () => rowsSetCount,
       setRows: (r: Row[]) => act(async () => setRows(r)),
       unmount: () => act(async () => root.unmount()),
     };
   }
 
-  it("routes a value-only change through el.updateRows(..., 'sync') without reassigning el.rows", async () => {
+  it('hands a value-only change to el._syncRows() with the new row objects, without reassigning el.rows', async () => {
     const h = await mountWithSpies([
       { id: 1, name: 'a' },
       { id: 2, name: 'b' },
     ]);
 
     // Same ids, same order, same length — only a value changed (new identities).
-    await h.setRows([
+    const next = [
       { id: 1, name: 'A' },
       { id: 2, name: 'b' },
-    ]);
+    ];
+    await h.setRows(next);
 
-    expect(h.updateRowsCalls.length).toBe(1);
-    expect(h.updateRowsCalls[0][1]).toBe('sync');
+    // Row 2 is a new object with equal values: nothing to sync for it.
+    expect(h.syncRowsCalls).toEqual([[next, [{ id: '1', row: next[0] }]]]);
+    expect(h.syncRowsCalls[0][0]).toBe(next);
     expect(h.getRowsSetCount()).toBe(0);
+
+    await h.unmount();
+  });
+
+  it('keeps the rows the grid holds as the diff baseline when equal values are skipped', async () => {
+    const initial = [{ id: 1, name: 'a' }];
+    const h = await mountWithSpies(initial);
+
+    await h.setRows([{ ...initial[0] }]);
+    expect(h.syncRowsCalls).toHaveLength(0);
+    initial[0].name = 'edited'; // a grid edit to the row it holds
+    const next = [{ id: 1, name: 'a' }];
+    await h.setRows(next);
+
+    expect(h.syncRowsCalls).toEqual([[next, [{ id: '1', row: next[0] }]]]);
+
+    await h.unmount();
+  });
+
+  it('falls back to el.rows assignment when el._syncRows() throws', async () => {
+    const h = await mountWithSpies([{ id: 1, name: 'a' }]);
+    (h.gridEl as unknown as { _syncRows: () => void })._syncRows = () => {
+      throw new Error('getRowId failed on a group row');
+    };
+
+    const next = [{ id: 1, name: 'A' }];
+    await h.setRows(next);
+
+    expect(h.getRowsSetCount()).toBe(1);
+    expect(h.gridEl.sourceRows).toBe(next);
 
     await h.unmount();
   });
@@ -1614,7 +1646,7 @@ describe('DataGrid smart row diffing', () => {
       { id: 1, name: 'a' },
     ]);
 
-    expect(h.updateRowsCalls.length).toBe(0);
+    expect(h.syncRowsCalls.length).toBe(0);
     expect(h.getRowsSetCount()).toBeGreaterThan(0);
 
     await h.unmount();
@@ -1632,7 +1664,7 @@ describe('DataGrid smart row diffing', () => {
       { id: 3, name: 'c' },
     ]);
 
-    expect(h.updateRowsCalls.length).toBe(0);
+    expect(h.syncRowsCalls.length).toBe(0);
     expect(h.getRowsSetCount()).toBeGreaterThan(0);
 
     await h.unmount();
@@ -1656,7 +1688,7 @@ describe('DataGrid smart row diffing', () => {
       { id: 1, name: 'A' },
       { id: 2, name: 'b' },
     ]);
-    expect(h.updateRowsCalls.length).toBe(1);
+    expect(h.syncRowsCalls.length).toBe(1);
 
     await h.unmount();
   });
@@ -1672,6 +1704,39 @@ describe('DataGrid smart row diffing', () => {
     expect(h.gridEl.sourceRows.map((row) => row.id)).toEqual([1]);
 
     await h.unmount();
+  });
+
+  it('renders an earlier rows array passed back after a value-only update (#1080)', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const gridConfig: GridConfig<Row> = {
+      columns: [
+        { field: 'id', header: 'ID' },
+        { field: 'name', header: 'Name' },
+      ],
+      getRowId: (r) => String(r.id),
+    };
+    const original: Row[] = [{ id: 1, name: 'orig' }];
+    let setRows!: (r: Row[]) => void;
+    function Wrapper() {
+      const [rows, _setRows] = useState<Row[]>(original);
+      setRows = _setRows;
+      return <DataGrid<Row> rows={rows} gridConfig={gridConfig} />;
+    }
+    await act(async () => root.render(<Wrapper />));
+    const grid = container.querySelector('tbw-grid') as DataGridElement<Row>;
+    const renderedRows = () => [...grid.querySelectorAll('.data-grid-row')].map((row) => row.textContent);
+    await vi.waitFor(() => expect(renderedRows()).toEqual(['1orig']));
+
+    await act(async () => setRows([{ id: 1, name: 'optimistic' }]));
+    await vi.waitFor(() => expect(renderedRows()).toEqual(['1optimistic']));
+    expect(original[0].name).toBe('orig');
+
+    await act(async () => setRows(original));
+    await vi.waitFor(() => expect(renderedRows()).toEqual(['1orig']));
+
+    await act(async () => root.unmount());
   });
 });
 

@@ -869,8 +869,8 @@ describe('ColumnVirtualization with a nested grid', () => {
     scrollTo(virtualization, 2_000);
     await waitUpgrade(ctx.parent);
 
-    expect(ctx.parent.style.getPropertyValue('--tbw-column-window-offset')).not.toBe('');
-    expect(own<HTMLElement>(ctx.parent, '.data-grid-row')[0].style.paddingLeft).not.toBe('');
+    expect(parseFloat(ctx.parent.style.getPropertyValue('--tbw-column-window-offset'))).toBeGreaterThan(0);
+    expect(own<HTMLElement>(ctx.parent, '.data-grid-row')[0].style.paddingLeft).toBe('');
     // The child does not virtualize: none of its rows take the parent's padding.
     expect(own<HTMLElement>(child, '.data-grid-row').map((row) => row.style.paddingLeft)).toEqual(['', '', '']);
     // The offset custom property inherits, so every stylesheet consuming it resets it per grid host,
@@ -879,7 +879,11 @@ describe('ColumnVirtualization with a nested grid', () => {
     const pluginsDir = resolve(dirname(fileURLToPath(import.meta.url)), '../../lib/plugins');
     const olderBundleChild = document.createElement('tbw-grid-v1-0-0');
     olderBundleChild.setAttribute('data-tbw-grid', '');
-    for (const file of ['grouping-columns/grouping-columns.css', 'pinned-rows/pinned-rows.css']) {
+    for (const file of [
+      'column-virtualization/column-virtualization.css',
+      'grouping-columns/grouping-columns.css',
+      'pinned-rows/pinned-rows.css',
+    ]) {
       const css = readFileSync(resolve(pluginsDir, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
       const selector = /([^{}]*)\{\s*--tbw-column-window-offset:\s*0px;\s*\}/.exec(css)?.[1].trim() ?? '';
       expect(selector, file).not.toBe('');
@@ -915,7 +919,7 @@ describe('ColumnVirtualization with a nested grid', () => {
     scrollTo(virtualization, 2_000);
     await waitUpgrade(ctx.parent);
 
-    expect(own<HTMLElement>(ctx.parent, '.rows > .data-grid-row')[0].style.paddingLeft).not.toBe('');
+    expect(parseFloat(ctx.parent.style.getPropertyValue('--tbw-column-window-offset'))).toBeGreaterThan(0);
     expect(ctx.parent.querySelector<HTMLElement>('.suffixed-child-row')?.style.paddingLeft).toBe('');
   });
 });

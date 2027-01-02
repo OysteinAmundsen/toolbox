@@ -105,3 +105,40 @@ test('column virtualization keeps fast scroll frames covered and right pins stat
   expect(result.delayedFrames).toBe(0);
   expect(result.maxPinDrift).toBeLessThanOrEqual(1);
 });
+
+test('rows added back after scrolling to the bottom stay aligned with the column window (#799)', async ({ page }) => {
+  await page.goto('about:blank');
+  await page.addScriptTag({
+    path: process.env.COLUMN_SCROLL_BUNDLE ?? resolve(__dirname, '../../dist/libs/grid/umd/grid.all.umd.js'),
+  });
+  const result = await page.evaluate(async () => {
+    const { ColumnVirtualizationPlugin } = (window as Window & { TbwGrid: typeof import('../../libs/grid/src/all') })
+      .TbwGrid;
+    const grid = document.createElement('tbw-grid');
+    grid.style.cssText = 'display:block;width:800px;height:400px';
+    grid.gridConfig = {
+      columns: Array.from({ length: 100 }, (_, i) => ({ field: `c${i}`, width: 100 })),
+      fitMode: 'fixed',
+      plugins: [new ColumnVirtualizationPlugin()],
+    };
+    grid.rows = Array.from({ length: 500 }, (_, id) => ({ id }));
+    document.body.append(grid);
+    await grid.ready();
+    const scroll = (el: HTMLElement, axis: 'scrollLeft' | 'scrollTop', value: number) =>
+      new Promise<void>((resolve) => {
+        el.addEventListener('scroll', () => requestAnimationFrame(() => resolve()), { once: true });
+        el[axis] = value;
+      });
+    const rows = () => [...grid.querySelectorAll<HTMLElement>('.rows > .data-grid-row')];
+    await scroll(grid.querySelector<HTMLElement>('.tbw-scroll-area')!, 'scrollLeft', 3000);
+    const vertical = grid.querySelector<HTMLElement>('.faux-vscroll')!;
+    await scroll(vertical, 'scrollTop', vertical.scrollHeight);
+    const bottomCount = rows().length;
+    await scroll(vertical, 'scrollTop', vertical.scrollTop - 300);
+    const offset = getComputedStyle(grid.querySelector('.header-row')!).paddingLeft;
+    return { bottomCount, offset, offsets: rows().map((row) => getComputedStyle(row).paddingLeft) };
+  });
+  expect(result.offset).not.toBe('0px');
+  expect(result.offsets.length).toBeGreaterThan(result.bottomCount);
+  expect(new Set(result.offsets)).toEqual(new Set([result.offset]));
+});

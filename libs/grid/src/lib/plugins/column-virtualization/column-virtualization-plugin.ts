@@ -15,9 +15,10 @@ import {
   getVisibleColumnRange,
   shouldVirtualize,
 } from './column-virtualization';
+import styles from './column-virtualization.css?inline';
 import type { ColumnVirtualizationConfig } from './types';
 
-/** Host custom property carrying the window's left offset to rows rendered by other plugins. */
+/** Host custom property carrying the window's left offset to body rows and other plugins. */
 const WINDOW_OFFSET_PROPERTY = '--tbw-column-window-offset';
 
 /** Modifier and lock keys: pressed alone they never navigate, so they must not reveal an off-window focus (#633). */
@@ -86,6 +87,8 @@ export class ColumnVirtualizationPlugin extends BaseGridPlugin<ColumnVirtualizat
 
   /** @internal */
   readonly name = 'columnVirtualization';
+  /** @internal */
+  override readonly styles = styles;
 
   /** @internal */
   protected override get defaultConfig(): Partial<ColumnVirtualizationConfig> {
@@ -197,11 +200,6 @@ export class ColumnVirtualizationPlugin extends BaseGridPlugin<ColumnVirtualizat
       headerRow.style.paddingLeft = '';
       headerRow.style.minWidth = '';
     }
-
-    const bodyRows = this.#ownRows(gridEl);
-    bodyRows.forEach((row) => {
-      row.style.paddingLeft = '';
-    });
 
     const rowsContainer = gridEl.querySelector('.rows-viewport .rows') as HTMLElement | null;
     if (rowsContainer) {
@@ -359,22 +357,17 @@ export class ColumnVirtualizationPlugin extends BaseGridPlugin<ColumnVirtualizat
 
     // Apply left padding to offset scrolled-out columns
     const leftPadding = this.#leftPadding;
-    // Rows other plugins rebuild in their own afterRender (GroupingColumns' group header row,
-    // PinnedRows' aggregation rows) pad themselves from this property, whatever the hook order.
+    // Body rows can be created on a vertical scroll without an afterRender pass (#799).
+    // Like group headers and aggregation rows, they pick up the current offset via CSS.
     gridEl.style.setProperty(WINDOW_OFFSET_PROPERTY, `${leftPadding}px`);
 
     const headerRow = gridEl.querySelector('.header-row') as HTMLElement | null;
-    const bodyRows = this.#ownRows(gridEl);
 
     if (headerRow) {
       headerRow.style.paddingLeft = `${leftPadding}px`;
       // Set min-width on header row to enable horizontal scrolling
       headerRow.style.minWidth = `${this.totalWidth}px`;
     }
-
-    bodyRows.forEach((row) => {
-      row.style.paddingLeft = `${leftPadding}px`;
-    });
 
     // Set total width for horizontal scrolling on the rows container
     const rowsContainer = gridEl.querySelector('.rows-viewport .rows') as HTMLElement | null;
@@ -484,11 +477,6 @@ export class ColumnVirtualizationPlugin extends BaseGridPlugin<ColumnVirtualizat
   #scrollAreaTo(scrollLeft: number): void {
     const scrollArea = this.gridElement?.querySelector<HTMLElement>('.tbw-scroll-area');
     if (scrollArea) scrollArea.scrollLeft = scrollLeft;
-  }
-
-  /** This grid's own rows: a nested grid (e.g. a MasterDetail panel) keeps its own column offset. */
-  #ownRows(gridEl: HTMLElement): HTMLElement[] {
-    return [...gridEl.querySelectorAll<HTMLElement>('.data-grid-row')].filter((row) => this.isOwnTarget(row));
   }
   // #endregion
 

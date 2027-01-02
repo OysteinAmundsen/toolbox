@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.7.1](https://github.com/OysteinAmundsen/toolbox/compare/grid-vue-2.7.0...grid-vue-2.7.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **grid-angular/grid-react/grid-vue:** render rows pushed before a copied array is assigned ([#1071](https://github.com/OysteinAmundsen/toolbox/issues/1071)) ([#1082](https://github.com/OysteinAmundsen/toolbox/issues/1082)) ([c13871a](https://github.com/OysteinAmundsen/toolbox/commit/c13871a5962d78d557c08218e7f1fe7b7f1b05f7))
+* **grid-react/grid-vue:** keep plugins when feature props receive inline callbacks ([#824](https://github.com/OysteinAmundsen/toolbox/issues/824)) ([#1125](https://github.com/OysteinAmundsen/toolbox/issues/1125)) ([6605af3](https://github.com/OysteinAmundsen/toolbox/commit/6605af38c8ca1cd245e7184dc31f6b4a45b2f2bf))
+* **grid-vue:** resolve column slots by element, not by field name ([#837](https://github.com/OysteinAmundsen/toolbox/issues/837)) ([#1051](https://github.com/OysteinAmundsen/toolbox/issues/1051)) ([de1cfc6](https://github.com/OysteinAmundsen/toolbox/commit/de1cfc6d9dec46026b2cdb6e551f85a76a025774))
+* **grid-vue:** stop deep-watching rows ([#839](https://github.com/OysteinAmundsen/toolbox/issues/839)) ([#1073](https://github.com/OysteinAmundsen/toolbox/issues/1073)) ([dd64b1b](https://github.com/OysteinAmundsen/toolbox/commit/dd64b1b42a64093ff803c029b8777bf659d5578b))
+* **grid:** stop value-only rows syncs from overwriting earlier host rows ([#1080](https://github.com/OysteinAmundsen/toolbox/issues/1080)) ([#1126](https://github.com/OysteinAmundsen/toolbox/issues/1126)) ([a31a2d5](https://github.com/OysteinAmundsen/toolbox/commit/a31a2d5314039ce27d2a780b2c82e639df023203))
+* **sticky-rows:** keep stuck rows in sync with data and columns ([#797](https://github.com/OysteinAmundsen/toolbox/issues/797)) ([#1095](https://github.com/OysteinAmundsen/toolbox/issues/1095)) ([e6d27d7](https://github.com/OysteinAmundsen/toolbox/commit/e6d27d798209419a488e14d83d8c62f366fd5ed1))
+
 ## [2.7.0](https://github.com/OysteinAmundsen/toolbox/compare/grid-vue-2.6.8...grid-vue-2.7.0) (2026-12-04)
 
 

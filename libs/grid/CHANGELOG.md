@@ -6,6 +6,43 @@
 
 * **grid:** keep equal single-column sort values in source order instead of inheriting the previous sort order ([#711](https://github.com/OysteinAmundsen/toolbox/issues/711)).
 
+## [3.15.0](https://github.com/OysteinAmundsen/toolbox/compare/grid-3.14.1...grid-3.15.0) (2027-01-02)
+
+
+### Features
+
+* **grid/tooltip:** follow the browser's smooth-scroll setting for wheel, keys and middle-click ([#1062](https://github.com/OysteinAmundsen/toolbox/issues/1062)) ([#1123](https://github.com/OysteinAmundsen/toolbox/issues/1123)) ([21648d7](https://github.com/OysteinAmundsen/toolbox/commit/21648d7cd8642727fa64362c66cef12018e24a21)), refs [#920](https://github.com/OysteinAmundsen/toolbox/issues/920)
+
+
+### Bug Fixes
+
+* **editing/filtering:** keep in-place row changes when a pending filterHandler response arrives ([#1054](https://github.com/OysteinAmundsen/toolbox/issues/1054)) ([#1088](https://github.com/OysteinAmundsen/toolbox/issues/1088)) ([bfc7267](https://github.com/OysteinAmundsen/toolbox/commit/bfc7267b1ab06ba4d79e77907788c04dce59ac37))
+* **editing/pinned-columns:** keep light-DOM editable and pinned when columns are rebuilt ([#825](https://github.com/OysteinAmundsen/toolbox/issues/825)) ([#1070](https://github.com/OysteinAmundsen/toolbox/issues/1070)) ([3cca7c2](https://github.com/OysteinAmundsen/toolbox/commit/3cca7c2d9c665a4a1b9fda0a3d2c5a7ec6ed2627))
+* **editing:** honor popup-first Escape in grid mode ([#1042](https://github.com/OysteinAmundsen/toolbox/issues/1042)) ([#1053](https://github.com/OysteinAmundsen/toolbox/issues/1053)) ([1e7adab](https://github.com/OysteinAmundsen/toolbox/commit/1e7adabe32662a9203003c7230897501ebe72c78))
+* **editing:** keep invalid-cell markers on their row through scroll, sort and inserts ([#757](https://github.com/OysteinAmundsen/toolbox/issues/757)) ([#1076](https://github.com/OysteinAmundsen/toolbox/issues/1076)) ([1567b11](https://github.com/OysteinAmundsen/toolbox/commit/1567b11848bf3925dfaae0df3de94e8dc9278f0d))
+* **editing:** keep rows changed and dirty when their ID is edited ([#1075](https://github.com/OysteinAmundsen/toolbox/issues/1075)) ([#1102](https://github.com/OysteinAmundsen/toolbox/issues/1102)) ([27b4a3b](https://github.com/OysteinAmundsen/toolbox/commit/27b4a3bf9afdc51b1e7238a0057880a20655ecb0))
+* **filtering:** apply filterHandler on column-state restore ([#764](https://github.com/OysteinAmundsen/toolbox/issues/764)) ([#1055](https://github.com/OysteinAmundsen/toolbox/issues/1055)) ([69123ea](https://github.com/OysteinAmundsen/toolbox/commit/69123eaa7e8e681a761496e0de31caab63eefe57))
+* **filtering:** compute panel bounds without spreading values into Math.min/max ([#1046](https://github.com/OysteinAmundsen/toolbox/issues/1046)) ([746a87a](https://github.com/OysteinAmundsen/toolbox/commit/746a87a03455ad507a2a634c9a95b255c55b6d10)), refs [#855](https://github.com/OysteinAmundsen/toolbox/issues/855)
+* **filtering:** re-filter rows on column-state restore and ignore filters of missing columns ([#766](https://github.com/OysteinAmundsen/toolbox/issues/766)) ([#1106](https://github.com/OysteinAmundsen/toolbox/issues/1106)) ([87a8a3f](https://github.com/OysteinAmundsen/toolbox/commit/87a8a3f0d45d5830bd4c25f2fe8bddae7afa3fe9))
+* **filtering:** synchronize restored set-filter panel state ([#763](https://github.com/OysteinAmundsen/toolbox/issues/763)) ([#1052](https://github.com/OysteinAmundsen/toolbox/issues/1052)) ([5eb30ed](https://github.com/OysteinAmundsen/toolbox/commit/5eb30eded7875ca3081f7af0ff722d6504b35b77))
+* **grid/print:** print the first displayed rows with maxRows ([#864](https://github.com/OysteinAmundsen/toolbox/issues/864)) ([#1056](https://github.com/OysteinAmundsen/toolbox/issues/1056)) ([e1d7ae4](https://github.com/OysteinAmundsen/toolbox/commit/e1d7ae406d6ccac4c4ee75270d2cf71cc97a8556))
+* **grid/responsive:** skip hidden fields during keyboard navigation ([#1118](https://github.com/OysteinAmundsen/toolbox/issues/1118)) ([289ccd0](https://github.com/OysteinAmundsen/toolbox/commit/289ccd06a4905a8ccf678d5a792cfda9fd972bc3)), refs [#1110](https://github.com/OysteinAmundsen/toolbox/issues/1110)
+* **grid/visibility:** apply light-DOM column changes after the first render ([#1050](https://github.com/OysteinAmundsen/toolbox/issues/1050)) ([#1096](https://github.com/OysteinAmundsen/toolbox/issues/1096)) ([c019496](https://github.com/OysteinAmundsen/toolbox/commit/c019496182c418441fb8d31cf21350794e8949cc))
+* **grid:** commit a focused editor's draft before its row leaves the DOM ([#1058](https://github.com/OysteinAmundsen/toolbox/issues/1058)) ([#1067](https://github.com/OysteinAmundsen/toolbox/issues/1067)) ([00de79d](https://github.com/OysteinAmundsen/toolbox/commit/00de79d8bd6abebcf27c31e7fe3752dfa6bc298a))
+* **grid:** keep an open externalView editor when its row re-renders ([#1066](https://github.com/OysteinAmundsen/toolbox/issues/1066)) ([#1089](https://github.com/OysteinAmundsen/toolbox/issues/1089)) ([ce588a6](https://github.com/OysteinAmundsen/toolbox/commit/ce588a6b1b5d133f4c54291a55fbad69f876819e))
+* **grid:** keep column state when fitMode or shell content changes at runtime ([#1069](https://github.com/OysteinAmundsen/toolbox/issues/1069)) ([#1109](https://github.com/OysteinAmundsen/toolbox/issues/1109)) ([1dcf861](https://github.com/OysteinAmundsen/toolbox/commit/1dcf8618d2b14ccb4d993f6e4f90edd10d8c951f))
+* **grid:** repaint plugin row state when keyboard navigation scrolls ([#1077](https://github.com/OysteinAmundsen/toolbox/issues/1077)) ([#1101](https://github.com/OysteinAmundsen/toolbox/issues/1101)) ([66e95fc](https://github.com/OysteinAmundsen/toolbox/commit/66e95fcc787a4b4e81c29851664dde34752a0188))
+* **grid:** replace ReDoS-prone template expression regex with linear scanner ([#1124](https://github.com/OysteinAmundsen/toolbox/issues/1124)) ([d6c8076](https://github.com/OysteinAmundsen/toolbox/commit/d6c80761aeea4178a4879a222b9ef5904fadc5a0))
+* **grid:** restore fixed widths when resetting a column ([#1114](https://github.com/OysteinAmundsen/toolbox/issues/1114)) ([92a61cd](https://github.com/OysteinAmundsen/toolbox/commit/92a61cd6bdd69954d0067d2a56395c30e066e01b))
+* **grid:** stop value-only rows syncs from overwriting earlier host rows ([#1080](https://github.com/OysteinAmundsen/toolbox/issues/1080)) ([#1126](https://github.com/OysteinAmundsen/toolbox/issues/1126)) ([a31a2d5](https://github.com/OysteinAmundsen/toolbox/commit/a31a2d5314039ce27d2a780b2c82e639df023203))
+* **grouping-rows:** show server aggregates and row counts for pre-defined groups ([#847](https://github.com/OysteinAmundsen/toolbox/issues/847)) ([#1078](https://github.com/OysteinAmundsen/toolbox/issues/1078)) ([0d8af82](https://github.com/OysteinAmundsen/toolbox/commit/0d8af82dc17f496856372d31fec5369043741496))
+* **pinned-rows:** keep aggregation cells under pinned columns ([#798](https://github.com/OysteinAmundsen/toolbox/issues/798)) ([#1090](https://github.com/OysteinAmundsen/toolbox/issues/1090)) ([10877c5](https://github.com/OysteinAmundsen/toolbox/commit/10877c55a04918d7376631fad90a86767ac0927c))
+* **responsive:** leave arrow keys to editors and inputs in card mode and skip hidden fields ([#804](https://github.com/OysteinAmundsen/toolbox/issues/804)) ([#1113](https://github.com/OysteinAmundsen/toolbox/issues/1113)) ([3f4b8d6](https://github.com/OysteinAmundsen/toolbox/commit/3f4b8d6d6c3e13fba18f9151cf19f717bcbfac14))
+* **row-drag-drop:** move the whole selection in an intra-grid drag ([#794](https://github.com/OysteinAmundsen/toolbox/issues/794)) ([#1065](https://github.com/OysteinAmundsen/toolbox/issues/1065)) ([a59e472](https://github.com/OysteinAmundsen/toolbox/commit/a59e4728c5cc191b1dd46a992ebaec02d390ec0e))
+* **sticky-rows:** keep stuck rows in sync with data and columns ([#797](https://github.com/OysteinAmundsen/toolbox/issues/797)) ([#1095](https://github.com/OysteinAmundsen/toolbox/issues/1095)) ([e6d27d7](https://github.com/OysteinAmundsen/toolbox/commit/e6d27d798209419a488e14d83d8c62f366fd5ed1))
+* **tree:** keep keys of rows without an id unique and resolvable ([#785](https://github.com/OysteinAmundsen/toolbox/issues/785)) ([#1093](https://github.com/OysteinAmundsen/toolbox/issues/1093)) ([0ca7ebd](https://github.com/OysteinAmundsen/toolbox/commit/0ca7ebd8af040a1e224d184fadd95a65b96440cf))
+* **tree:** rebuild the tree when updateRow replaces child rows ([#1043](https://github.com/OysteinAmundsen/toolbox/issues/1043)) ([#1061](https://github.com/OysteinAmundsen/toolbox/issues/1061)) ([e2c98c1](https://github.com/OysteinAmundsen/toolbox/commit/e2c98c18ab62a11e9de8a89b456e86709a23d81c))
+
 ## [3.14.1](https://github.com/OysteinAmundsen/toolbox/compare/grid-3.14.0...grid-3.14.1) (2026-12-16)
 
 

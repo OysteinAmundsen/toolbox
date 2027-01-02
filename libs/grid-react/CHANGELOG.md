@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.6.11](https://github.com/OysteinAmundsen/toolbox/compare/grid-react-2.6.10...grid-react-2.6.11) (2027-01-02)
+
+
+### Bug Fixes
+
+* **editing/pinned-columns:** keep light-DOM editable and pinned when columns are rebuilt ([#825](https://github.com/OysteinAmundsen/toolbox/issues/825)) ([#1070](https://github.com/OysteinAmundsen/toolbox/issues/1070)) ([3cca7c2](https://github.com/OysteinAmundsen/toolbox/commit/3cca7c2d9c665a4a1b9fda0a3d2c5a7ec6ed2627))
+* **grid-angular/grid-react/grid-vue:** render rows pushed before a copied array is assigned ([#1071](https://github.com/OysteinAmundsen/toolbox/issues/1071)) ([#1082](https://github.com/OysteinAmundsen/toolbox/issues/1082)) ([c13871a](https://github.com/OysteinAmundsen/toolbox/commit/c13871a5962d78d557c08218e7f1fe7b7f1b05f7))
+* **grid-react/grid-vue:** keep plugins when feature props receive inline callbacks ([#824](https://github.com/OysteinAmundsen/toolbox/issues/824)) ([#1125](https://github.com/OysteinAmundsen/toolbox/issues/1125)) ([6605af3](https://github.com/OysteinAmundsen/toolbox/commit/6605af38c8ca1cd245e7184dc31f6b4a45b2f2bf))
+* **grid:** stop value-only rows syncs from overwriting earlier host rows ([#1080](https://github.com/OysteinAmundsen/toolbox/issues/1080)) ([#1126](https://github.com/OysteinAmundsen/toolbox/issues/1126)) ([a31a2d5](https://github.com/OysteinAmundsen/toolbox/commit/a31a2d5314039ce27d2a780b2c82e639df023203))
+
 ## [2.6.10](https://github.com/OysteinAmundsen/toolbox/compare/grid-react-2.6.9...grid-react-2.6.10) (2026-12-16)
 
 
